@@ -51,7 +51,7 @@ const island = new Function(`${islandSrc}\nreturn { coastHeight, beachDetail, is
 const zoneStart = appSrc.indexOf('// ZONE-TREE-BEGIN');
 const zoneEnd = appSrc.indexOf('// ZONE-TREE-END');
 if (zoneStart < 0 || zoneEnd < zoneStart) throw new Error('zone tree block missing');
-const zone = new Function(`${appSrc.slice(zoneStart, zoneEnd)}\nreturn { zoneTreeForms, pickZonedTree, nearestTreeForm, hash01 };`)();
+const zone = new Function(`${appSrc.slice(zoneStart, zoneEnd)}\nreturn { zoneTreeForms, pickZonedTree, nearestTreeForm, hash01, localFormFrac, treeAgeOf };`)();
 const forest = new Function(`${extractFn(worldSrc, 'forestNoise')}\n${extractFn(worldSrc, 'forestMask')}\n${extractFn(worldSrc, 'smooth01')}\nreturn { forestMask, smooth01 };`)();
 
 const H = island.coastHeight;
@@ -168,7 +168,15 @@ function legacyDune(x, z) {
   assert(rms > 0.012 && peak < 0.13, `east beach height changed without a step (rms ${rms.toFixed(4)} m, peak ${peak.toFixed(4)} m)`);
 }
 
-const SEEDS = [31, 48, 65, 82, 99, 116, 133, 150, 167, 184, 201, 218];
+// Keep in sync with treeSeeds in app.js — exactly 30 prototypes (5 per habit).
+const SEEDS = [
+  72, 36, 6, 24, 12,
+  1, 37, 7, 25, 67,
+  2, 38, 8, 26, 14,
+  3, 39, 9, 27, 69,
+  4, 40, 10, 28, 16,
+  5, 41, 11, 29, 71
+];
 
 function legacyForms(h, slope, inland, moist, fm) {
   const coast = h < 4.5 && inland < 0.35;
@@ -213,7 +221,10 @@ function beachFrac(forms) {
   cells.sort((a, b) => zone.hash01(a.x | 0, a.z | 0) - zone.hash01(b.x | 0, b.z | 0));
   const sites = [];
   const placed = [];
+  const placedSd = [];
+  const pickState = { seeds: placedSd, forms: placed, sites: sites };
   const ids = SEEDS.map((_, i) => i);
+  const ageCount = [0, 0, 0];
   for (const c of cells) {
     const legacy = legacyForms(c.h, c.sl, c.inland, c.moist, c.fm);
     const forms = zone.zoneTreeForms(c.h, c.sl, c.inland, c.moist, c.fm);
@@ -226,14 +237,24 @@ function beachFrac(forms) {
       inlandN++;
       if (forms.indexOf(4) >= 0 || forms.indexOf(5) >= 0) inlandBeach++;
     }
+    // Age heuristic mirrors planter (hash stands in for rnd): gaps → young; deep inland often veteran.
+    const hx = zone.hash01((c.x * 3.1 + 9) | 0, (c.z * 2.7 - 4) | 0);
+    let wantAge = 1;
+    if (c.fm < 0.4 || c.inland < 0.28) wantAge = 0;
+    else if (c.fm > 0.72 && c.inland > 0.55) wantAge = hx < 0.55 ? 2 : 1;
+    else if (hx < 0.22) wantAge = 2;
+    else if (hx < 0.50) wantAge = 0;
     const near = zone.nearestTreeForm(sites, placed, c.x, c.z);
-    const picked = zone.pickZonedTree(ids, SEEDS, c.x, c.z, forms, near);
-    const again = zone.pickZonedTree(ids, SEEDS, c.x, c.z, forms, near);
+    const picked = zone.pickZonedTree(ids, SEEDS, c.x, c.z, forms, near, wantAge, pickState);
+    const again = zone.pickZonedTree(ids, SEEDS, c.x, c.z, forms, near, wantAge, pickState);
     if (picked.id !== again.id || picked.form !== again.form) newBeach = -1;
     if (picked.form === 4 || picked.form === 5) newBeach++;
+    ageCount[picked.age]++;
     sites.push(c.x, c.z, c.h, 1);
     placed.push(picked.form);
+    placedSd.push(picked.seed);
     c.form = picked.form;
+    c.age = picked.age;
     c.legacyForm = legacy[(zone.hash01((c.x * 1.3) | 0, (c.z * 1.7) | 0) * legacy.length) | 0];
   }
   legacyBeach /= cells.length;
@@ -242,6 +263,7 @@ function beachFrac(forms) {
   let nnNew = 0;
   let nnOld = 0;
   let nnN = 0;
+  let hotLocal = 0;
   for (let i = 0; i < cells.length; i++) {
     let best = -1;
     let bd = 1e12;
@@ -256,9 +278,15 @@ function beachFrac(forms) {
     nnN++;
     if (cells[i].form === cells[best].form) nnNew++;
     if (cells[i].legacyForm === cells[best].legacyForm) nnOld++;
+    const frac = zone.localFormFrac(cells[i].x, cells[i].z, cells[i].form, 484, pickState);
+    if (frac > 0.5) hotLocal++;
   }
   nnNew /= nnN;
   nnOld /= nnN;
+  const ageTotal = ageCount[0] + ageCount[1] + ageCount[2];
+  const youngShare = ageCount[0] / ageTotal;
+  const vetShare = ageCount[2] / ageTotal;
+  const hotShare = hotLocal / nnN;
 
   assert(coastOk === coastN && coastN > 0, `coastal forest stays pandanus and frangipani (${coastOk}/${coastN})`);
   assert(inlandBeach === 0, `inland forest has no beach species (${inlandBeach} of ${inlandN})`);
@@ -266,7 +294,12 @@ function beachFrac(forms) {
   assert(newBeachShare < 0.2, `zoned forest beach-species share is ${newBeachShare.toFixed(3)}`);
   assert(newBeach >= 0, 'zone pick is deterministic');
   assert(nnNew < nnOld - 0.05, `neighbours repeat a form less often (${nnNew.toFixed(3)} vs ${nnOld.toFixed(3)})`);
-  console.log(`forest cells ${cells.length} coast ${coastN} legacyBeach ${legacyBeach.toFixed(3)} newBeach ${newBeachShare.toFixed(3)} nnSame ${nnNew.toFixed(3)} vs ${nnOld.toFixed(3)}`);
+  // CEO RETURN ecology locks: age mix + local same-form ceiling (stricter than global nnSame).
+  assert(youngShare > 0.15 && youngShare < 0.55, `young age mix in band (${youngShare.toFixed(3)})`);
+  assert(vetShare > 0.12 && vetShare < 0.55, `veteran age mix in band (${vetShare.toFixed(3)})`);
+  assert(ageCount[1] / ageTotal > 0.12, `mature age present (${(ageCount[1] / ageTotal).toFixed(3)})`);
+  assert(hotShare < 0.12, `local same-form hotspots < 12% (${hotShare.toFixed(3)})`);
+  console.log(`forest cells ${cells.length} coast ${coastN} legacyBeach ${legacyBeach.toFixed(3)} newBeach ${newBeachShare.toFixed(3)} nnSame ${nnNew.toFixed(3)} vs ${nnOld.toFixed(3)} ages ${ageCount.join('/')} hotLocal ${hotShare.toFixed(3)}`);
 }
 
 assert(buildSrc.includes("file: 'underwater.js'"), 'underwater.js stays in the inline module list');

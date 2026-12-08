@@ -54,9 +54,9 @@ const expected = [
   'palm3-1|21915|16872|f5bbe96a05508781',
   'palm3-2|5265|3375|53e0bc32ce951321',
   'palm8-0|55110|51453|66126db48bb56b26',
-  'tree31-0|11289|9396|4541fd476b49cb18',
-  'tree31-1|8484|5688|7b73834acd75b132',
-  'tree31-2|996|1260|a7881b8ec1350423',
+  'tree31-0|11787|10440|5b181fcdda312d00',
+  'tree31-1|8496|6336|a6ca0a654ef64439',
+  'tree31-2|996|1260|2cd11c61482451af',
   'fern7|2403|1590|bbab2506c6db758c',
   'rock4-0|1926|3840|f577020842128bdc',
   'rock4-1|486|960|8126821e5fa95c51',
@@ -104,6 +104,43 @@ for (const p of points) {
   masks.push([e.moist, e.shade, e.nearWater, e.beachEdge, e.jungle, e.cluster].map((v) => v.toFixed(12)).join(','));
 }
 check('forest mask and eco prefs match', masks.join(';') === maskExpect.join(';'));
+// Grown anatomy + RETURN hard fixes (CEO / Team I).
+{
+  const bank = [
+    72, 36, 6, 24, 12,
+    1, 37, 7, 25, 67,
+    2, 38, 8, 26, 14,
+    3, 39, 9, 27, 69,
+    4, 40, 10, 28, 16,
+    5, 41, 11, 29, 71
+  ];
+  check('tree prototype bank is exactly 30', bank.length === 30 && new Set(bank).size === 30);
+  const shapes = new Set();
+  const kinds = new Set();
+  const cults = new Set();
+  const ages = new Set();
+  for (const sd of bank) {
+    const m = ctx.makeTree(sd, 2);
+    shapes.add(m.pos.length + ':' + m.idx.length);
+    for (let i = 0; i < m.kind.length; i++) kinds.add(m.kind[i] | 0);
+    cults.add(Math.floor(Math.abs(sd) / 18) % 4);
+    ages.add(Math.floor(Math.abs(sd) / 6) % 3);
+  }
+  check('tree lod2 silhouettes diverge across age/cultivar', shapes.size >= 10, 'unique=' + shapes.size);
+  check('canopy trees use BARK limbs not WOOD stamps', kinds.has(1), 'kinds=' + [...kinds].join(','));
+  check('seed bank covers all three ages', ages.size === 3, 'ages=' + [...ages].join(','));
+  check('seed bank covers cultivars 0-3', cults.size === 4, 'cults=' + [...cults].join(','));
+  const log = ctx.makeFallenLog(7);
+  check('fallen deadwood mesh exists', log.pos.length / 3 > 40 && log.idx.length > 80);
+  const sap0 = ctx.makeSapling(5, 0), sap1 = ctx.makeSapling(14, 0), sap2 = ctx.makeSapling(28, 0);
+  check('gap sapling has distinct anatomy', sap0.pos.length > 60 && sap0.idx.length > 60);
+  check('gap saplings are not identical stamps',
+    (sap0.pos.length + ':' + sap0.idx.length) !== (sap1.pos.length + ':' + sap1.idx.length)
+    || (sap1.pos.length + ':' + sap1.idx.length) !== (sap2.pos.length + ':' + sap2.idx.length));
+  let sapBark = false;
+  for (let i = 0; i < sap0.kind.length; i++) if ((sap0.kind[i] | 0) === 1) sapBark = true;
+  check('gap sapling uses BARK limbs', sapBark);
+}
 check('open ground is unsheltered', ctx.windShelter(1, 1.2, 1.2) === 0);
 check('a rise upwind shelters', ctx.windShelter(1, 8, 2) === 1);
 check('shelter saturates', ctx.windShelter(1, 40, 40) === 1);

@@ -503,6 +503,57 @@ function makeCanopy(seed, lod) {
   return m;
 }
 
+// Gap-edge sapling — distinct anatomy from makeCanopy / scaled makeTree.
+// Thin bark whip + 1–3 forked laterals + sparse leaflets (not a understory fan stamp).
+function makeSapling(seed, lod) {
+  const sd = (seed | 0) || 1, rnd = seeded(sd * 41 + 19), m = new Mesh();
+  const habit = Math.abs(sd) % 4; // 0 whip · 1 forked · 2 leaning · 3 bushy tip
+  const H = habit === 3 ? 0.42 + rnd() * 0.2 : 0.55 + rnd() * 0.35;
+  const lean = (habit === 2 ? 0.18 : 0.05) * (rnd() - 0.5) * 2;
+  const bark = [0.17 + rnd() * 0.06, 0.12 + rnd() * 0.04, 0.08 + rnd() * 0.03];
+  const rings = lod ? 4 : 7;
+  const pts = [];
+  for (let i = 0; i <= rings; i++) {
+    const t = i / rings;
+    pts.push([lean * t * t + Math.sin(t * 4.2 + sd) * 0.015, H * t, Math.sin(t * 3.1) * 0.012 * (habit === 2 ? 1.4 : 1)]);
+  }
+  addLimb(m, pts, 0.018 + rnd() * 0.008, 0.006 + rnd() * 0.004, lod ? 5 : 8, bark, 0, 0.02, 0.35 + rnd() * 0.2);
+  const arms = habit === 1 ? 2 + ((rnd() * 2) | 0) : habit === 3 ? 3 + ((rnd() * 2) | 0) : 1 + ((rnd() * 2) | 0);
+  for (let a = 0; a < arms; a++) {
+    const t0 = 0.45 + rnd() * 0.4;
+    const base = pts[Math.min(rings, Math.round(t0 * rings))];
+    const ang = a * 2.1 + rnd() * 0.8;
+    const reach = 0.08 + rnd() * 0.14;
+    const tip = [
+      base[0] + Math.cos(ang) * reach,
+      base[1] + reach * (0.35 + rnd() * 0.55),
+      base[2] + Math.sin(ang) * reach
+    ];
+    addLimb(m, [base, tip], 0.008, 0.003, lod ? 3 : 5, bark, 0.01, 0.028, 0);
+    if (!lod) {
+      const nLeaf = habit === 3 ? 3 + ((rnd() * 2) | 0) : 2 + ((rnd() * 2) | 0);
+      for (let k = 0; k < nLeaf; k++) {
+        const col = [0.08 + rnd() * 0.05, 0.34 + rnd() * 0.1, 0.05 + rnd() * 0.03];
+        const ya = ang + (k - 1) * 0.55;
+        addLeaflet(m, tip[0], tip[1], tip[2],
+          Math.cos(ya) * 0.5, 0.35 + rnd() * 0.45, Math.sin(ya) * 0.5,
+          0.07 + rnd() * 0.08, 0.018 + rnd() * 0.014, col, 0.35 + rnd() * 0.2, (rnd() - 0.5) * 0.5, 3);
+      }
+    }
+  }
+  // A few tip leaflets even on coarse LOD so the silhouette is leafy, not a stick.
+  const tip = pts[pts.length - 1];
+  const tipN = lod ? 3 : 5;
+  for (let k = 0; k < tipN; k++) {
+    const a = k / tipN * 6.2832 + rnd() * 0.4;
+    const col = [0.09 + rnd() * 0.04, 0.36 + rnd() * 0.08, 0.06];
+    addLeaflet(m, tip[0], tip[1], tip[2],
+      Math.cos(a) * 0.4, 0.55 + rnd() * 0.35, Math.sin(a) * 0.4,
+      0.06 + rnd() * 0.05, 0.016 + rnd() * 0.01, col, 0.4, (rnd() - 0.5) * 0.4, lod ? 0 : 3);
+  }
+  return m;
+}
+
 // Broad-leaf understory: banana-like large blades or multi-fan tropical foliage.
 function makeBroad(seed, lod) {
   const rnd = seeded(seed || 3);
@@ -640,21 +691,24 @@ function makeHangingVine(seed) {
 function makeMossClump(seed) {
   const rnd = seeded((seed | 0) * 11 + 5);
   const m = new Mesh(), form = seed % 4;
-  const tufts = 12 + form * 2 + ((rnd() * 10) | 0);
+  const tufts = 14 + form * 3 + ((rnd() * 12) | 0);
   for (let i = 0; i < tufts; i++) {
     const ang = rnd() * 6.2832;
-    const r = rnd() * (0.16 + form * 0.05);
+    const r = rnd() * (0.18 + form * 0.055);
     const ox = Math.cos(ang) * r, oz = Math.sin(ang) * r;
-    const dead = rnd() < 0.08;
+    const dead = rnd() < 0.1;
+    const bright = !dead && rnd() < 0.18;
     const col = dead
       ? [0.2 + rnd() * 0.06, 0.18 + rnd() * 0.05, 0.07]
-      : [0.045 + rnd() * 0.035, 0.38 + rnd() * 0.1 + form * 0.015, 0.055 + rnd() * 0.035];
-    const nLeaf = 4 + ((rnd() * 3) | 0);
+      : bright
+        ? [0.1 + rnd() * 0.05, 0.42 + rnd() * 0.1 + form * 0.015, 0.08 + rnd() * 0.04]
+        : [0.045 + rnd() * 0.035, 0.38 + rnd() * 0.1 + form * 0.015, 0.055 + rnd() * 0.035];
+    const nLeaf = 4 + ((rnd() * 4) | 0);
     for (let k = 0; k < nLeaf; k++) {
       const a = ang + (k - 1) * 0.35 + rnd() * 0.25;
-      addLeaflet(m, ox, rnd() * 0.012, oz,
+      addLeaflet(m, ox, rnd() * 0.014, oz,
         Math.cos(a) * 0.25, 0.85 + form * 0.08 + rnd() * 0.3, Math.sin(a) * 0.25,
-        0.03 + rnd() * (0.05 + form * 0.012), 0.012 + rnd() * 0.016, col, 0.18 + rnd() * 0.22, (rnd() - 0.5) * 0.3);
+        0.028 + rnd() * (0.055 + form * 0.014), 0.011 + rnd() * 0.018, col, 0.18 + rnd() * 0.22, (rnd() - 0.5) * 0.35);
     }
   }
   return m;
@@ -680,9 +734,72 @@ function makeRootSnarl(seed) {
       ]);
     }
     const bark = [0.16 + rnd() * 0.06, 0.11 + rnd() * 0.04, 0.07];
-    tube(m, pts, 4, false, (t, ang, len) => [
-      0.014 * (1 - t * 0.65), bark[0], bark[1], bark[2], 0.02, WOOD, ang / 6.2832, len
+    tube(m, pts, 4, true, (t, ang, len) => [
+      0.014 * (1 - t * 0.65) * (1 + 0.08 * Math.sin(ang * 3 + t * 5)),
+      bark[0] * (0.9 + 0.12 * Math.sin(ang * 2)), bark[1] * 0.95, bark[2],
+      0.02, BARK, ang / 6.2832, len
     ]);
+  }
+  return m;
+}
+
+// Fallen deadwood: a curved tapering bole with a broken stub and optional short limb.
+// Forest-floor litter — not a standing tree; stay low so walk collision can ignore it.
+function makeFallenLog(seed) {
+  const rnd = seeded((seed | 0) * 47 + 11);
+  const m = new Mesh();
+  const L = 1.1 + rnd() * 1.6;
+  const fat = 0.055 + rnd() * 0.04;
+  const yawCurl = (rnd() - 0.5) * 0.55;
+  const bark = [0.14 + rnd() * 0.07, 0.1 + rnd() * 0.05, 0.07 + rnd() * 0.03];
+  const pts = [];
+  const steps = 8;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const a = yawCurl * t * t;
+    pts.push([
+      Math.cos(a) * L * t,
+      0.02 + Math.sin(t * Math.PI) * 0.04 * (0.4 + rnd() * 0.2) - t * 0.01,
+      Math.sin(a) * L * t * 0.35 + Math.sin(t * 4.2) * 0.03
+    ]);
+  }
+  addLimb(m, pts, fat, fat * (0.35 + rnd() * 0.2), 8, bark, 0, 0, 0);
+  // Broken tip flare / ragged end (short reverse stub).
+  const tip = pts[pts.length - 1];
+  const mid = pts[pts.length - 2] || tip;
+  const broken = [
+    tip[0] + (tip[0] - mid[0]) * 0.35,
+    tip[1] + 0.01,
+    tip[2] + (tip[2] - mid[2]) * 0.35
+  ];
+  addLimb(m, [tip, broken], fat * 0.38, fat * 0.08, 5, [
+    bark[0] * 0.7, bark[1] * 0.65, bark[2] * 0.55
+  ], 0, 0, 0);
+  if (rnd() > 0.35) {
+    const k = 2 + ((rnd() * (steps - 3)) | 0);
+    const b0 = pts[k];
+    const side = rnd() < 0.5 ? 1 : -1;
+    const stub = [
+      b0[0] + side * (0.12 + rnd() * 0.18),
+      b0[1] + 0.05 + rnd() * 0.08,
+      b0[2] + (rnd() - 0.5) * 0.12
+    ];
+    addLimb(m, [b0, stub], fat * 0.28, fat * 0.08, 5, bark, 0, 0, 0);
+  }
+  // Moss cushions on the upper face — same leaflets as floor moss, kept sparse.
+  const tufts = 3 + ((rnd() * 4) | 0);
+  for (let i = 0; i < tufts; i++) {
+    const t = 0.15 + rnd() * 0.7;
+    const f = t * steps, k0 = Math.min(steps - 1, f | 0);
+    const A = pts[k0];
+    const col = [0.05 + rnd() * 0.03, 0.32 + rnd() * 0.1, 0.06 + rnd() * 0.03];
+    const nLeaf = 3 + ((rnd() * 2) | 0);
+    for (let k = 0; k < nLeaf; k++) {
+      const a = rnd() * 6.2832;
+      addLeaflet(m, A[0], A[1] + fat * 0.55, A[2],
+        Math.cos(a) * 0.3, 0.7 + rnd() * 0.4, Math.sin(a) * 0.3,
+        0.035 + rnd() * 0.04, 0.014 + rnd() * 0.012, col, 0.12, (rnd() - 0.5) * 0.3);
+    }
   }
   return m;
 }
@@ -796,12 +913,25 @@ function windShelter(h, upNear, upFar) {
   return lee > 1 ? 1 : lee;
 }
 
-// A limb: tapering wood. Cross-section is oval with a spiral flute.
+// A limb: tapering bark. Cross-section is oval with spiral flute + vertical ridges.
 // flare above ~1.5 climbs as four buttress lobes; below that it is a short root swell.
+// Power taper keeps the bole fat longer, then narrows into the crown (not a linear cone).
 function addLimb(m, pts, r0, r1, sides, col, sway0, sway1, flare) {
-  tube(m, pts, sides, true, (t, ang, len) => [
-    (r0 + (r1 - r0) * t) * (1 + 0.12 * Math.cos(ang) + 0.1 * Math.sin(ang * 3 + t * 8) + (flare ? flare * Math.pow(1 - t, flare > 1.5 ? 2 : 5) * (0.5 + Math.max(0, Math.cos(ang * (flare > 1.5 ? 4 : 3)))) : 0)),
-    col[0], col[1], col[2], sway0 + (sway1 - sway0) * t, WOOD, ang / 6.2832, len]);
+  tube(m, pts, sides, true, (t, ang, len) => {
+    const taperT = Math.pow(t, 0.78);
+    const base = r0 + (r1 - r0) * taperT;
+    const oval = 1 + 0.14 * Math.cos(ang) + 0.11 * Math.sin(ang * 3 + t * 8);
+    const ridge = 1 + 0.07 * Math.sin(ang * 5 + t * 14) + 0.045 * Math.sin(ang * 2 - t * 6.5);
+    const flareAmt = flare
+      ? flare * Math.pow(1 - t, flare > 1.5 ? 2 : 5) * (0.5 + Math.max(0, Math.cos(ang * (flare > 1.5 ? 4 : 3))))
+      : 0;
+    const shade = 0.86 + 0.16 * Math.sin(ang * 3.1 + t * 9.2) * (0.55 + 0.45 * (1 - t));
+    return [
+      base * oval * ridge + base * flareAmt,
+      col[0] * shade, col[1] * shade, col[2] * shade,
+      sway0 + (sway1 - sway0) * t, BARK, ang / 6.2832, len
+    ];
+  });
 }
 
 // One lobed pad of a crown. Closed mesh, no cutouts: the outline is the radius, so a
@@ -846,31 +976,105 @@ function addCrownShell(m, cx, cy, cz, size, flat, yaw, petals, contrast, col, sw
 }
 
 // Tropical canopy. 0 rain tree, 1 kapok, 2 breadfruit, 3 fig, 4 frangipani, 5 pandanus.
+// Seed drives habit (sd%6), age class, and cultivar — each prototype is a different
+// architecture, not a tinted stamp of one mesh.
 // Leaf masses stay CROWN for the shader leaf cells.
 function makeTree(seed, lod) {
   const sd = (seed | 0) || 1, rnd = seeded(sd * 13 + 5), m = new Mesh();
   const form = Math.abs(sd) % 6;
+  // 0 young · 1 mature · 2 veteran — changes height, flare, break stubs, lobe count.
+  const age = Math.floor(Math.abs(sd) / 6) % 3;
+  // Cultivar within habit: first-branch height, crown bias, fork hunger, trunk kink.
+  const cult = Math.floor(Math.abs(sd) / 18) % 4;
   // 0 rain tree · 1 kapok · 2 breadfruit · 3 fig · 4 frangipani · 5 pandanus
-  const th = form === 1 ? 0.68 + rnd() * 0.16 : form === 5 ? 0.4 + rnd() * 0.1 : form === 2 ? 0.33 + rnd() * 0.09 : 0.37 + rnd() * 0.12;
-  const lean = form === 5 ? (rnd() - 0.5) * 0.34 : (rnd() - 0.5) * (form === 4 ? 0.28 : 0.1);
-  const bow = (rnd() - 0.5) * (form === 4 ? 0.18 : 0.06);
-  const r0 = form === 5 ? 0.014 + rnd() * 0.005 : form === 1 ? 0.04 + rnd() * 0.008 : 0.028 + rnd() * 0.008;
-  const bark = [0.18 + rnd() * 0.08, 0.14 + rnd() * 0.06, 0.1 + rnd() * 0.04];
-  const at = (t, L) => [(L || lean) * t * t + bow * Math.sin(t * 3.1 + t * 8), th * t, bow * Math.sin(t * 2.2 + form)];
+  const ageH = age === 0 ? 0.78 : age === 2 ? 1.12 : 1;
+  let th = (form === 1 ? 0.68 + rnd() * 0.16 : form === 5 ? 0.4 + rnd() * 0.1 : form === 2 ? 0.33 + rnd() * 0.09 : 0.37 + rnd() * 0.12) * ageH;
+  if (cult === 1) th *= 0.9;
+  if (cult === 3 && form !== 1) th *= 1.06;
+  const leanAmp = form === 5 ? 0.34 : form === 4 ? 0.28 : age === 2 ? 0.16 : 0.1;
+  const lean = (rnd() - 0.5) * leanAmp * (cult === 2 ? 1.35 : 1) * (age === 0 ? 0.55 : 1);
+  const bow = (rnd() - 0.5) * (form === 4 ? 0.18 : 0.06) * (cult === 0 ? 0.6 : 1.2);
+  // Second trunk kink — veterans and coastal lean cultivars read as lived-in, not extruded.
+  const kink = (cult === 2 || age === 2 ? 0.045 : 0.018) * (rnd() - 0.5);
+  const kinkT = 0.35 + cult * 0.12 + rnd() * 0.15;
+  let r0 = form === 5 ? 0.014 + rnd() * 0.005 : form === 1 ? 0.04 + rnd() * 0.008 : 0.028 + rnd() * 0.008;
+  r0 *= age === 0 ? 0.72 : age === 2 ? 1.18 : 1;
+  // Weathered bole: cooler/darker near the foot, warmer mid-bark (lichen lives in the shader).
+  const bark = [
+    (0.16 + rnd() * 0.09 + (form === 1 ? 0.02 : 0)) * (age === 2 ? 0.88 : 1),
+    (0.12 + rnd() * 0.06) * (age === 2 ? 0.9 : 1),
+    (0.08 + rnd() * 0.045) * (age === 2 ? 0.92 : 1)
+  ];
+  const tipRatio = (form === 1 ? 0.38 : form === 5 ? 0.42 : form === 2 ? 0.48 : 0.4) * (age === 0 ? 1.05 : 0.95);
+  const at = (t, L) => {
+    const kn = kink * Math.sin(Math.max(0, (t - kinkT) * 6.2832));
+    return [
+      (L || lean) * t * t + bow * Math.sin(t * 3.1 + t * 8) + kn,
+      th * t,
+      bow * Math.sin(t * 2.2 + form) + kn * 0.6
+    ];
+  };
   const rings = [12, 5, 2][lod];
   const buildTrunk = (L, fat, flareK) => {
     const pts = [];
-    for (let i = 0; i <= rings; i++) pts.push(at(Math.pow(i / rings, 1.35), L));
+    for (let i = 0; i <= rings; i++) pts.push(at(Math.pow(i / rings, 1.28), L));
     if (lod === 2) pts.push([L || lean, th + 0.2, 0]);
-    addLimb(m, pts, fat, fat * 0.55, [16, 8, 4][lod], bark, 0, 0.012, lod < 2 ? flareK : 0);
+    addLimb(m, pts, fat, fat * tipRatio, [16, 8, 4][lod], bark, 0, 0.012, lod < 2 ? flareK : 0);
     return pts;
   };
-  const flare = (form === 1 ? 2.55 : form === 3 ? 1.8 : 0.5) + rnd() * 0.2;
+  const flare = ((form === 1 ? 2.55 : form === 3 ? 1.8 : 0.5) + rnd() * 0.2)
+    * (age === 0 ? 0.55 : age === 2 ? 1.2 : 1) * (cult === 3 ? 1.15 : 1);
   buildTrunk(lean, r0, flare);
+  // Mid-bole secondary limbs — readable forks below the crown (skip far LOD).
+  // Cultivar 0 = high first fork; cultivar 3 = low heavy limbs.
+  if (lod < 2 && form !== 2) {
+    const nSec = (form === 1 ? 3 : form === 5 ? 1 : 2)
+      + (age === 2 ? 2 : age === 0 ? 0 : 1)
+      + (cult === 3 ? 1 : 0)
+      + ((rnd() * 2) | 0);
+    for (let s = 0; s < nSec; s++) {
+      const t0 = (cult === 3 ? 0.22 : cult === 0 ? 0.48 : 0.32) + rnd() * 0.32;
+      const a = s * 2.399 + rnd() * 1.1 + cult * 0.4;
+      const reach = (form === 1 ? 0.12 : 0.16) + rnd() * 0.14 + (cult === 1 ? 0.06 : 0);
+      const lift = 0.04 + rnd() * 0.08 + (age === 0 ? 0.03 : 0);
+      const s0 = at(t0);
+      const s1 = [
+        s0[0] + Math.cos(a) * reach * 0.45 + lean * 0.05,
+        s0[1] + lift + reach * (0.35 + rnd() * 0.35),
+        s0[2] + Math.sin(a) * reach * 0.45
+      ];
+      const s2 = [
+        s0[0] + Math.cos(a) * reach,
+        s1[1] + lift * 0.6 + rnd() * 0.04,
+        s0[2] + Math.sin(a) * reach
+      ];
+      addLimb(m, [s0, s1, s2], r0 * (0.22 + rnd() * 0.1), r0 * (0.06 + rnd() * 0.04),
+        [8, 5, 3][lod], bark, 0.008, 0.022, 0);
+      if (lod === 0 && (rnd() > 0.3 || age === 2)) {
+        const tip = [
+          s2[0] + Math.cos(a + 0.7) * reach * 0.35,
+          s2[1] + 0.03 + rnd() * 0.04,
+          s2[2] + Math.sin(a + 0.7) * reach * 0.35
+        ];
+        addLimb(m, [s2, tip], r0 * 0.07, r0 * 0.025, 4, bark, 0.018, 0.03, 0);
+      }
+      // Veteran break stubs — deadwood still on the bole.
+      if (lod === 0 && age === 2 && rnd() > 0.55) {
+        const stub = [
+          s1[0] + Math.cos(a - 0.9) * reach * 0.2,
+          s1[1] - 0.02,
+          s1[2] + Math.sin(a - 0.9) * reach * 0.2
+        ];
+        addLimb(m, [s1, stub], r0 * 0.08, r0 * 0.02, 4, [
+          bark[0] * 0.7, bark[1] * 0.65, bark[2] * 0.55
+        ], 0.01, 0.02, 0);
+      }
+    }
+  }
   if (form === 3) {
     // Extra stems. The random draws run at every level of detail so the crown above them
     // does not jump when the far mesh (which skips the stems) takes over.
-    const stems = 1 + ((rnd() * 2) | 0);
+    const stems = (age === 0 ? 1 : 1 + ((rnd() * 2) | 0)) + (cult === 1 ? 1 : 0);
     for (let s = 0; s < stems; s++) {
       const a = rnd() * 6.28, off = 0.04 + rnd() * 0.05;
       const rise = [];
@@ -884,7 +1088,7 @@ function makeTree(seed, lod) {
           const lift = rise[Math.min(7, Math.round(t * 7))];
           pts.push([p[0] + Math.cos(a) * off * (1 - t), p[1] * lift, p[2] + Math.sin(a) * off * (1 - t)]);
         }
-        addLimb(m, pts, r0 * 0.7, r0 * 0.4, [10, 6, 3][lod], bark, 0, 0.014, flare * 0.6);
+        addLimb(m, pts, r0 * 0.7, r0 * tipRatio * 0.9, [10, 6, 3][lod], bark, 0, 0.014, flare * 0.6);
       }
     }
   }
@@ -897,17 +1101,22 @@ function makeTree(seed, lod) {
     { flat: 0.4, petals: 3, contrast: 0.55, spread: 0.3, size: 0.72, lobes: 4, stack: 0.05 },
     { flat: 0.5, petals: 6, contrast: 0.48, spread: 0.22, size: 0.64, lobes: 5, stack: 0.08 }
   ][form];
-  const lobes = fam.lobes + (Math.abs(sd) % 2);
-  const spread = fam.spread * (0.86 + rnd() * 0.28);
+  // Cultivar / age reshape the crown — not just lobe jitter on one silhouette.
+  const lobeBias = (age === 0 ? -2 : age === 2 ? 1 : 0) + (cult === 1 ? -1 : cult === 3 ? 1 : 0);
+  const lobes = Math.max(3, fam.lobes + (Math.abs(sd) % 2) + lobeBias);
+  const spread = fam.spread * (0.78 + rnd() * 0.36) * (cult === 1 ? 0.82 : cult === 0 ? 1.12 : 1) * (age === 0 ? 0.85 : 1);
+  const crownBiasX = (cult === 2 ? 0.08 : cult === 0 ? -0.05 : 0) + (rnd() - 0.5) * 0.04;
+  const crownBiasZ = (cult === 3 ? 0.06 : 0) + (rnd() - 0.5) * 0.05;
+  const flatMul = (cult === 1 ? 1.15 : cult === 0 ? 0.88 : 1) * (age === 0 ? 0.92 : 1);
   const hue = rnd();
   const green = [
-    0.055 + hue * 0.05 + (form === 4 ? 0.025 : 0),
-    0.22 + hue * 0.07 + (form === 2 ? 0.05 : 0),
+    0.055 + hue * 0.05 + (form === 4 ? 0.025 : 0) + (age === 0 ? 0.02 : 0),
+    0.22 + hue * 0.07 + (form === 2 ? 0.05 : 0) + (age === 0 ? 0.04 : age === 2 ? -0.03 : 0),
     0.03 + (1 - hue) * 0.025
   ];
-  const dens = form === 2 ? 1.06 : form === 4 ? 0.86 : 1;
+  const dens = (form === 2 ? 1.06 : form === 4 ? 0.86 : 1) * (age === 2 ? 0.92 : 1);
   const tone = [green[0] * dens, green[1] * dens, green[2] * dens];
-  const sway0 = form === 5 ? 0.03 : 0.022;
+  const sway0 = (form === 5 ? 0.03 : 0.022) * (age === 0 ? 1.15 : 1);
   const unit = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
   const cross = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
   // A blade folded on its midrib. rich adds a drip tip (the leaves that cut the sky).
@@ -948,12 +1157,13 @@ function makeTree(seed, lod) {
   for (let i = 0; i < lobes; i++) {
     const jA = rnd(), jR = rnd(), jS = rnd(), jY = rnd(), jLimb = rnd(), jTake = rnd();
     const tier = i === 0 ? 2 : i % 3;
-    const ang = form === 4 ? jA * 6.2832 : i * 2.399 + (jA - 0.5) * (form === 2 ? 0.4 : 0.85);
+    const ang = form === 4 ? jA * 6.2832 : i * 2.399 + (jA - 0.5) * (form === 2 ? 0.4 : 0.85) + cult * 0.17;
     const rr = i === 0 ? spread * (form === 2 ? 0.15 : 0.05) : spread * (0.5 + jR * 0.55);
-    const size = ((i === 0 ? 0.22 : 0.15) * fam.size + jS * 0.05);
-    const cy = th + fam.stack + (i === 0 ? 0.14 : tier * 0.045) + jY * 0.05 + size * 0.15;
-    const cx = Math.cos(ang) * rr + lean, cz = Math.sin(ang) * rr;
-    const flat = fam.flat * (0.92 + jTake * 0.16);
+    const size = ((i === 0 ? 0.22 : 0.15) * fam.size * (age === 0 ? 0.88 : 1) + jS * 0.05);
+    const cy = th + fam.stack * (cult === 0 ? 1.25 : 1) + (i === 0 ? 0.14 : tier * 0.045) + jY * 0.05 + size * 0.15;
+    const cx = Math.cos(ang) * rr + lean + crownBiasX;
+    const cz = Math.sin(ang) * rr + crownBiasZ;
+    const flat = fam.flat * flatMul * (0.92 + jTake * 0.16);
     // Same draw on every level, so the bough exists in the same place when the mesh changes.
     const s0 = at(i === 0 ? 1 : 0.58 + jLimb * 0.34);
     const e = [cx, cy - size * flat * 0.15, cz];
@@ -965,22 +1175,35 @@ function makeTree(seed, lod) {
         const t = k / 3, a = (1 - t) * (1 - t), b = 2 * t * (1 - t), d = t * t;
         q.push([s0[0] * a + c[0] * b + e[0] * d, s0[1] * a + c[1] * b + e[1] * d, s0[2] * a + c[2] * b + e[2] * d]);
       }
-      addLimb(m, q, r0 * (i === 0 ? 0.55 : 0.32), r0 * 0.11, [5, 4, 3][lod], bark, 0.012, 0.03, 0);
-      if (lod === 0) {
-        for (let f = 0; f < 2; f++) {
-          const a2 = ang + (f ? 0.85 : -0.7);
-          const tip = [cx + Math.cos(a2) * size * 0.85, cy + size * flat * 0.05, cz + Math.sin(a2) * size * 0.85];
+      addLimb(m, q, r0 * (i === 0 ? 0.52 : 0.28), r0 * 0.09, [5, 4, 3][lod], bark, 0.012, 0.03, 0);
+      if (lod < 2) {
+        const forks = lod === 0 ? (form === 4 || form === 5 ? 3 : 3) : 2;
+        for (let f = 0; f < forks; f++) {
+          const a2 = ang + (f === 0 ? 0.85 : f === 1 ? -0.7 : 1.45) + (jLimb - 0.5) * 0.25;
+          const tip = [cx + Math.cos(a2) * size * (0.7 + f * 0.12), cy + size * flat * (0.02 + f * 0.03), cz + Math.sin(a2) * size * (0.7 + f * 0.12)];
           const mid = [(e[0] + tip[0]) * 0.5, Math.max(e[1], tip[1]) + size * 0.08, (e[2] + tip[2]) * 0.5];
-          addLimb(m, [e, mid, tip], r0 * 0.09, r0 * 0.03, 4, bark, 0.02, 0.034, 0);
+          addLimb(m, [e, mid, tip], r0 * (0.085 - f * 0.012), r0 * 0.025, lod === 0 ? 4 : 3, bark, 0.02, 0.034, 0);
+          if (lod === 0 && f < 2 && jTake > 0.4) {
+            const tw = [
+              tip[0] + Math.cos(a2 + 0.9) * size * 0.28,
+              tip[1] + size * 0.04,
+              tip[2] + Math.sin(a2 + 0.9) * size * 0.28
+            ];
+            addLimb(m, [tip, tw], r0 * 0.03, r0 * 0.012, 3, bark, 0.024, 0.036, 0);
+          }
         }
       }
     }
     addCrownShell(m, cx, cy, cz, size * shellK, flat, ang + i, fam.petals, fam.contrast, shellCol, sway0, lod, sd + i * 3);
     // Sprays sit on the pad. The count and the random stream do not depend on level of
     // detail: the coarser mesh keeps the skyline and every fourth spray, leaves bigger.
+    // Open habits (frangipani / pandanus) thin sprays; emergents keep denser pads.
     const lr = seeded(sd * 53 + i * 131 + 7);
-    const nSpray = Math.max(18, Math.min(44, Math.round(980 * size * size)));
+    const densK = form === 4 ? 0.62 : form === 5 ? 0.7 : form === 1 ? 0.88 : 1;
+    const nSpray = Math.max(14, Math.min(48, Math.round(980 * size * size * densK)));
     const big = lod ? 2.05 : 1;
+    const leafW = form === 2 ? 0.36 : form === 4 ? 0.22 : form === 5 ? 0.2 : 0.28;
+    const leafLenK = form === 2 ? 1.15 : form === 1 ? 0.9 : form === 5 ? 0.82 : 1;
     for (let k = 0; k < nSpray; k++) {
       const r0l = lr(), r1l = lr(), r2l = lr(), r3l = lr();
       const t = 0.32 + ((k + 0.37) / nSpray) * 0.64;
@@ -988,6 +1211,8 @@ function makeTree(seed, lod) {
       const petal = 1 - fam.contrast + fam.contrast * Math.pow(0.5 + 0.5 * Math.cos(ga * fam.petals + ang), 1.4);
       const skyline = Math.abs(t - 0.55) < 0.12 || petal > 0.8;
       const keep = lod === 0 || skyline || (k % 4 === 0);
+      // Extra canopy gaps on open / sparse habits so pads do not read as a solid foam.
+      if (form >= 4 && r3l < 0.22 && !skyline) continue;
       if (lod === 2 || !keep) continue;
       const u = 0.12 + t * 0.84;
       const shoulder = Math.sin(Math.pow(u, 0.58) * Math.PI);
@@ -998,7 +1223,7 @@ function makeTree(seed, lod) {
       const upK = Math.max(0, Math.min(1, out[1] * 0.5 + 0.45));
       const lightK = 0.55 + 0.55 * upK * upK;
       const sa = unit(cross(out, [0.31, 0.9, 0.29])), sb = cross(out, sa);
-      const nLeaf = 4;
+      const nLeaf = form === 4 ? 3 : form === 2 ? 5 : 4;
       for (let q = 0; q < nLeaf; q++) {
         const a = q / nLeaf * 6.2832 + r0l * 0.8, ca = Math.cos(a), sn = Math.sin(a);
         const d = unit([
@@ -1007,16 +1232,17 @@ function makeTree(seed, lod) {
           sa[2] * ca + sb[2] * sn + out[2] * 0.35
         ]);
         const face = unit([out[0] * 0.65, out[1] * 0.5 + 0.8, out[2] * 0.65]);
-        const len = (0.028 + 0.018 * r2l) * big;
-        const young = r3l > 0.88 ? 1 : 0;
+        const len = (0.024 + 0.022 * r2l) * big * leafLenK;
+        const young = r3l > 0.82 ? 1 : 0;
+        const aged = r3l < 0.12 ? 1 : 0;
         const col = [
-          tone[0] * lightK * (0.86 + 0.4 * r2l) * (1 + 0.85 * young),
-          tone[1] * lightK * (0.86 + 0.4 * r2l) * (1 + 0.3 * young),
-          tone[2] * lightK * 0.9
+          tone[0] * lightK * (0.86 + 0.4 * r2l) * (1 + 0.85 * young) * (1 - 0.18 * aged),
+          tone[1] * lightK * (0.86 + 0.4 * r2l) * (1 + 0.3 * young) * (1 - 0.28 * aged),
+          tone[2] * lightK * 0.9 * (1 - 0.1 * aged)
         ];
         leafAt(
           [o[0] + d[0] * 0.004, o[1] + d[1] * 0.004, o[2] + d[2] * 0.004],
-          d, face, out, len, len * (0.28 + 0.1 * r0l), col, sway0 + upK * 0.03, false, (r3l - 0.5) * 0.4);
+          d, face, out, len, len * (leafW + 0.1 * r0l), col, sway0 + upK * 0.03, young > 0 && form !== 5, (r3l - 0.5) * 0.55);
       }
     }
     // Leaves that actually cut the sky: longer, dripping, on the shoulder of each pad.

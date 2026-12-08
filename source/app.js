@@ -2013,14 +2013,29 @@ async function main() {
       if (h < 1.9 || vnoise(x * 0.02 + 9, z * 0.02) < 0.5 || forestMask(x, z, h, fieldSlope(world, x, z)) > 0.48) continue;
       if (plantFlower(x, z)) n++;
     }
-    // Interior forest: pick form by habitat — slender near coast, emergent inland, rounded in dense cover.
-    // Bounding radius must match canopy size or distant trees fail the pixel/frustum tests and pop.
-    const treeIds = [31, 48, 65, 82, 99, 116, 133, 150, 167, 184, 201, 218].map((sd) => scatter.proto([makeTree(sd, 0), makeTree(sd, 1), makeTree(sd, 2)], 7.5, [48, 130], [28, 95]));
-    const treeSeeds = [31, 48, 65, 82, 99, 116, 133, 150, 167, 184, 201, 218];
+    // Interior forest: grown anatomy + placement ecology (Phase 2 diversity — not ecosystem-done).
+    // Seeds: form=sd%6, age=floor(sd/6)%3, cultivar=floor(sd/18)%4.
+    // sd = 18*cultivar + 6*age + form (skip 0 → 72). Exactly 30 prototypes (5 per habit).
+    const treeSeeds = [
+      // rain 0 — young c0/c2, mature c0/c1, veteran c0
+      72, 36, 6, 24, 12,
+      // kapok 1 — veteran c3 for cult spread
+      1, 37, 7, 25, 67,
+      // breadfruit 2
+      2, 38, 8, 26, 14,
+      // fig 3
+      3, 39, 9, 27, 69,
+      // frangipani 4
+      4, 40, 10, 28, 16,
+      // pandanus 5
+      5, 41, 11, 29, 71
+    ];
+    const treeIds = treeSeeds.map((sd) => scatter.proto([makeTree(sd, 0), makeTree(sd, 1), makeTree(sd, 2)], 7.5, [48, 130], [28, 95]));
     let trees = 0;
     const treeSites = [];
     const treeWindIx = [];
     const placedForms = [];
+    const placedSeeds = [];
     // ZONE-TREE-BEGIN
     // Forms: 0 rain, 1 kapok, 2 breadfruit, 3 fig, 4 frangipani, 5 pandanus.
     function zoneTreeForms(h, slope, inland, moist, fm) {
@@ -2030,13 +2045,14 @@ async function main() {
       if (fm > 0.65 && inland > 0.45) return [1, 2, 3, 0];
       return [0, 1, 2, 3];
     }
+    function treeAgeOf(sd) { return Math.floor(Math.abs(sd) / 6) % 3; }
     function hash01(ix, iz) {
       let n = Math.imul(ix | 0, 374761393) + Math.imul(iz | 0, 668265263);
       n = Math.imul(n ^ (n >>> 13), 1274126177);
       return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
     }
     function nearestTreeForm(sites, forms, x, z) {
-      let best = -1, bd = 144;
+      let best = -1, bd = 196;
       for (let t = 0; t < forms.length; t++) {
         const dx = sites[t * 4] - x, dz = sites[t * 4 + 1] - z;
         const d2 = dx * dx + dz * dz;
@@ -2044,7 +2060,34 @@ async function main() {
       }
       return best;
     }
-    function pickZonedTree(ids, seeds, x, z, forms, nearForm) {
+    // state = { seeds, forms, sites } from the live planter or terrain-zone-check.
+    function nearbySeedUsed(x, z, sd, minD2, state) {
+      const P = state && state.seeds, S = state && state.sites;
+      if (!P || !S || !P.length) return false;
+      for (let t = 0; t < P.length; t++) {
+        if (P[t] !== sd) continue;
+        const dx = S[t * 4] - x, dz = S[t * 4 + 1] - z;
+        if (dx * dx + dz * dz < minD2) return true;
+      }
+      return false;
+    }
+    // Same-habit fraction inside radius — CEO RETURN: no form-twin re-clone clusters.
+    function localFormFrac(x, z, form, minD2, state) {
+      const F = state && state.forms, S = state && state.sites;
+      if (!F || !S || !F.length) return 0;
+      let n = 0, same = 0;
+      for (let t = 0; t < F.length; t++) {
+        const dx = S[t * 4] - x, dz = S[t * 4 + 1] - z;
+        if (dx * dx + dz * dz >= minD2) continue;
+        n++;
+        if (F[t] === form) same++;
+      }
+      return n ? same / n : 0;
+    }
+    // Prefer age by ecology: gaps → young; deep canopy / inland → mature+veteran.
+    // wantAge optional — terrain-zone-check calls without it and still expects determinism.
+    // No form-twins collapse: pick among the whole filtered pool (CEO RETURN hard #1).
+    function pickZonedTree(ids, seeds, x, z, forms, nearForm, wantAge, state) {
       const idx = [];
       for (let k = 0; k < seeds.length; k++) {
         if (forms.indexOf(seeds[k] % 6) >= 0) idx.push(k);
@@ -2056,16 +2099,49 @@ async function main() {
         for (let i = 0; i < idx.length; i++) if ((seeds[idx[i]] % 6) !== nearForm) alt.push(idx[i]);
         if (alt.length) pool = alt;
       }
+      // Age band when the planter asks — grown stand structure, not random stamps.
+      if (wantAge === 0 || wantAge === 1 || wantAge === 2) {
+        const aged = [];
+        for (let i = 0; i < pool.length; i++) {
+          if (treeAgeOf(seeds[pool[i]]) === wantAge) aged.push(pool[i]);
+        }
+        if (aged.length) pool = aged;
+        else {
+          const soft = [];
+          for (let i = 0; i < pool.length; i++) {
+            const a = treeAgeOf(seeds[pool[i]]);
+            if (Math.abs(a - wantAge) <= 1) soft.push(pool[i]);
+          }
+          if (soft.length) pool = soft;
+        }
+      }
+      // Reject same prototype (~18 m) and same habit when local form frac would exceed 0.34 (~22 m).
+      const diverse = [];
+      for (let i = 0; i < pool.length; i++) {
+        const sd = seeds[pool[i]], form = sd % 6;
+        if (nearbySeedUsed(x, z, sd, 324, state)) continue;
+        if (localFormFrac(x, z, form, 484, state) > 0.34) continue;
+        diverse.push(pool[i]);
+      }
+      if (diverse.length) pool = diverse;
+      else {
+        // Soft: still block same seed; allow form only if nothing else left.
+        const soft = [];
+        for (let i = 0; i < pool.length; i++) {
+          if (!nearbySeedUsed(x, z, seeds[pool[i]], 324, state)) soft.push(pool[i]);
+        }
+        if (soft.length) pool = soft;
+      }
       const hx = hash01((x * 2.7 + 40) | 0, (z * 2.7 - 15) | 0);
-      const formPick = pool[Math.min(pool.length - 1, (hx * pool.length) | 0)];
-      const form = seeds[formPick] % 6;
-      const twins = [];
-      for (let i = 0; i < pool.length; i++) if ((seeds[pool[i]] % 6) === form) twins.push(pool[i]);
       const hy = hash01((x * 5.1 - 8) | 0, (z * 4.3 + 21) | 0);
-      const chosen = twins[Math.min(twins.length - 1, (hy * twins.length) | 0)];
-      return { id: ids[chosen], form: form };
+      // Mix two hashes so habit choice is not a single-bin collapse into form twins.
+      const pick = (hx * 0.61 + hy * 0.39);
+      const chosen = pool[Math.min(pool.length - 1, (pick * pool.length) | 0)];
+      const form = seeds[chosen] % 6;
+      return { id: ids[chosen], form: form, seed: seeds[chosen], age: treeAgeOf(seeds[chosen]), ix: chosen };
     }
     // ZONE-TREE-END
+    const treePickState = { seeds: placedSeeds, forms: placedForms, sites: treeSites };
     for (let i = 0; i < q.forest * 32 && trees < q.forest; i++) {
       const x = (rnd() - 0.5) * 470;
       const z = (rnd() - 0.5) * 410;
@@ -2074,30 +2150,41 @@ async function main() {
       if (h < 1.9) continue;
       const s = fieldSlope(world, x, z);
       const fm = forestMask(x, z, h, s);
-      if (fm < 0.28 + rnd() * 0.5) continue;
-      // Competition-like spacing + clearings — real forests are not uniform game scatter.
-      if (vnoise(x * 0.045 + 2, z * 0.045) < 0.28 && rnd() < 0.62) continue;
-      if (vnoise(x * 0.012 + 5, z * 0.012) < 0.32 && rnd() < 0.45) continue;
+      // Gaps: keep a real clearing band (low mask) instead of stamping canopy edge to edge.
+      const gapField = vnoise(x * 0.018 + 7, z * 0.018);
+      const clearField = vnoise(x * 0.045 + 2, z * 0.045);
+      if (fm < 0.22 + rnd() * 0.45) continue;
+      if (clearField < 0.26 && rnd() < 0.72) continue;
+      if (gapField < 0.22 && rnd() < 0.55) continue;
+      if (vnoise(x * 0.012 + 5, z * 0.012) < 0.3 && rnd() < 0.48) continue;
       const inland = smooth01(3, 14, h);
-      const tall = (h < 4 ? 6.2 : 7.2) + inland * (5.5 + rnd() * 3) + rnd() * 4;
+      // Age ecology: open/gap → young; mid canopy → mature; deep inland shade → veteran.
+      let wantAge = 1;
+      if (gapField < 0.38 || fm < 0.4 || clearField < 0.4) wantAge = 0;
+      else if (fm > 0.7 && inland > 0.5) wantAge = 2;
+      else if (rnd() < 0.22) wantAge = 2;
+      else if (rnd() < 0.28) wantAge = 0;
+      const ageScale = wantAge === 0 ? 0.55 + rnd() * 0.28 : wantAge === 2 ? 1.05 + rnd() * 0.28 : 0.85 + rnd() * 0.28;
+      const tall = ((h < 4 ? 6.2 : 7.2) + inland * (5.5 + rnd() * 3) + rnd() * 4) * ageScale;
       const sy = 0.78 + rnd() * 0.5;
-      const tint = [0.72 + rnd() * 0.4, 0.74 + rnd() * 0.32, 0.68 + rnd() * 0.35];
+      // Mild tint only — silhouette must already differ via prototype, not paint.
+      const tint = [0.86 + rnd() * 0.22, 0.88 + rnd() * 0.18, 0.84 + rnd() * 0.2];
       // Coast keeps pandanus and frangipani. Steep high ridges take emergents.
-      // Everywhere else is interior forest, so beach species do not fill the slopes.
       // The discarded draw keeps the scatter RNG aligned with the rocks and grass below.
       rnd();
       const forms = zoneTreeForms(h, s, inland, moistAt(x, z, h), fm);
       const near = nearestTreeForm(treeSites, placedForms, x, z);
-      const picked = pickZonedTree(treeIds, treeSeeds, x, z, forms, near);
+      const picked = pickZonedTree(treeIds, treeSeeds, x, z, forms, near, wantAge, treePickState);
       // Each habit gives to the wind in its own way: the emergent stands stiff, the slender
       // and the sparse bend, and of one habit the taller tree moves further.
-      const flex = [0.75, 0.5, 0.6, 0.8, 0.9, 1][picked.form] * (0.5 + 0.5 * tall / 19);
+      const flex = [0.75, 0.5, 0.6, 0.8, 0.9, 1][picked.form] * (0.5 + 0.5 * tall / 19) * (picked.age === 0 ? 1.15 : 1);
       // Buttress flare ≈ 0.05·tall; old 0.15 m bury left the downhill rim floating on slopes.
       scatter.add(picked.id, x, stemY(x, z, h, 0.055 * tall * sy), z, rnd() * 6.28, tall, tint, sy, flex * (0.85 + rnd() * 0.3), rnd());
       treeWindIx.push(scatter.kind.length - 1);
       walkHits.push(x, z, 0.03 * tall);
       treeSites.push(x, z, h, tall);
       placedForms.push(picked.form);
+      placedSeeds.push(picked.seed);
       trees++;
     }
     const rockSites = [];
@@ -2190,10 +2277,12 @@ async function main() {
       const hangIds = [4, 11, 18, 26].map((sd) => scatter.proto([makeHangingVine(sd)], 2.6, [60]));
       const mossIds = protoSet([2, 6, 10, 15, 20, 25], makeMossClump, 1.15);
       const rootIds = protoSet([5, 9, 16, 22], makeRootSnarl, 1.2);
-      let vines = 0, mossN = 0, roots = 0;
+      const logIds = [3, 7, 12, 19, 27].map((sd) => scatter.proto([makeFallenLog(sd)], 2.2, [40]));
+      let vines = 0, mossN = 0, roots = 0, logs = 0;
       const vineBudget = q.vines | 0;
       const mossBudget = q.moss | 0;
       const rootBudget = Math.max(14, (q.moss * 0.28) | 0);
+      const logBudget = Math.max(10, Math.min(48, (q.forest * 0.09) | 0));
       // Climbing vines reclaim inland rock faces (structure overgrowth).
       // Never on dry shoreline sand — keep climbers inland of beachEdge / foreshore.
       for (let i = 0; i < rockSites.length && vines < vineBudget * 0.35; i += 4) {
@@ -2318,6 +2407,34 @@ async function main() {
           [0.85 + og() * 0.2, 0.75 + og() * 0.15, 0.6 + og() * 0.15], 1, 0.15, og());
         roots++;
       }
+      // Fallen deadwood near canopy trees — prefer veterans / tall boles; sparse litter.
+      for (let i = 0; i < treeSites.length && logs < logBudget; i += 4) {
+        const tx = treeSites[i], tz = treeSites[i + 1], th = treeSites[i + 2], tall = treeSites[i + 3];
+        // Young saplings rarely leave logs; veterans seed the floor.
+        const fallChance = tall > 12 ? 0.62 : tall > 8 ? 0.4 : 0.18;
+        if (og() > fallChance) continue;
+        const eco = ecoPrefs(tx, tz, th, fieldSlope(world, tx, tz));
+        if (eco.shade < 0.28 && eco.jungle < 0.3) continue;
+        const a = og() * 6.28, r = 0.9 + og() * (1.4 + tall * 0.04);
+        const x = tx + Math.cos(a) * r, z = tz + Math.sin(a) * r;
+        if (nearCabin(x, z)) continue;
+        const h = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
+        if (h < 1.2 || h > 14 || sl > 0.5) continue;
+        const sc = 0.85 + og() * 1.15 + Math.min(0.45, tall * 0.02);
+        scatter.add(pick(logIds, x, z), x, h + 0.012, z, a + (og() - 0.5) * 0.6, sc,
+          [0.9 + og() * 0.2, 0.82 + og() * 0.15, 0.7 + og() * 0.15], 1, 0.12, og());
+        logs++;
+        if (logs < logBudget && og() < 0.35 + eco.moist * 0.25) {
+          const a2 = a + 1.1 + og(), r2 = 0.4 + og() * 0.9;
+          const x2 = x + Math.cos(a2) * r2, z2 = z + Math.sin(a2) * r2;
+          const h2 = fieldSample(world, x2, z2);
+          if (h2 > 1.1 && h2 < 14 && fieldSlope(world, x2, z2) < 0.48) {
+            scatter.add(pick(mossIds, x2, z2), x2, h2 + 0.004, z2, og() * 6.28, 0.7 + og() * 0.55,
+              [0.62, 1.08, 0.66], 0.22, 0.3, og());
+            mossN++;
+          }
+        }
+      }
       // Extra moist ferns in jungle hollows (dead tint mix).
       const fernExtra = Math.max(18, (q.broad * 0.65) | 0);
       let fe = 0;
@@ -2336,6 +2453,38 @@ async function main() {
         const fsc = 1.15 + og() * 1.35, fsy = 0.55 + og() * 0.5;
         scatter.add(pick(fernIds, x, z), x, stemY(x, z, h, 0.06 * fsc * fsy), z, og() * 6.28, fsc, tint, fsy, 0.95 + og() * 0.45, og());
         fe++;
+      }
+      // Gap-edge understory: ferns/shrubs + distinct saplings (makeSapling), never scaled canopy stamps.
+      const saplingIds = [2, 5, 9, 14, 21, 28, 33, 40].map((sd) =>
+        scatter.proto([makeSapling(sd, 0), makeSapling(sd, 1)], 1.8, [50]));
+      const gapBudget = Math.max(16, (q.broad * 0.55) | 0);
+      let gapN = 0;
+      for (let i = 0; i < gapBudget * 40 && gapN < gapBudget; i++) {
+        const x = (og() - 0.5) * 420, z = (og() - 0.5) * 360;
+        if (nearCabin(x, z)) continue;
+        const h = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
+        if (h < 1.4 || h > 16 || sl > 0.4) continue;
+        const fm = forestMask(x, z, h, sl);
+        const gap = vnoise(x * 0.018 + 7, z * 0.018);
+        // Edge of a clearing: not deep shade, not open meadow.
+        if (gap > 0.55 || gap < 0.18) continue;
+        if (fm > 0.72 || fm < 0.12) continue;
+        const roll = og();
+        if (roll < 0.34) {
+          const fsc = 1.05 + og() * 1.2, fsy = 0.5 + og() * 0.45;
+          scatter.add(pick(fernIds, x, z), x, stemY(x, z, h, 0.06 * fsc * fsy), z, og() * 6.28, fsc,
+            [0.82 + og() * 0.25, 0.9 + og() * 0.18, 0.78 + og() * 0.2], fsy, 0.95, og());
+        } else if (roll < 0.58) {
+          const ssc = 1.3 + og() * 1.6, ssy = 0.6 + og() * 0.5;
+          scatter.add(pick(shrubIds, x, z), x, stemY(x, z, h, 0.1 * ssc * ssy), z, og() * 6.28, ssc,
+            [0.85 + og() * 0.22, 0.9 + og() * 0.16, 0.8 + og() * 0.18], ssy, plantSoft(), og());
+        } else {
+          // Distinct sapling anatomy — whip trunk + forked laterals (CEO RETURN hard #2).
+          const ssc = 1.6 + og() * 1.8, ssy = 0.85 + og() * 0.35;
+          scatter.add(pick(saplingIds, x, z), x, stemY(x, z, h, 0.04 * ssc * ssy), z, og() * 6.28, ssc,
+            [0.9 + og() * 0.15, 0.92 + og() * 0.12, 0.88 + og() * 0.14], ssy, 0.7 + og() * 0.35, og());
+        }
+        gapN++;
       }
     }
     const stackList = [];
