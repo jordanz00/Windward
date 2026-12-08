@@ -4301,12 +4301,15 @@ async function main() {
           muted: muted, shore: shore, near: nearBreak, wood: wood, under: under, uw: uw,
           rain: sim.rain, sea: sim.sea, gust: gust, alt: alt, land: land, dark: dark
         });
-        audio.swell.gain.value = mix.swell;
-        audio.surf.gain.value = mix.surf;
-        audio.body.gain.value = mix.body;
-        audio.hiss.gain.value = mix.hiss;
-        audio.wind.gain.value = mix.wind;
-        audio.insects.gain.value = mix.insect;
+        // Bed levels ride the AudioParam timeline (setTarget) so a hitchy frame does not
+        // snap six gains in lockstep with GPU encode. Mix still comes from env-sim.
+        const at = audio.ac.currentTime, bedTau = 0.05;
+        audio.swell.gain.setTargetAtTime(mix.swell, at, bedTau);
+        audio.surf.gain.setTargetAtTime(mix.surf, at, bedTau);
+        audio.body.gain.setTargetAtTime(mix.body, at, bedTau);
+        audio.hiss.gain.setTargetAtTime(mix.hiss, at, bedTau);
+        audio.wind.gain.setTargetAtTime(mix.wind, at, bedTau);
+        audio.insects.gain.setTargetAtTime(mix.insect, at, bedTau);
         audio.air({
           heat: smooth01(0.15, 0.6, sy) * (1 - 0.7 * sim.cover), dark: dark, low: smooth01(0.4, 0.1, sy) * (1 - dark),
           dawn: smooth01(5, 6, sim.hour) * (1 - smooth01(7.5, 9, sim.hour)), rain: sim.rain, gust: gust,
@@ -4334,12 +4337,14 @@ async function main() {
         // Swim-speed water rush while submerged (Abyssal audio cue).
         const spd = Math.hypot(velX, velY, velZ);
         const m = muted ? 0 : 1;
-        audio.rush.value = m * (0.045 * Math.pow(Math.min(spd / 14, 1), 1.2) * uw);
-        if (uw > 0.05) audio.rushF.frequency.value = 160 + spd * 12 + deepAmt * 40;
+        const rushGoal = m * (0.045 * Math.pow(Math.min(spd / 14, 1), 1.2) * uw);
+        // api.rush is the GainNode (same shape as swell); Param is .gain.
+        audio.rush.gain.setTargetAtTime(rushGoal, at, 0.08);
+        if (uw > 0.05) audio.rushF.frequency.setTargetAtTime(160 + spd * 12 + deepAmt * 40, at, 0.1);
         // Pressure rumble grows with depth; silent above water.
         if (audio.pressure) {
-          audio.pressure.gain.value = m * (0.035 * deepAmt * deepAmt * uw);
-          if (audio.pressureF) audio.pressureF.frequency.value = 55 + deepAmt * 50;
+          audio.pressure.gain.setTargetAtTime(m * (0.035 * deepAmt * deepAmt * uw), at, 0.12);
+          if (audio.pressureF) audio.pressureF.frequency.setTargetAtTime(55 + deepAmt * 50, at, 0.12);
         }
       }
       if (showHint > 0) {

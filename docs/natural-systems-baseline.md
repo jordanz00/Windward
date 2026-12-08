@@ -146,8 +146,8 @@ Legacy open PRs (ocean/surf experiments) remain open and **out of scope** for Na
 | Seafloor geology beyond coverage gate | Coverage ≠ believable geology; sand deposits, shelves, eye continuity | **3** |
 | Forest ecology beyond prototypes | Understory coherence, litter/soil read, no wildlife expansion | **2** |
 | Env coherence across consumers | One world state; avoid second weather/wind clocks; more consumers | **4** (landed `7d76579`) |
-| Tip `perf-bench` + performance baseline | Software matrix + empty real-GPU slots; `criticalGzip` WARN | **5** (in flight) |
-| Audio decoupling + listen QA | Mix/graph ≠ immersion; beds still coupled to frame path concerns | **6** |
+| Tip `perf-bench` + performance baseline | Software matrix + empty real-GPU slots; `criticalGzip` WARN | **5** (landed `a577c42`) |
+| Audio decoupling + listen table | Bed setTarget + AQ rows (ear UNVERIFIED on headless) | **6** (in flight) |
 | Stale Stage 1 “FAIL seafloor” docs | Mislead implementers if treated as tip truth | Docs hygiene (note in Phase 3/5) |
 
 ### 3.3 Redundant / stale (do not treat as tip authority)
@@ -192,7 +192,7 @@ Keep them as historical companions; **this file** is the Natural Systems Phase 0
 | Seafloor visual continuity | **UNVERIFIED** | Phase 3 + Phase 1 shots |
 | Forest visual ecology | **UNVERIFIED** | Phase 2 + Phase 1 shots |
 | Tip `perf-bench` on `e336017` | Superseded by tip `7d76579` Phase 5 baseline | Phase 5 |
-| Audio listen table (`AUDIO_QUALITY.md`) | Empty | Phase 6 |
+| Audio listen table (`AUDIO_QUALITY.md`) | Rows filled; ear **UNVERIFIED** on headless | Phase 6 |
 | Independent Grok review of this baseline | Pending | Before owner merge if owner requires |
 
 ---

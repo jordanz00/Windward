@@ -212,19 +212,20 @@ function makeAudio() {
     const breeze = Math.min(1, s.gust / 6);
     const blow = Math.min(1, s.gust / 11);
     // Hierarchy: ocean carries the bed; insects stay a quiet texture (no metal ring).
-    cicadas.gain.value = m * 0.032 * s.heat * dry * (0.25 + 0.75 * s.wood) * up * api.hush * (1 - 0.4 * blow);
-    crickets.gain.value = m * 0.024 * s.dark * dry * (0.4 + 0.6 * s.wood) * up * (1 - 0.5 * blow);
-    chorus.gain.value = m * 0.016 * Math.max(s.dark, s.low * 0.5) * dry * up;
+    // Ease AudioParams (not GainNode expandos) so air textures do not hitch with a frame spike.
+    ease(cicadas.gain, m * 0.032 * s.heat * dry * (0.25 + 0.75 * s.wood) * up * api.hush * (1 - 0.4 * blow));
+    ease(crickets.gain, m * 0.024 * s.dark * dry * (0.4 + 0.6 * s.wood) * up * (1 - 0.5 * blow));
+    ease(chorus.gain, m * 0.016 * Math.max(s.dark, s.low * 0.5) * dry * up);
     // Open hiss vs leaf patter. Same rain amount, split by the canopy in wwAudioMix.
-    rain.gain.value = s.mix.rainOpen;
-    patter.gain.value = s.mix.patter;
-    rustle.gain.value = m * 0.02 * g2 * (0.25 + 0.75 * s.wood) * up;
-    // Subtle air under the ocean bed.
-    ease(airFar.gain, m * 0.022 * (0.2 + 0.8 * breeze) * up);
-    ease(airCoast.gain, m * 0.032 * blow * (0.35 + 0.65 * (s.shore || 0)) * up);
-    ease(airPalm.gain, m * 0.026 * g2 * (0.2 + 0.8 * (s.palm || 0)) * up);
-    ease(airCanopy.gain, m * 0.028 * g2 * (0.15 + 0.85 * s.wood) * up);
-    ease(airGrass.gain, m * 0.014 * breeze * (1 - 0.6 * s.wood) * (1 - (s.shore || 0) * 0.3) * up);
+    ease(rain.gain.gain, s.mix.rainOpen);
+    ease(patter.gain.gain, s.mix.patter);
+    ease(rustle.gain.gain, m * 0.02 * g2 * (0.25 + 0.75 * s.wood) * up);
+    // Subtle air under the ocean bed (windBed.gain is the GainNode).
+    ease(airFar.gain.gain, m * 0.022 * (0.2 + 0.8 * breeze) * up);
+    ease(airCoast.gain.gain, m * 0.032 * blow * (0.35 + 0.65 * (s.shore || 0)) * up);
+    ease(airPalm.gain.gain, m * 0.026 * g2 * (0.2 + 0.8 * (s.palm || 0)) * up);
+    ease(airCanopy.gain.gain, m * 0.028 * g2 * (0.15 + 0.85 * s.wood) * up);
+    ease(airGrass.gain.gain, m * 0.014 * breeze * (1 - 0.6 * s.wood) * (1 - (s.shore || 0) * 0.3) * up);
     // Gust whoosh: open filters briefly when a strong cell arrives.
     if (s.gust > api._gustPeak + 1.8 && s.gust > 7) {
       api._gustPeak = s.gust;

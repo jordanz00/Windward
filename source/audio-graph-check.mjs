@@ -17,8 +17,11 @@ function check(name, cond, detail) {
   }
 }
 
-check('the frame still writes the ocean bed through the gain param', app.includes('audio.swell.gain.value = mix.swell') && app.includes('audio = makeAudio()'));
+check('the frame eases ocean beds via setTargetAtTime', app.includes('audio.swell.gain.setTargetAtTime(mix.swell') && app.includes('audio = makeAudio()'));
+check('rush uses GainNode.gain AudioParam', app.includes('audio.rush.gain.setTargetAtTime(rushGoal') && !app.includes('audio.rush.setTargetAtTime('));
+check('bed tau keeps env-sim mix (no second climate)', app.includes('rain: sim.rain, sea: sim.sea, gust: gust'));
 check('score is still evaluated from the deferred chunk', audioJs.includes("getElementById('ww-deferred-score')") && audioJs.includes('(0, eval)(el.textContent)'));
+check('air textures ease AudioParams (decoupled from hard assigns)', audioJs.includes('ease(cicadas.gain') && audioJs.includes('ease(rain.gain.gain') && audioJs.includes('ease(airFar.gain.gain'));
 
 function round(v) {
   return Math.round(v * 1e6) / 1e6;
@@ -119,6 +122,8 @@ const clear = {
 };
 a.api.air(clear);
 b.api.air(clear);
+// One air() tick only eases partway (decoupled); converge for identity locks.
+for (let i = 0; i < 80; i++) { a.api.air(clear); b.api.air(clear); }
 check('makeAudio returns a live graph', a.api && a.api.alive === true && a.nodes === 130, 'nodes ' + a.nodes);
 
 const spec = (filters) => filters.map((f) => [f.type, round(f.frequency.value), round(f.Q.value), round(f.gain.value)].join('|')).sort();
@@ -147,9 +152,11 @@ check('master, muffler, and effects bus', a.api.master.gain.value === 0.85 && a.
 // Cicadas: 0.032 * heat * dry * (0.25 + 0.75 * wood) * up * hush, with this clear noon.
 const cicada = 0.032 * 1 * 1 * (0.25 + 0.75 * 1) * 1 * 1;
 const gainValues = a.gains.map((g) => round(g.gain.value));
-check('a clear noon sets the cicada bus to 0.032', Math.abs(cicada - 0.032) < 1e-12 && gainValues.some((v) => Math.abs(v - 0.032) < 1e-6));
+check('a clear noon eases the cicada bus to 0.032', Math.abs(cicada - 0.032) < 1e-12 && gainValues.some((v) => Math.abs(v - 0.032) < 1e-4));
 check('bird amount on that noon is 0.5', Math.abs(a.api.birds - 0.5) < 1e-12);
-check('the air-bed AudioParams stay at 0', a.api.airFar.gain.value === 0 && a.api.airCoast.gain.value === 0 && a.api.airPalm.gain.value === 0 && a.api.airCanopy.gain.value === 0 && a.api.airGrass.gain.value === 0);
+// breeze=0 → airFar target 0.0044; coast/palm/canopy/grass stay near 0 without gust/wood/shore.
+check('airFar eases toward the calm bed', Math.abs(a.api.airFar.gain.value - 0.0044) < 1e-4);
+check('ungusted air beds stay near silence', a.api.airCoast.gain.value < 1e-4 && a.api.airPalm.gain.value < 1e-4 && a.api.airCanopy.gain.value < 1e-4 && a.api.airGrass.gain.value < 1e-3);
 
 if (failed) {
   console.error('audio-graph-check FAIL (' + failed + ')');

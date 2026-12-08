@@ -60,10 +60,10 @@ check('env sea formula still the live one', envSrc.includes('env.sea = (0.72 + 0
 check('env wind boost still feeds that sea', envSrc.includes('const wxBoost = 0.55 + 0.45 * Math.min(seaAmp, 1.5) + 0.15 * v[1] + 0.1 * v[5]'));
 check('opening water amp is 1.05', /const WATER = \{ amp: 1\.05,/.test(appSrc));
 check('frame asks wwAudioMix', appSrc.includes('const mix = wwAudioMix({'));
-check('swell gain is the mix', appSrc.includes('audio.swell.gain.value = mix.swell'));
+check('swell gain is the mix', appSrc.includes('audio.swell.gain.setTargetAtTime(mix.swell'));
 check('retired swell expression is gone', !appSrc.includes('audio.swell.gain.value = sea * 0.2'));
-check('rain bed is the mix', audioSrc.includes('rain.gain.value = s.mix.rainOpen'));
-check('patter bed is the mix', audioSrc.includes('patter.gain.value = s.mix.patter'));
+check('rain bed is the mix', audioSrc.includes('ease(rain.gain.gain, s.mix.rainOpen)'));
+check('patter bed is the mix', audioSrc.includes('ease(patter.gain.gain, s.mix.patter)'));
 
 const rows = {};
 for (const m of envSrc.matchAll(/^\s{2}([a-z]+): \['[^']*', ([0-9.]+), ([0-9.]+), [0-9.]+, [0-9.]+, ([0-9.]+), ([0-9.]+)/gm)) {
