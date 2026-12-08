@@ -301,7 +301,9 @@ fn tonemap(c: vec3<f32>) -> vec3<f32> {
 // Production swapchain exits must call present(). Debug uwDebug bands may use tonemap-only
 // or raw linear — those call sites are labeled NON-PRODUCTION so the grade cannot silently drift.
 fn present(linear: vec3<f32>, frag: vec2<f32>) -> vec3<f32> {
-  var hdr = linear * (1.0 + 0.14 * F.under);
+  // Photorealism P0-C: UW HDR lift stays modest (0.11) so caustic peak * present()
+  // stays coherent with the surface Fresnel window (1 - F_water) after column absorption.
+  var hdr = linear * (1.0 + 0.11 * F.under);
   let hi = max(max(hdr.r, hdr.g), hdr.b);
   hdr += hdr * sat((hi - 1.15) * 0.55) * 0.18;
   var col = tonemap(hdr);
@@ -702,8 +704,10 @@ fn shade(world: vec3<f32>, nrm: vec3<f32>, albedo: vec3<f32>, leaf: f32, gloss: 
         let dCam = length(toCam);
         return exp(-depth * vec3<f32>(0.24, 0.07, 0.048) - dCam * vec3<f32>(0.085, 0.024, 0.016) * underK());
       }
-      let causK = mix(2.75, 3.85, underK());
-      let nearShore = mix(1.45, 1.0, sat(depth / 2.6));
+      // Photorealism P0-C: primary caustic fades as underK rises — AG path owns UW caustic energy
+      // so shade + present() do not double-count vs the surface Fresnel window.
+      let causK = mix(2.05, 0.42, underK());
+      let nearShore = mix(1.35, 1.0, sat(depth / 2.6));
       light += sunR * max(nl, 0.14) * sh * (caus * causK * nearShore - 0.04 * k) * absorb;
     }
   }
@@ -715,7 +719,8 @@ fn shade(world: vec3<f32>, nrm: vec3<f32>, albedo: vec3<f32>, leaf: f32, gloss: 
       let agAmb = waterAmbAG(world, n) + waterSideAG(world, n);
       let fill = waterFill(d) * mix(vec3<f32>(1.12, 1.06, 0.92), vec3<f32>(0.68, 0.96, 1.18), sat(d / 8.0));
       let footU = length(toCam) * 2.0 * F.tanHalf / max(F.res.y, 1.0) / max(abs(V.y), 0.12);
-      let agCaus = agSun * caustic(world, footU) * mix(2.15, 0.65, sat(d / 12.0));
+      // P0-C: AG caustic peak ~1.65 (was 2.15) — coherent with present() UW lift 0.11 and Fresnel window.
+      let agCaus = agSun * caustic(world, footU) * mix(1.65, 0.55, sat(d / 12.0));
       var agLight = agSun * 0.94 + agAmb + agCaus + fill * (0.58 + 0.42 * (n.y * 0.5 + 0.5));
       let agW = uk * mix(0.5, 0.95, sat(d / 1.8 + underK() * 0.35));
       light = mix(light, agLight, agW);
@@ -3762,7 +3767,15 @@ fn hidden(clip: vec4<f32>) -> bool {
     film = smoothstep(0.0, 0.09, in.world.y - worldAt(in.clip.xy, dep).y);
   }
   let foamCol = foamShade(N, foam, sunLit, wb.hemi);
-  let fresK = fres * reflK * (1.0 - foam * 0.62) * film;
+  // Photorealism P0-C: thin sheet over sand eases Fresnel toward wet-sand F0 so shore optics
+  // meet terrain wet film (P0-B) without a hard water/sand cut. FFT η / FLIP solvers untouched.
+  var fresShore = fres;
+  if (dep < 0.99999) {
+    let bedY = worldAt(in.clip.xy, dep).y;
+    let thinSand = smoothstep(0.32, 0.05, in.world.y - bedY) * smoothstep(-0.1, 0.08, bedY);
+    fresShore = mix(fres, 0.02 + (fres - 0.02) * 0.38, thinSand * 0.7);
+  }
+  let fresK = fresShore * reflK * (1.0 - foam * 0.62) * film;
   var col = mix(base, reflCol, fresK);
   // Open-sea whitecaps keep their cover. Shore lace stays translucent until
   // the crest is actually full of bubbles, so a partial cover is not a paint.
@@ -3776,8 +3789,8 @@ fn hidden(clip: vec4<f32>) -> bool {
   let glK = open * ww.w * (1.0 - band.z * 0.82);
   let glRough = mix(0.016, 0.068, band.w) + clamp(foot * 0.04 + toksvig * 0.04, 0.0, 0.08);
   let glN = normalize(N + vec3<f32>(-gl.x, 0.0, -gl.y) * glK * 0.85);
-  var spec = ggxGlint(glN, V, glRough, fres * reflK * 0.9);
-  spec += ggxGlint(N, V, min(glRough * 2.6 + 0.035, 0.26), fres * reflK * 0.35);
+  var spec = ggxGlint(glN, V, glRough, fresShore * reflK * 0.9);
+  spec += ggxGlint(N, V, min(glRough * 2.6 + 0.035, 0.26), fresShore * reflK * 0.35);
   col += spec * foamK * sunLit * mix(0.95, 0.45, band.z) * (1.0 - fresK * 0.18);
   col += boltOnSurf(in.world, N, 0.22);
 

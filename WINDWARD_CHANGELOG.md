@@ -1,3 +1,17 @@
+## Unreleased — Photorealism P0-C water optics coherence (2026-12-08)
+
+Not a visual sign-off. No Mac / discrete-GPU eye-check. SwiftShader ≠ visual PASS. Owner-only merge/Pages. Binds to `docs/photorealism-rendering-audit.md` §10 **P0-C** on tip `4f65a02`. Preserves FFT ocean / FLIP shoreline, single-HTML pack, deterministic gen. Not numbered Phase 1 PBR / textures.
+
+### What changed
+- `present()` UW HDR lift `0.14→0.11` so caustic peak × display grade stays coherent with the surface Fresnel window.
+- `shade()`: primary caustic yields to AG path as `underK` rises (no double energy); AG caustic peak `2.15→1.65`.
+- `fsWater`: thin sheet over sand eases Fresnel/glitter toward wet-sand F0 (meets P0-B terrain wet film).
+- `underwater.js`: `uwCaustic` gain `1.18→1.05`; god-ray scatter `0.056→0.048`. FFT lens web unchanged.
+- `ocean-optics-check.mjs` locks the P0-C coherence contract.
+
+### Visual claim
+**UNVERIFIED** until real-GPU stills (open sea / shore / underwater caustics).
+
 ## Unreleased — Photorealism P0-B terrain / shore silhouette (2026-12-08)
 
 Not a visual sign-off. No Mac / discrete-GPU eye-check. SwiftShader ≠ visual PASS. Owner-only merge/Pages. Binds to `docs/photorealism-rendering-audit.md` §10 **P0-B** on tip `3e9e26a`. Preserves FFT ocean, single-HTML pack, deterministic gen. Not numbered Phase 1 PBR / textures.

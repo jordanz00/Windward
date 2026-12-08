@@ -50,6 +50,25 @@ assert(shaderSrc.includes('let linear = airOver(silhouetteAA(px, sceneCol), in.c
 assert(shaderSrc.includes('return vec4<f32>(present(linear, in.clip.xy), 1.0);'), 'blit still finishes in present()');
 assert(shaderSrc.includes('No 25 m floor()'), 'the 25 m fog-tile ban stays written next to the integral');
 assert(shaderSrc.includes('return mix(schlick * 0.82, schlick, smoothstep(0.12, 0.78, 1.0 - ndv));'), 'open-sea waterFresnel is unchanged');
+
+// Photorealism P0-C water optics coherence (audit §10). Caustic energy vs present() / Fresnel.
+{
+  const uwSrc = read('source/underwater.js');
+  assert(shaderSrc.includes('Photorealism P0-C: UW HDR lift stays modest'), 'P0-C present() UW lift is documented');
+  assert(shaderSrc.includes('1.0 + 0.11 * F.under'), 'P0-C present() UW lift is 0.11');
+  assert(shaderSrc.includes('Photorealism P0-C: primary caustic fades as underK rises'), 'P0-C shade caustic ownership is labeled');
+  assert(shaderSrc.includes('mix(2.05, 0.42, underK())'), 'P0-C primary causK peaks at 2.05 and yields to AG');
+  assert(shaderSrc.includes('mix(1.65, 0.55, sat(d / 12.0))'), 'P0-C AG caustic peak is 1.65');
+  assert(shaderSrc.includes('Photorealism P0-C: thin sheet over sand'), 'P0-C thin-sheet Fresnel shore handoff exists');
+  assert(shaderSrc.includes('fresShore'), 'P0-C fresShore drives shore Fresnel/glitter');
+  assert(uwSrc.includes('Photorealism P0-C: gain 1.05'), 'P0-C uwCaustic gain is labeled');
+  assert(uwSrc.includes('* 1.05)'), 'P0-C uwCaustic gain is 1.05');
+  assert(uwSrc.includes('P0-C: shaft scatter 0.048'), 'P0-C god-ray scatter is labeled');
+  assert(uwSrc.includes('* dt * 0.048'), 'P0-C god-ray scatter is 0.048');
+  assert(oceanSrc.includes('select(w, -w, half) * U.time'), 'P0-C still preserves FFT evolve phase');
+  assert(shoreSrc.includes('fft.y * 0.24'), 'P0-C still preserves FLIP FFT height couple');
+  ok('P0-C water optics coherence contract');
+}
 assert(shaderSrc.includes('smoothstep(0.15, 0.62, jacFold)'), 'open-sea foam ramp meets the crest fold');
 assert(shaderSrc.includes('if (sDist >= 26.0 || sDist <= -1.4)'), 'open sea beyond 26 m stays outside the shore wave');
 assert(shaderSrc.includes('0.54 * shoal'), 'mesh shore keeps the shared skew');

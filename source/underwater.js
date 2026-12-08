@@ -117,10 +117,12 @@ fn uwCaustic(p: vec3<f32>, foot: f32) -> vec3<f32> {
   let lit = cloudShade(surf, 0.0);
   let day = smoothstep(0.02, 0.12, F.sunTrue.y);
   let moon = (1.0 - day) * smoothstep(0.04, 0.25, F.moon.y) * sat(F.astroB.w * 16.0);
-  // Smooth focus ramp right under surface (0 -> 0.22m), then realistic Beer-Lambert depth decay
+  // Smooth focus ramp right under surface (0 -> 0.22m), then realistic Beer-Lambert depth decay.
+  // Photorealism P0-C: gain 1.05 (was 1.18) so caustic * shade causK * present() UW lift
+  // stays coherent with the surface Fresnel transmission window. FFT lens web unchanged.
   let rampIn = smoothstep(0.03, 0.24, depth);
   let depthAtt = exp(-depth * vec3<f32>(0.16, 0.068, 0.052));
-  return net * depthAtt * (rampIn * lit * (day + moon * 0.32) * 1.18);
+  return net * depthAtt * (rampIn * lit * (day + moon * 0.32) * 1.05);
 }
 
 // ---- Volumetric underwater god rays (real FFT wave shafts + shadow occlusion + marine snow).
@@ -171,7 +173,8 @@ fn uwGodRays(rd: vec3<f32>, farIn: f32, jit: f32) -> vec3<f32> {
     let scatterK = (0.12 + beam * 1.18 + snow * (0.4 + beam)) * sh;
     // Slight warm-aqua near surface -> vivid luminous cyan deeper
     let beamTint = mix(vec3<f32>(0.82, 1.04, 1.00), vec3<f32>(0.36, 0.86, 0.98), sat(deep / 9.0));
-    acc += F.sunCol * beamTint * colAtt * scatterK * phase * dt * 0.056;
+    // P0-C: shaft scatter 0.048 (was 0.056) — god-ray energy tracks caustic peak vs present().
+    acc += F.sunCol * beamTint * colAtt * scatterK * phase * dt * 0.048;
   }
   return acc * day;
 }
