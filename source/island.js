@@ -159,9 +159,11 @@ function coastHeight(x, z) {
   const nearBay = ss(0.85, -0.1, s.lag);
   h *= 1.0 - nearBay * 0.8;
 
-  // Headland cliffs: extra height on the northern nose, falling straight into the sea.
+  // Headland cliffs: extra height on the northern nose.
+  // Photorealism P0-B: fade the boost near the waterline so the face is a bevel, not a knife into the sea.
   const nose = ss(78, 140, s.wz) * ss(0.02, -0.22, d);
-  h += nose * (6 + ridge * 6);
+  const noseToe = 1 - ss(-0.12, 0.0, d) * 0.62;
+  h += nose * (6 + ridge * 6) * noseToe;
 
   // Islet.
   const ih = isletM * (2.5 + fbm(x * 0.02, z * 0.02, 3) * 5 + ridged(x * 0.015, z * 0.015) * 4);
@@ -258,6 +260,9 @@ function coastHeight(x, z) {
   // Dry-beach berm, cusps, and rills. The waterline and the open sea (H <= 0.25)
   // are not moved; ground above the backshore (H >= 2.2) is not moved either.
   H += beachDetail(x, z, H, s);
+  // Photorealism P0-B: shoreline silhouette (cliff toe bevel + continuous foreshore).
+  // Does not invent PBR/textures. Frozen wet-strand / open-sea / wreck locks stay put.
+  H = shoreSilhouette(x, z, H, s, windward, ridge);
   return H;
 }
 
@@ -271,13 +276,49 @@ function beachDetail(x, z, H, s) {
   const cusp = Math.sin(along * 28.0 + phase * 5.1) * 0.46
     + Math.sin(along * 47.0 + 1.7 + phase * 3.2) * 0.33
     + Math.sin(along * 17.5 + 0.6 + phase * 2.2) * 0.21;
+  // P0-B wet-sand meso on the lower dry foreshore: a fourth incommensurate cusp scale.
+  const wetMeso = Math.sin(along * 63.0 + phase * 2.4 + 0.9) * 0.18
+    * ss(0.28, 0.55, H) * ss(1.15, 0.7, H);
   const berm = Math.exp(-((s.d + 0.11) * (s.d + 0.11)) / 0.0042);
   const rill = (ridged(along * 36.0 + 2.4, s.d * 70.0) - 0.58) * ss(0.85, 1.35, H);
-  let dH = (cusp * 0.05 + (berm - 0.35) * 0.03 + rill * 0.028) * fade;
+  let dH = (cusp * 0.05 + wetMeso * 0.04 + (berm - 0.35) * 0.03 + rill * 0.028) * fade;
   if (dH > 0.06) dH = 0.06;
   else if (dH < -0.06) dH = -0.06;
   if (dH < 0) dH = Math.max(dH, 0.22 - H);
   return dH;
+}
+
+// Photorealism P0-B shoreline silhouette.
+// Softens headland cliff→sea knife edges with a rock toe apron, and eases lee foreshores
+// into a continuous wet-sand ramp. Scoped away from the frozen west wet-strand samples.
+function shoreSilhouette(x, z, H, s, windward, ridge) {
+  const d = s.d;
+  const headland = ss(72, 145, s.wz) * (0.55 + 0.45 * windward);
+  // Land-side bevel: shave steep nearshore faces toward a rock ramp (~continuous LOD silhouette).
+  const face = ss(0.55, 7.5, H) * ss(-0.20, 0.01, d) * headland;
+  if (face > 0.02) {
+    const along = Math.atan2(s.wz, s.wx);
+    const rough = (ridge - 0.5) * 0.7 + (fbm(x * 0.04 + along, z * 0.04, 2) - 0.5) * 0.5;
+    const target = Math.max(0.25, (-d - 0.015) * 26.0 + rough);
+    const shave = sat((H - target) / Math.max(H, 1.0)) * face * 0.7;
+    H = H - (H - target) * shave;
+  }
+  // Seaward rock apron: fill the plunge just offshore of the headland toe.
+  const apron = ss(-0.02, 0.15, d) * ss(0.26, 0.02, d) * headland * ss(-6.2, -0.85, H);
+  if (apron > 0.02) {
+    const apronH = -0.5 + ridged(x * 0.05, z * 0.05) * 0.8 + (fbm(x * 0.022, z * 0.022, 2) - 0.5) * 0.35;
+    H = ler(H, Math.max(H, apronH), apron * 0.82);
+  }
+  // Dry foreshore continuity only (H > 0.4): ease shelf steps on lee beaches.
+  // Frozen wet-strand locks (H ≲ 0.25) are never moved here — wet-sand meso lives in beachDetail + fsTerrain.
+  const dryFore = (1 - windward) * ss(0.06, -0.2, d) * ss(-0.4, -0.08, d) * ss(0.4, 0.7, H) * ss(1.85, 1.2, H);
+  if (dryFore > 0.02) {
+    const along = Math.atan2(s.wz, s.wx);
+    const meso = (fbm(along * 3.4 + 1.1, d * 40.0, 3) - 0.5) * 0.06;
+    const ramp = 0.55 + (-d - 0.08) / 0.18 * 0.9 + meso;
+    H = ler(H, Math.max(0.42, Math.min(1.65, ramp)), dryFore * 0.28);
+  }
+  return H;
 }
 
 // rgba field: r = meters, g = wave amplitude 0..1, b = signed shoreline distance (m, +sea/-land), a = coastal surf exposure.

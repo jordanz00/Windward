@@ -1,3 +1,15 @@
+## Unreleased — Photorealism P0-B terrain / shore silhouette (2026-12-08)
+
+Not a visual sign-off. No Mac / discrete-GPU eye-check. SwiftShader ≠ visual PASS. Owner-only merge/Pages. Binds to `docs/photorealism-rendering-audit.md` §10 **P0-B** on tip `3e9e26a`. Preserves FFT ocean, single-HTML pack, deterministic gen. Not numbered Phase 1 PBR / textures.
+
+### What changed
+- `island.js`: headland nose toe fade, `shoreSilhouette` cliff-toe bevel + seaward rock apron, dry foreshore continuity, wet-sand meso cusp in `beachDetail` (±6 cm). Frozen wet-strand / open-sea / wreck locks unchanged.
+- `shaders.js` `fsTerrain`: cliff-toe normal bevel + shore-following wet-sand cusp microrelief (look-space pore bands). No texture atlases.
+- `terrain-zone-check.mjs` locks the P0-B contract + north headland silhouette band.
+
+### Visual claim
+**UNVERIFIED** until real-GPU stills (coast / headland / wet sand). Smooth continuous LOD; no hard water/shore geometry cuts in this pass.
+
 ## Unreleased — Photorealism P0-A lighting contract (2026-12-08)
 
 Not a visual sign-off. No Mac / discrete-GPU eye-check. SwiftShader ≠ visual PASS. Owner-only merge/Pages. Binds to `docs/photorealism-rendering-audit.md` §10 **P0-A** on tip `4324190`. Preserves FFT ocean, single-HTML pack, deterministic gen. Not numbered Phase 1 PBR / textures.

@@ -1088,6 +1088,29 @@ struct GeoV {
     alb *= 1.0 + sin(dot(in.world.xz, vec2<f32>(1.65, 0.42)) * 2.8 + n2(in.world.xz * 0.33) * 6.0) * 0.05 * sat(1.6 - foot * 3.5);
   }
   let coastT = sampleCoast(in.world.xz);
+  // Photorealism P0-B: shoreline silhouette / wet-sand meso (no PBR textures).
+  // Soft cliff-toe normals + shore-following wet-sand cusp microrelief. Continuous — no hard water/shore cut.
+  {
+    let cliffToe = smoothstep(0.52, 0.88, slope) * smoothstep(7.0, 0.35, in.world.y)
+      * smoothstep(7.5, 0.15, abs(coastT.z));
+    if (cliffToe > 0.02) {
+      let seaN = coastNormal(in.world.xz);
+      let upTalus = normalize(vec3<f32>(-seaN.x * 0.58, 1.0, -seaN.y * 0.58));
+      n = normalize(mix(n, upTalus, cliffToe * 0.55));
+    }
+    let wetMeso = smoothstep(0.55, 0.06, in.world.y) * smoothstep(-0.4, 0.04, in.world.y)
+      * (1.0 - smoothstep(0.16, 0.4, slope)) * smoothstep(4.8, 0.15, abs(coastT.z));
+    if (wetMeso > 0.02) {
+      let seaN = coastNormal(in.world.xz);
+      let along = vec2<f32>(-seaN.y, seaN.x);
+      let ph = dot(in.world.xz, along) * 3.35 + n2(in.world.xz * 0.22) * 2.7;
+      let cuspN = sin(ph) * 0.55 + sin(ph * 1.73 + 1.1) * 0.35;
+      n = normalize(n + vec3<f32>(along.x, 0.0, along.y) * cuspN * wetMeso * 0.22
+        + vec3<f32>(seaN.x, 0.0, seaN.y) * cos(ph) * wetMeso * 0.12);
+      // Look-space pore bands between cusps — not an albedo atlas.
+      alb = mix(alb, alb * vec3<f32>(0.72, 0.62, 0.48), sat(0.5 - 0.5 * cuspN) * wetMeso * 0.35);
+    }
+  }
   let sh = shoreFetch(in.world.xz);
   var washFoam = 0.0;
   var washDamp = 0.0;

@@ -307,6 +307,27 @@ assert(!appSrc.includes("'vsShore'") && !appSrc.includes("'vsBreaker'"), 'vsShor
 assert(appSrc.includes('The discarded draw keeps the scatter RNG aligned'), 'forest pick still consumes one scatter draw');
 assert(islandSrc.includes('H += beachDetail('), 'beach detail is applied in the heightfield');
 
+// Photorealism P0-B shoreline silhouette contract (audit §10). No Phase 1 PBR/textures.
+{
+  const shaderSrc = read('source/shaders.js');
+  assert(islandSrc.includes('function shoreSilhouette('), 'P0-B shoreSilhouette helper exists');
+  assert(islandSrc.includes('H = shoreSilhouette('), 'P0-B shoreSilhouette is applied in the heightfield');
+  assert(islandSrc.includes('noseToe'), 'P0-B headland nose toe fade exists');
+  assert(islandSrc.includes('wetMeso'), 'P0-B wet-sand meso cusp exists in beachDetail');
+  assert(shaderSrc.includes('Photorealism P0-B: shoreline silhouette'), 'P0-B fsTerrain contract is labeled');
+  assert(shaderSrc.includes('cliffToe'), 'P0-B cliff-toe normal bevel exists in fsTerrain');
+  assert(shaderSrc.includes('wetMeso'), 'P0-B wet-sand meso exists in fsTerrain');
+  assert(!islandSrc.includes('createImageBitmap') && !islandSrc.includes('.png'), 'P0-B island path adds no texture packs');
+  // Northern headland toe is softer than a knife edge: still a cliff inland, gentler at the strand.
+  const hIn = H(-20, 155);
+  const hToe = H(-20, 170);
+  const hSea = H(-20, 178);
+  assert(hIn > 8.0, `north headland stays a cliff inland (H=${hIn.toFixed(2)})`);
+  assert(hToe > -0.5 && hToe < 3.5, `north headland toe is bevelled near the strand (H=${hToe.toFixed(2)})`);
+  assert(hSea < -2.0, `north headland still drops into the sea (H=${hSea.toFixed(2)})`);
+  ok('P0-B shoreline silhouette contract');
+}
+
 if (failed) {
   console.error(`terrain-zone-check FAIL (${failed})`);
   process.exit(1);
