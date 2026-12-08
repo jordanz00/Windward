@@ -1,8 +1,11 @@
 # Windward Performance & 200× Evaluation Matrix
 
+> **Tip baseline (Natural Systems Phase 5):** [`docs/performance-baseline.md`](docs/performance-baseline.md) on Origin tip `7d76579` + immutable [`docs/artifacts/perf-bench-7d76579-headless-read.json`](docs/artifacts/perf-bench-7d76579-headless-read.json). Tables below are **historical Stage archive** unless re-verified on that tip.
+>
 > **Honest Measurement Boundary:** Every runtime number below was measured on **headless Chrome + SwiftShader (CPU software WebGPU)** using `node source/perf-bench.mjs --presets low,med,high --frames 20 --save` (`?read&rf=9999` offscreen mode). SwiftShader faithfully measures **startup phases, CPU command encoding, draw/pass/dispatch counts, GPU resource counts/bytes, JS heap, and network/error hygiene**. It does **NOT** measure real discrete/integrated GPU render frame time, shader ALU/bandwidth bottlenecks, or visual quality. All real-GPU frame-time fields are explicitly marked **Unmeasured (pending discrete/integrated GPU run)**.
 
 ## 1. Software-renderer baselines
+
 
 The Stage 13 table later in this section is the run on Origin `1cee349`. The paired table here is the pipeline-deferral session. Both are headless Chrome + SwiftShader `[SOFTWARE]`. Neither is an M1 Pro result.
 

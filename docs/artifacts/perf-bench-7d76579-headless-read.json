@@ -1,0 +1,600 @@
+{
+  "recordedAtUtc": "2026-12-08T15:41:56.516Z",
+  "mode": "headless-read",
+  "environment": "headless Chrome + SwiftShader software WebGPU (?read&rf=9999 offscreen — measures startup, CPU encode/cull, draw/pass/resource counts; NOT real-GPU render frame time)",
+  "build": {
+    "buildId": "774e83647edec5e4",
+    "pageRaw": 816985,
+    "pageGzip": 286122,
+    "pageBrotli": 240383,
+    "criticalRaw": 709278,
+    "criticalGzip": 251473,
+    "deferredRaw": 103539,
+    "deferredChunks": 7
+  },
+  "presets": [
+    {
+      "preset": "low",
+      "mode": "headless-read",
+      "ok": true,
+      "renderer": {
+        "label": "google / swiftshader",
+        "softwareRenderer": true,
+        "hasTimestampQuery": true,
+        "viewport": "921x518"
+      },
+      "startupMs": {
+        "scriptStart": 36.300000000046566,
+        "deviceReady": 28,
+        "pipelinesKicked": 31,
+        "heightsBuilt": 836,
+        "plantingDone": 1587,
+        "buffersUploaded": 1753,
+        "oceanInit": 1836,
+        "shoreInit": 2054,
+        "pipelinesCompiled": 7322,
+        "firstFrame": 7331,
+        "envReady": 7356
+      },
+      "framesSampled": 31,
+      "frameSubmitIntervalMs": {
+        "n": 20,
+        "avg": 16.8,
+        "min": 12,
+        "p50": 16.5,
+        "p95": 21.1,
+        "p99": 21.3,
+        "max": 21.3
+      },
+      "cpuFrameMs": {
+        "n": 20,
+        "avg": 1.07,
+        "min": 0.6,
+        "p50": 0.8,
+        "p95": 2.6,
+        "p99": 3.3,
+        "max": 3.3
+      },
+      "cpuAvgFromPerfMs": 1.94,
+      "cpuCullMs": {
+        "n": 20,
+        "avg": 0,
+        "min": 0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0,
+        "max": 0
+      },
+      "cpuSimMs": {
+        "n": 20,
+        "avg": 0.39,
+        "min": 0.1,
+        "p50": 0.3,
+        "p95": 1,
+        "p99": 2,
+        "max": 2
+      },
+      "cpuEncodeMs": {
+        "n": 20,
+        "avg": 0.33,
+        "min": 0.1,
+        "p50": 0.2,
+        "p95": 0.9,
+        "p99": 1.9,
+        "max": 1.9
+      },
+      "pipeCompileMs": {
+        "weather": 403,
+        "cloudShadow": 467,
+        "skyBake": 766,
+        "skyDim": 1561,
+        "skyIrr": 1561,
+        "cloud": 1990,
+        "water": 2495,
+        "sky": 3192,
+        "shadowTerrain": 3326,
+        "shadowMesh": 3678,
+        "shadowGrass": 3846,
+        "blit": 4266,
+        "mesh": 5136,
+        "fluidShade": 5693,
+        "grass": 5922,
+        "air": 6050,
+        "ocean.evolve": 6079,
+        "ocean.ifftRows": 6138,
+        "ocean.ifftCols": 6203,
+        "ocean.pack": 6230,
+        "drops": 6380,
+        "terrain": 7291
+      },
+      "pipeCompileMax": {
+        "name": "terrain",
+        "ms": 7291
+      },
+      "pipeCompileN": 22,
+      "pipeMode": "parallel",
+      "gpuTimestampMs": "unavailable (timestamp-query returned 0 / unresolved on software renderer)",
+      "gpuQueueDrainMs": null,
+      "gpuQueueDrainState": null,
+      "passGpuMs": null,
+      "passGpuState": null,
+      "perFrameCounts": {
+        "samples": 20,
+        "draws": {
+          "avg": 441.1,
+          "min": 440,
+          "max": 449
+        },
+        "drawNonIndexed": {
+          "avg": 9.5,
+          "min": 9,
+          "max": 11
+        },
+        "drawIndexed": {
+          "avg": 431.6,
+          "min": 431,
+          "max": 440
+        },
+        "renderPasses": {
+          "avg": 11.5,
+          "min": 11,
+          "max": 13
+        },
+        "computePasses": {
+          "avg": 3,
+          "min": 3,
+          "max": 3
+        },
+        "dispatches": {
+          "avg": 29,
+          "min": 29,
+          "max": 29
+        }
+      },
+      "gpuResources": {
+        "buffers": 138,
+        "bufferBytes": 56488096,
+        "textures": 31,
+        "renderPipelines": 24,
+        "computePipelines": 21,
+        "shaderModules": 7,
+        "bindGroups": 32
+      },
+      "fluidStats": {
+        "quality": "low",
+        "particles": 49152,
+        "sprayParticles": 1536,
+        "pRad": 0.118,
+        "grid": [
+          80,
+          22,
+          40
+        ],
+        "cells": 70400,
+        "jacobiIters": 4,
+        "ssfrRes": [
+          553,
+          311
+        ],
+        "domainMeters": [
+          48,
+          2.2,
+          24
+        ],
+        "anchor": [
+          -181.1,
+          -29.5
+        ],
+        "shoreAnchors": 145,
+        "oceanCascades": 3,
+        "oceanGrid": "128x128",
+        "gpuMs": 0
+      },
+      "jsHeap": {
+        "usedMB": 165.5,
+        "totalMB": 215.4
+      },
+      "systemsInitialized": {
+        "fishLife": true,
+        "stream": true,
+        "astro": true,
+        "bench": true,
+        "deviceLostHook": true
+      },
+      "network": {
+        "totalRequests": 2,
+        "externalRequests": []
+      },
+      "consoleErrors": []
+    },
+    {
+      "preset": "med",
+      "mode": "headless-read",
+      "ok": true,
+      "renderer": {
+        "label": "google / swiftshader",
+        "softwareRenderer": true,
+        "hasTimestampQuery": true,
+        "viewport": "1152x648"
+      },
+      "startupMs": {
+        "scriptStart": 35,
+        "deviceReady": 29,
+        "pipelinesKicked": 32,
+        "heightsBuilt": 1407,
+        "plantingDone": 2386,
+        "buffersUploaded": 2567,
+        "oceanInit": 2661,
+        "shoreInit": 2893,
+        "pipelinesCompiled": 7315,
+        "firstFrame": 7329,
+        "envReady": 7377
+      },
+      "framesSampled": 33,
+      "frameSubmitIntervalMs": {
+        "n": 20,
+        "avg": 16.71,
+        "min": 11.8,
+        "p50": 16.5,
+        "p95": 20,
+        "p99": 20.8,
+        "max": 20.8
+      },
+      "cpuFrameMs": {
+        "n": 20,
+        "avg": 1.48,
+        "min": 0.7,
+        "p50": 1,
+        "p95": 2.6,
+        "p99": 5.1,
+        "max": 5.1
+      },
+      "cpuAvgFromPerfMs": 2.33,
+      "cpuCullMs": {
+        "n": 20,
+        "avg": 0,
+        "min": 0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0,
+        "max": 0
+      },
+      "cpuSimMs": {
+        "n": 20,
+        "avg": 0.52,
+        "min": 0.2,
+        "p50": 0.4,
+        "p95": 1.3,
+        "p99": 2.1,
+        "max": 2.1
+      },
+      "cpuEncodeMs": {
+        "n": 20,
+        "avg": 0.29,
+        "min": 0.1,
+        "p50": 0.2,
+        "p95": 0.8,
+        "p99": 1.4,
+        "max": 1.4
+      },
+      "pipeCompileMs": {
+        "weather": 386,
+        "cloudShadow": 449,
+        "skyBake": 784,
+        "skyDim": 863,
+        "skyIrr": 864,
+        "water": 2358,
+        "cloud": 2358,
+        "sky": 2823,
+        "shadowTerrain": 2822,
+        "shadowMesh": 3018,
+        "shadowGrass": 3180,
+        "blit": 3539,
+        "mesh": 4262,
+        "fluidShade": 5378,
+        "grass": 5637,
+        "air": 5918,
+        "ocean.evolve": 5942,
+        "ocean.ifftRows": 6045,
+        "ocean.ifftCols": 6120,
+        "ocean.pack": 6141,
+        "drops": 6284,
+        "terrain": 7284
+      },
+      "pipeCompileMax": {
+        "name": "terrain",
+        "ms": 7284
+      },
+      "pipeCompileN": 22,
+      "pipeMode": "parallel",
+      "gpuTimestampMs": "unavailable (timestamp-query returned 0 / unresolved on software renderer)",
+      "gpuQueueDrainMs": null,
+      "gpuQueueDrainState": null,
+      "passGpuMs": null,
+      "passGpuState": null,
+      "perFrameCounts": {
+        "samples": 20,
+        "draws": {
+          "avg": 506.6,
+          "min": 503,
+          "max": 514
+        },
+        "drawNonIndexed": {
+          "avg": 9.5,
+          "min": 9,
+          "max": 11
+        },
+        "drawIndexed": {
+          "avg": 497.1,
+          "min": 494,
+          "max": 503
+        },
+        "renderPasses": {
+          "avg": 11.5,
+          "min": 11,
+          "max": 13
+        },
+        "computePasses": {
+          "avg": 3,
+          "min": 3,
+          "max": 3
+        },
+        "dispatches": {
+          "avg": 31,
+          "min": 31,
+          "max": 31
+        }
+      },
+      "gpuResources": {
+        "buffers": 138,
+        "bufferBytes": 59989864,
+        "textures": 31,
+        "renderPipelines": 24,
+        "computePipelines": 21,
+        "shaderModules": 7,
+        "bindGroups": 32
+      },
+      "fluidStats": {
+        "quality": "med",
+        "particles": 81920,
+        "sprayParticles": 2560,
+        "pRad": 0.094,
+        "grid": [
+          104,
+          26,
+          48
+        ],
+        "cells": 129792,
+        "jacobiIters": 6,
+        "ssfrRes": [
+          864,
+          486
+        ],
+        "domainMeters": [
+          48,
+          2.2,
+          24
+        ],
+        "anchor": [
+          -183.7,
+          -26.2
+        ],
+        "shoreAnchors": 151,
+        "oceanCascades": 3,
+        "oceanGrid": "128x128",
+        "gpuMs": 0
+      },
+      "jsHeap": {
+        "usedMB": 171.5,
+        "totalMB": 222.8
+      },
+      "systemsInitialized": {
+        "fishLife": true,
+        "stream": true,
+        "astro": true,
+        "bench": true,
+        "deviceLostHook": true
+      },
+      "network": {
+        "totalRequests": 2,
+        "externalRequests": []
+      },
+      "consoleErrors": []
+    },
+    {
+      "preset": "high",
+      "mode": "headless-read",
+      "ok": true,
+      "renderer": {
+        "label": "google / swiftshader",
+        "softwareRenderer": true,
+        "hasTimestampQuery": true,
+        "viewport": "1280x720"
+      },
+      "startupMs": {
+        "scriptStart": 41.5,
+        "deviceReady": 28,
+        "pipelinesKicked": 31,
+        "heightsBuilt": 2044,
+        "plantingDone": 2943,
+        "buffersUploaded": 3209,
+        "oceanInit": 3312,
+        "shoreInit": 3523,
+        "pipelinesCompiled": 6665,
+        "firstFrame": 6674,
+        "envReady": 6711
+      },
+      "framesSampled": 28,
+      "frameSubmitIntervalMs": {
+        "n": 20,
+        "avg": 16.69,
+        "min": 9.8,
+        "p50": 16.8,
+        "p95": 21.2,
+        "p99": 22,
+        "max": 22
+      },
+      "cpuFrameMs": {
+        "n": 19,
+        "avg": 2.16,
+        "min": 0.9,
+        "p50": 1.3,
+        "p95": 5.6,
+        "p99": 5.6,
+        "max": 5.6
+      },
+      "cpuAvgFromPerfMs": 2.76,
+      "cpuCullMs": {
+        "n": 19,
+        "avg": 0,
+        "min": 0,
+        "p50": 0,
+        "p95": 0,
+        "p99": 0,
+        "max": 0
+      },
+      "cpuSimMs": {
+        "n": 19,
+        "avg": 0.72,
+        "min": 0.3,
+        "p50": 0.6,
+        "p95": 2.5,
+        "p99": 2.5,
+        "max": 2.5
+      },
+      "cpuEncodeMs": {
+        "n": 19,
+        "avg": 0.59,
+        "min": 0.1,
+        "p50": 0.2,
+        "p95": 4.2,
+        "p99": 4.2,
+        "max": 4.2
+      },
+      "pipeCompileMs": {
+        "weather": 454,
+        "cloudShadow": 454,
+        "skyBake": 755,
+        "skyDim": 810,
+        "skyIrr": 872,
+        "cloud": 1662,
+        "water": 1938,
+        "sky": 2916,
+        "shadowTerrain": 2916,
+        "shadowMesh": 2916,
+        "shadowGrass": 2916,
+        "blit": 3291,
+        "mesh": 3448,
+        "grass": 4548,
+        "fluidShade": 4598,
+        "air": 5108,
+        "ocean.evolve": 5136,
+        "ocean.ifftRows": 5252,
+        "ocean.ifftCols": 5351,
+        "drops": 5387,
+        "ocean.pack": 5400,
+        "terrain": 6634
+      },
+      "pipeCompileMax": {
+        "name": "terrain",
+        "ms": 6634
+      },
+      "pipeCompileN": 22,
+      "pipeMode": "parallel",
+      "gpuTimestampMs": "unavailable (timestamp-query returned 0 / unresolved on software renderer)",
+      "gpuQueueDrainMs": null,
+      "gpuQueueDrainState": null,
+      "passGpuMs": null,
+      "passGpuState": null,
+      "perFrameCounts": {
+        "samples": 20,
+        "draws": {
+          "avg": 504.1,
+          "min": 419,
+          "max": 514
+        },
+        "drawNonIndexed": {
+          "avg": 9.5,
+          "min": 9,
+          "max": 11
+        },
+        "drawIndexed": {
+          "avg": 494.6,
+          "min": 410,
+          "max": 503
+        },
+        "renderPasses": {
+          "avg": 11.5,
+          "min": 11,
+          "max": 13
+        },
+        "computePasses": {
+          "avg": 3,
+          "min": 3,
+          "max": 3
+        },
+        "dispatches": {
+          "avg": 33,
+          "min": 33,
+          "max": 33
+        }
+      },
+      "gpuResources": {
+        "buffers": 138,
+        "bufferBytes": 66556280,
+        "textures": 31,
+        "renderPipelines": 23,
+        "computePipelines": 21,
+        "shaderModules": 7,
+        "bindGroups": 32
+      },
+      "fluidStats": {
+        "quality": "high",
+        "particles": 131072,
+        "sprayParticles": 4096,
+        "pRad": 0.08,
+        "grid": [
+          120,
+          30,
+          56
+        ],
+        "cells": 201600,
+        "jacobiIters": 8,
+        "ssfrRes": [
+          1088,
+          612
+        ],
+        "domainMeters": [
+          48,
+          2.2,
+          24
+        ],
+        "anchor": [
+          -183.8,
+          -26.3
+        ],
+        "shoreAnchors": 152,
+        "oceanCascades": 3,
+        "oceanGrid": "128x128",
+        "gpuMs": 0
+      },
+      "jsHeap": {
+        "usedMB": 181.1,
+        "totalMB": 232.9
+      },
+      "systemsInitialized": {
+        "fishLife": true,
+        "stream": true,
+        "astro": true,
+        "bench": true,
+        "deviceLostHook": true
+      },
+      "network": {
+        "totalRequests": 2,
+        "externalRequests": []
+      },
+      "consoleErrors": []
+    }
+  ],
+  "passed": true
+}

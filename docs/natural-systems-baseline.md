@@ -145,8 +145,8 @@ Legacy open PRs (ocean/surf experiments) remain open and **out of scope** for Na
 | No owned visual QA manifest / capture workflow in-repo | Cannot grade forest/seafloor/env without named shots | **1** |
 | Seafloor geology beyond coverage gate | Coverage ≠ believable geology; sand deposits, shelves, eye continuity | **3** |
 | Forest ecology beyond prototypes | Understory coherence, litter/soil read, no wildlife expansion | **2** |
-| Env coherence across consumers | One world state; avoid second weather/wind clocks; more consumers | **4** (in flight) |
-| Real-GPU + tip performance baseline | Software numbers only; `criticalGzip` WARN headroom thin | **5** |
+| Env coherence across consumers | One world state; avoid second weather/wind clocks; more consumers | **4** (landed `7d76579`) |
+| Tip `perf-bench` + performance baseline | Software matrix + empty real-GPU slots; `criticalGzip` WARN | **5** (in flight) |
 | Audio decoupling + listen QA | Mix/graph ≠ immersion; beds still coupled to frame path concerns | **6** |
 | Stale Stage 1 “FAIL seafloor” docs | Mislead implementers if treated as tip truth | Docs hygiene (note in Phase 3/5) |
 
@@ -168,13 +168,13 @@ Keep them as historical companions; **this file** is the Natural Systems Phase 0
 
 | Risk | Signal | Mitigation direction |
 | --- | --- | --- |
-| `criticalGzip` **244.3 / 250** WARN | ~5.7 KiB to target | Phase 5: measure before cut; no fidelity cuts to “win” gzip (`MAXIMUM_EFFICIENCY_AUDIT.md` ME rules) |
+| `criticalGzip` **245.6 / 250** WARN | ~4.4 KiB to target (tip `7d76579`) | Phase 5 baseline recorded; no fidelity cuts to “win” gzip |
 | Main-thread heights + planting | Historical 1.0–1.9 s software | Phase 5; do not break determinism |
 | Draw count / instance density | med ~380 draws (historical); forest 950–1700 | Cull/LOD already present; Phase 2/5 must not explode draws |
 | Stream coarse plates | Residual if thresholds regress | Keep `seafloor-coverage-check` + stream thresholds |
 | Boot compile (terrain/water/sky) | Dominates SwiftShader ready ~5s | Deferral already partial; real-GPU matrix before claiming wins |
 | Capture/`?read` cost | Forces full frames; dyn scale off | Phase 1 harness must label adapter + preset |
-| No tip re-bench on `e336017` | Perf docs stale | Phase 5 owns `docs/performance-baseline.md` |
+| Tip re-bench | Landed in Phase 5 artifact on `7d76579` | Keep real-GPU slots empty until Mac/discrete |
 
 **No fabricated GPU ms in this baseline.** Real-GPU matrix remains empty until Phase 5 evidence.
 
@@ -191,7 +191,7 @@ Keep them as historical companions; **this file** is the Natural Systems Phase 0
 | Mac / discrete-GPU stills for #162/#163 | **No** | Phase 1 harness + owner eye-check |
 | Seafloor visual continuity | **UNVERIFIED** | Phase 3 + Phase 1 shots |
 | Forest visual ecology | **UNVERIFIED** | Phase 2 + Phase 1 shots |
-| Tip `perf-bench` on `e336017` | **Not run this pass** | Phase 5 |
+| Tip `perf-bench` on `e336017` | Superseded by tip `7d76579` Phase 5 baseline | Phase 5 |
 | Audio listen table (`AUDIO_QUALITY.md`) | Empty | Phase 6 |
 | Independent Grok review of this baseline | Pending | Before owner merge if owner requires |
 
