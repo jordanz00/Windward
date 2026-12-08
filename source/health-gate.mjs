@@ -9,7 +9,7 @@
  *   4. Deterministic build reproducibility (2x in-memory SHA-256 + disk match)
  *   5. Size-budget gate (warning / target / hard ceiling)
  *   6. WGSL static scan (reserved identifiers & ?: operator across all modules)
- *   7. Fast Node unit checks (wildlife-check, astro-check, stream-check, ocean-check, ocean-optics-check, sky-check, light-check, terrain-zone-check, underwater-check, seafloor-coverage-check, audio-mix-check, audio-graph-check, world-gen-check, scale-check, explore-check, perf-drain-check, wind-check, env-sim-check)
+ *   7. Fast Node unit checks (wildlife-check, astro-check, stream-check, ocean-check, ocean-optics-check, sky-check, light-check, material-check, terrain-zone-check, underwater-check, seafloor-coverage-check, audio-mix-check, audio-graph-check, world-gen-check, scale-check, explore-check, perf-drain-check, wind-check, env-sim-check)
  *
  * Usage: node source/health-gate.mjs [--skip-repro] [--with-wgsl] [--json]
  */
@@ -201,7 +201,7 @@ if (existsSync(join(root, 'source', 'security-gate.mjs'))) {
 }
 
 // 7. Fast Node unit checks
-for (const checkFile of ['source/wildlife-check.mjs', 'source/astro-check.mjs', 'source/stream-check.mjs', 'source/ocean-check.mjs', 'source/ocean-optics-check.mjs', 'source/sky-check.mjs', 'source/light-check.mjs', 'source/terrain-zone-check.mjs', 'source/underwater-check.mjs', 'source/seafloor-coverage-check.mjs', 'source/audio-mix-check.mjs', 'source/audio-graph-check.mjs', 'source/world-gen-check.mjs', 'source/scale-check.mjs', 'source/explore-check.mjs', 'source/perf-drain-check.mjs', 'source/wind-check.mjs', 'source/env-sim-check.mjs']) {
+for (const checkFile of ['source/wildlife-check.mjs', 'source/astro-check.mjs', 'source/stream-check.mjs', 'source/ocean-check.mjs', 'source/ocean-optics-check.mjs', 'source/sky-check.mjs', 'source/light-check.mjs', 'source/material-check.mjs', 'source/terrain-zone-check.mjs', 'source/underwater-check.mjs', 'source/seafloor-coverage-check.mjs', 'source/audio-mix-check.mjs', 'source/audio-graph-check.mjs', 'source/world-gen-check.mjs', 'source/scale-check.mjs', 'source/explore-check.mjs', 'source/perf-drain-check.mjs', 'source/wind-check.mjs', 'source/env-sim-check.mjs']) {
   const name = checkFile.replace(/^source\/|\.mjs$/g, '');
   if (!existsSync(join(root, checkFile))) {
     record(name, false, `missing ${checkFile}`);

@@ -331,6 +331,7 @@ fn uwSeabedShade(wp: vec3<f32>, nIn: vec3<f32>, slope: f32, foot: f32, albIn: ve
   var outS: UwSeabed;
   outS.alb = mix(albIn, alb * wetGrade, subK);
   outS.nrm = normalize(mix(nIn, n, subK));
+  // Phase 1: rough feeds matPresetSeabed → shared dielectric Material / evalBRDF (not a private BRDF).
   outS.rough = mix(0.85, 0.62, rockW * subK);
   // Debug false-color biome visualization: sand=gold, silt=grey, gravel=orange, rock=blue, moss=green, coralline=magenta
   var dbg = (vec3<f32>(0.92, 0.80, 0.32) * sandW

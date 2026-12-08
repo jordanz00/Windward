@@ -185,6 +185,8 @@ assert(shaderSrc.includes('fn dielectricF0(leaf: f32, gloss: f32, wet: f32)'), '
 assert(shaderSrc.includes('fn lookAlbedo(albedo: vec3<f32>, leaf: f32, wet: f32)'), 'lookAlbedo helper exists');
 assert(shaderSrc.includes('fn sunRadiance() -> vec3<f32>'), 'sunRadiance accessor exists');
 assert(shaderSrc.includes('fn hemiRadiance(n: vec3<f32>) -> vec3<f32>'), 'hemiRadiance accessor exists');
+assert(shaderSrc.includes('fn evalBRDF('), 'Phase 1 evalBRDF exists (shared with material-check)');
+assert(shaderSrc.includes('struct Material'), 'Phase 1 Material struct exists');
 assert(shaderSrc.includes('NON-PRODUCTION debug exit'), 'debug display exits are labeled NON-PRODUCTION');
 {
   const nonProd = (shaderSrc.match(/NON-PRODUCTION debug exit/g) || []).length;

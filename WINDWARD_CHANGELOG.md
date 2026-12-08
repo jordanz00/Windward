@@ -1,3 +1,18 @@
+## Unreleased — Photorealism Phase 1 PBR materials / presets (2026-12-08)
+
+Not a visual sign-off. No Mac / discrete-GPU eye-check. SwiftShader ≠ visual PASS. Owner-authorized land after Grok PASS (Mac hold lifted). Binds to `docs/photorealism-rendering-audit.md` §9 Phase 1 + `docs/photorealism-material-library.md` on tip `2161c60`. Preserves FFT ocean / FLIP shoreline, single-HTML pack, deterministic gen. No texture packs / metallic invent / engine rewrite.
+
+### What changed
+- Shared WGSL `Material` + `materialLook` / `materialRough` / `materialF0` / `materialAlbedo`.
+- `evalBRDF` assembles dielectric response; `shade()` and `shadeMaterial()` use it.
+- Preset library: sand / wet sand / rock / cliff / leaf / bark / grass / coral / seabed.
+- `fsTerrain` / `fsMesh` / `fsGrass` route through Material presets; seabed `rough` feeds `matPresetSeabed`.
+- `Frame.mat` stays water optics only (documented). Look-space albedo — NOT calibrated `baseColor`.
+- `material-check.mjs` + health-gate lock F0/rough energy + preset surface.
+
+### Visual claim
+**UNVERIFIED** until real-GPU stills (forest / coast / ocean / underwater).
+
 ## Unreleased — Photorealism P0-C water optics coherence (2026-12-08)
 
 Not a visual sign-off. No Mac / discrete-GPU eye-check. SwiftShader ≠ visual PASS. Owner-only merge/Pages. Binds to `docs/photorealism-rendering-audit.md` §10 **P0-C** on tip `4f65a02`. Preserves FFT ocean / FLIP shoreline, single-HTML pack, deterministic gen. Not numbered Phase 1 PBR / textures.

@@ -3,6 +3,7 @@ function shaderCode(res, span, wgrid, samples) {
   // MSAA already softens silhouettes. The extra mix is only for the one-sample path.
   const edgeGain = samples > 1 ? 0.14 : 0.48;
   return `// Photorealism P0-A lighting contract (docs/photorealism-rendering-audit.md §10).
+// Photorealism Phase 1 — unified dielectric Material + presets (docs/photorealism-material-library.md).
 // Frame lighting units — linear HDR scene energy unless noted. Written by envWrite + fillCam.
 //   sunDir / sunCol  key illuminant direction + radiance (env.key / keyCol * water sunK)
 //   exposure         display exposure; applied only inside tonemap() via present()
@@ -10,6 +11,7 @@ function shaderCode(res, span, wgrid, samples) {
 //   day.rgb / day.w  open-ground illuminant vs noon ref; low-sun chroma preserve (env.low)
 //   lit.x / lit.y    water sun / sky energy scales (wp.sun / wp.sky); lit.z wave layer budget
 //   disc.rgb         sky-bake solar disc (same air-path clock as sunCol)
+//   mat.xyzw         WATER optics only (rough/refl/refr/alpha) — not surface Material presets
 // Albedo/vertex RGB is look-space authored for this filmic grade — NOT calibrated baseColor.
 struct Frame {
   viewProj: mat4x4<f32>,
@@ -645,6 +647,91 @@ fn lookAlbedo(albedo: vec3<f32>, leaf: f32, wet: f32) -> vec3<f32> {
 fn sunRadiance() -> vec3<f32> { return F.sunCol; }
 fn hemiRadiance(n: vec3<f32>) -> vec3<f32> { return skyIrr(n); }
 
+// Phase 1: unified dielectric Material. Albedo is look-space — NOT calibrated baseColor.
+// No metallic channel, clearcoat, anisotropy, or ORM atlas. Presets are starting points.
+struct Material {
+  albedo: vec3<f32>,
+  leaf: f32,
+  gloss: f32,
+  wet: f32,
+}
+fn materialLook(albedo: vec3<f32>, leaf: f32, gloss: f32, wet: f32) -> Material {
+  var m: Material;
+  m.albedo = albedo;
+  m.leaf = leaf;
+  m.gloss = gloss;
+  m.wet = wet;
+  return m;
+}
+fn materialRough(m: Material) -> f32 { return dielectricRough(m.leaf, m.gloss, m.wet); }
+fn materialF0(m: Material) -> vec3<f32> { return dielectricF0(m.leaf, m.gloss, m.wet); }
+fn materialAlbedo(m: Material) -> vec3<f32> { return lookAlbedo(m.albedo, m.leaf, m.wet); }
+
+// Preset library — look-space albedo + dielectric drivers (docs/photorealism-material-library.md).
+fn matPresetSand(alb: vec3<f32>, gloss: f32) -> Material {
+  return materialLook(alb, 0.0, gloss, sat(gloss));
+}
+fn matPresetWetSand(alb: vec3<f32>) -> Material {
+  return materialLook(alb, 0.0, 0.55, 0.85);
+}
+fn matPresetRock(alb: vec3<f32>, gloss: f32) -> Material {
+  return materialLook(alb, 0.0, gloss, 0.0);
+}
+fn matPresetCliff(alb: vec3<f32>) -> Material {
+  return materialLook(alb, 0.0, 0.04, 0.0);
+}
+fn matPresetLeaf(alb: vec3<f32>, leaf: f32) -> Material {
+  return materialLook(alb, max(leaf, 0.78), 0.0, 0.0);
+}
+fn matPresetBark(alb: vec3<f32>) -> Material {
+  return materialLook(alb, 0.0, 0.02, 0.0);
+}
+fn matPresetGrass(alb: vec3<f32>, leaf: f32) -> Material {
+  return materialLook(alb, leaf, 0.0, 0.0);
+}
+fn matPresetCoral(alb: vec3<f32>, gloss: f32) -> Material {
+  return materialLook(alb, 0.0, gloss, 0.15);
+}
+fn matPresetSeabed(alb: vec3<f32>, rough: f32) -> Material {
+  // Map procedural seabed rough (~0.62..0.85) into the solid gloss driver.
+  let gloss = sat((0.90 - rough) / 0.56) * 0.35;
+  return materialLook(alb, 0.0, gloss, 0.55);
+}
+
+// Dielectric response on already-accumulated irradiance (wrap Lambert + GGX sparkle).
+// Not a full metal/rough PBR stack — leaves stay transmission-matte; solids stay dielectric.
+fn evalBRDF(
+  N: vec3<f32>, V: vec3<f32>, L: vec3<f32>,
+  m: Material,
+  light: vec3<f32>,
+  sunR: vec3<f32>,
+  sh: f32,
+  skyVis: f32,
+  nl: f32
+) -> vec3<f32> {
+  let leaf = m.leaf;
+  let leafK = sat(leaf);
+  let rough = materialRough(m);
+  let F0 = materialF0(m);
+  let alb = materialAlbedo(m);
+  let nv = dot(N, V);
+  let ndv = mix(max(nv, 0.0), abs(nv), sat(leaf));
+  let Fs = F0 + (max(vec3<f32>(1.0 - rough), F0) - F0) * 0.6 * pow5(1.0 - ndv);
+  var col = alb * (1.0 - Fs) * light;
+  let specGain = select(mix(2.15, 0.04, leafK), 1.05, leaf < 0.05);
+  let skyGain = select(mix(1.12, 0.03, leafK), 0.55, leaf < 0.05);
+  col += sunR * microSpec(N, V, L, rough, F0) * sh * specGain;
+  col += skyDim(reflect(-V, N)) * Fs * skyVis * sat(N.y * 1.5 + 0.35) * skyGain;
+  // Rim and back-face only. The old 0.62 body term was a yellow wax coat.
+  let edge = pow(1.0 - ndv, 1.45);
+  let thin = mix(0.4, 1.05, clamp(leaf * 0.42, 0.0, 1.0));
+  let trans = max(-nl, 0.0) * leaf * (0.16 + 0.84 * edge) * thin;
+  col += alb * vec3<f32>(0.38, 1.06, 0.36) * sunR * trans * mix(0.5, 1.12, sh);
+  let leak = edge * edge * leafK * max(nl, 0.0) * 0.16;
+  col += alb * vec3<f32>(0.48, 1.1, 0.4) * sunR * leak * sh;
+  return col;
+}
+
 fn shade(world: vec3<f32>, nrm: vec3<f32>, albedo: vec3<f32>, leaf: f32, gloss: f32) -> vec3<f32> {
   let n = normalize(nrm);
   let toCam = F.camPos - world;
@@ -668,9 +755,8 @@ fn shade(world: vec3<f32>, nrm: vec3<f32>, albedo: vec3<f32>, leaf: f32, gloss: 
     * mix(0.82, 1.0, sat(n.y * 0.55 + 0.45)) * (1.0 - crease * 0.34);
   let contactAO = select(contactLeaf, contactSolid, leaf < 0.05);
   let wet = max(F.wx.y * step(0.05, world.y) * (1.0 - underK()), sat(gloss) * (1.0 - underK()) * 0.85);
+  let m = materialLook(albedo, leaf, gloss, wet);
   let leafK = sat(leaf);
-  let rough = dielectricRough(leaf, gloss, wet);
-  let F0 = dielectricF0(leaf, gloss, wet);
   let wrap = mix(0.2, 0.66, leafK);
   let sunDiff = sat((nl + wrap) / (1.0 + wrap));
   let sunR = sunRadiance();
@@ -736,27 +822,17 @@ fn shade(world: vec3<f32>, nrm: vec3<f32>, albedo: vec3<f32>, leaf: f32, gloss: 
       }
     }
   }
-  let alb = lookAlbedo(albedo, leaf, wet);
-  let nv = dot(n, V);
-  let ndv = mix(max(nv, 0.0), abs(nv), sat(leaf));
-  let Fs = F0 + (max(vec3<f32>(1.0 - rough), F0) - F0) * 0.6 * pow5(1.0 - ndv);
-  var col = alb * (1.0 - Fs) * light;
-  let specGain = select(mix(2.15, 0.04, leafK), 1.05, leaf < 0.05);
-  let skyGain = select(mix(1.12, 0.03, leafK), 0.55, leaf < 0.05);
-  col += sunR * microSpec(n, V, Lw, rough, F0) * sh * specGain;
-  col += skyDim(reflect(-V, n)) * Fs * skyVis * sat(n.y * 1.5 + 0.35) * skyGain;
-  // Rim and back-face only. The old 0.62 body term was a yellow wax coat.
-  let edge = pow(1.0 - ndv, 1.45);
-  let thin = mix(0.4, 1.05, clamp(leaf * 0.42, 0.0, 1.0));
-  let trans = max(-nl, 0.0) * leaf * (0.16 + 0.84 * edge) * thin;
-  col += alb * vec3<f32>(0.38, 1.06, 0.36) * sunR * trans * mix(0.5, 1.12, sh);
-  let leak = edge * edge * leafK * max(nl, 0.0) * 0.16;
-  col += alb * vec3<f32>(0.48, 1.1, 0.4) * sunR * leak * sh;
+  var col = evalBRDF(n, V, Lw, m, light, sunR, sh, skyVis, nl);
   if (world.y > -0.08 && world.y < 0.22 && leaf < 0.05) {
     let shoreWet = smoothstep(0.2, 0.0, world.y);
     col += sunR * microSpec(n, V, Lw, 0.18, vec3<f32>(0.02)) * sh * shoreWet * 0.22;
   }
   return applyFog(col, world);
+}
+
+// Phase 1 entry: Material presets → shade(). Contextual rain/tide wet still wins inside shade.
+fn shadeMaterial(world: vec3<f32>, nrm: vec3<f32>, m: Material) -> vec3<f32> {
+  return shade(world, nrm, m.albedo, m.leaf, max(m.gloss, m.wet * 0.85));
 }
 
 fn forestNoise(p: vec2<f32>) -> f32 {
@@ -1193,10 +1269,14 @@ struct GeoV {
     * (1.0 - slope * 3.0) * step(fld0.x, 0.46);
   let gloss = max(tideGloss, washFilm * sandy * 0.85 * (1.0 - slope * 3.0) * step(fld0.x, 0.46));
   let matGloss = max(gloss, smoothstep(0.55, 0.88, slope) * 0.04 * (1.0 - sandy));
+  var seabedRough = 0.85;
+  var usedSeabed = 0.0;
   if (in.world.y < 0.12) {
     let sb = uwSeabedShade(in.world, n, slope, foot, alb);
     alb = sb.alb;
     n = sb.nrm;
+    seabedRough = sb.rough;
+    usedSeabed = 1.0;
     if (F.uwDebug > 3.5 && F.uwDebug < 4.5) { return vec4<f32>(sb.dbg, 1.0); }
   }
   if ((washDamp > 0.02 || washFilm > 0.02) && underK() < 0.5) {
@@ -1207,7 +1287,19 @@ struct GeoV {
     alb = mix(alb, alb * vec3<f32>(0.58, 0.50, 0.40), pore);
     alb *= mix(1.0, 0.82, washFilm * aboveTide);
   }
-  var col = shade(in.world, n, alb, 0.0, matGloss);
+  // Phase 1: terrain routes through Material presets (look-space albedo; no texture packs).
+  var terrainMat: Material;
+  if (usedSeabed > 0.5 && in.world.y < 0.02) {
+    terrainMat = matPresetSeabed(alb, seabedRough);
+  } else if (slope > 0.55 && sandy < 0.35) {
+    terrainMat = matPresetCliff(alb);
+    terrainMat.gloss = max(terrainMat.gloss, matGloss);
+  } else if (sandy > 0.45) {
+    terrainMat = matPresetSand(alb, matGloss);
+  } else {
+    terrainMat = matPresetRock(alb, matGloss);
+  }
+  var col = shadeMaterial(in.world, n, terrainMat);
   let Vt = normalize(F.camPos - in.world);
   if (tideGloss > 0.01 && underK() < 0.5) {
     let nw = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), 0.72));
@@ -1913,7 +2005,22 @@ struct MeshOut {
     crownLeaf = mix(0.28, 1.35, thinEdge) * (0.55 + 0.5 * cells.w);
     crownGloss = 0.0;
   }
-  var col = shade(in.world, n, alb, select(leaf, crownLeaf, kind == 3), select(gloss, crownGloss, kind == 3));
+  // Phase 1: mesh kinds → Material family. Preserve authored leaf/gloss (do not clamp leaf).
+  // kind: 1=bark, 2=leaf, 3=crown, 4=rock, 8=coral, 9=wood, 10=ball (world-gen constants).
+  let meshLeaf = select(leaf, crownLeaf, kind == 3);
+  let meshGloss = select(gloss, crownGloss, kind == 3);
+  var meshMat = materialLook(alb, meshLeaf, meshGloss, 0.0);
+  if (kind == 2 || kind == 3 || meshLeaf >= 0.05) {
+    meshMat = materialLook(alb, meshLeaf, 0.0, 0.0);
+  } else if (kind == 1 || kind == 9) {
+    meshMat = matPresetBark(alb);
+    meshMat.gloss = max(meshMat.gloss, meshGloss);
+  } else if (kind == 8) {
+    meshMat = matPresetCoral(alb, meshGloss);
+  } else if (kind == 4) {
+    meshMat = matPresetRock(alb, meshGloss);
+  }
+  var col = shadeMaterial(in.world, n, meshMat);
   if (kind == 3) {
     // Backlit crown only. A side-wide yellow add made the shell look coated.
     let back = sat(-dot(n, F.sunDir));
@@ -2157,7 +2264,8 @@ struct GrassV {
     leafAmt = 1.15 + 0.5 * in.uv.y;
   }
   if (leafAlpha < 0.5) { discard; }
-  return vec4<f32>(shade(in.world, in.nrm, col, leafAmt, 0.0), 1.0);
+  // Phase 1: grass / weed blades share the Material preset path.
+  return vec4<f32>(shadeMaterial(in.world, in.nrm, matPresetGrass(col, leafAmt)), 1.0);
 }
 
 ${typeof UNDERWATER_WGSL === 'string' ? UNDERWATER_WGSL : ''}
