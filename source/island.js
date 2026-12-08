@@ -42,6 +42,49 @@ function ridged(x, z) {
   return v / s;
 }
 
+// Shared seafloor rock contract — byte-identical formula to shaders.js seaFloorRockProc
+// and app.js seaFloorRockProcCPU (hash21/n2, not island ihash/vnoise). One definition.
+function hash21Sea(x, z) {
+  let p3x = (x * 0.1031) % 1; if (p3x < 0) p3x += 1;
+  let p3y = (z * 0.1031) % 1; if (p3y < 0) p3y += 1;
+  let p3z = (x * 0.1031) % 1; if (p3z < 0) p3z += 1;
+  const d = p3y * p3z + 33.33;
+  p3x = (p3x + d) % 1; if (p3x < 0) p3x += 1;
+  p3y = (p3y + d) % 1; if (p3y < 0) p3y += 1;
+  p3z = (p3z + d) % 1; if (p3z < 0) p3z += 1;
+  let o = ((p3x + p3y) * p3z) % 1; if (o < 0) o += 1;
+  return o;
+}
+function n2Sea(x, z) {
+  const ix = Math.floor(x), iz = Math.floor(z);
+  const fx = x - ix, fz = z - iz;
+  const ux = fx * fx * (3 - 2 * fx), uz = fz * fz * (3 - 2 * fz);
+  const a = hash21Sea(ix, iz), b = hash21Sea(ix + 1, iz);
+  const c = hash21Sea(ix, iz + 1), d = hash21Sea(ix + 1, iz + 1);
+  return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
+}
+// Permanent multi-scale rocky seafloor geology (never a flat/featureless plane).
+function seaFloorRock(x, z) {
+  const wx = x + (n2Sea(x * 0.0041 + 9.1, z * 0.0041 + 2.7) - 0.5) * 28;
+  const wz = z + (n2Sea(x * 0.0037 + 1.4, z * 0.0037 + 6.3) - 0.5) * 28;
+  const r1 = 1 - Math.abs(n2Sea(wx * 0.0095 + 1.7, wz * 0.0095) * 2 - 1);
+  const r2 = 1 - Math.abs(n2Sea(wx * 0.028 + 2.1, wz * 0.031 + 0.4) * 2 - 1);
+  const r2b = 1 - Math.abs(n2Sea(wx * 0.055 + 0.9, wz * 0.052 + 2.2) * 2 - 1);
+  const r3 = 1 - Math.abs(n2Sea(wx * 0.12 + 0.6, wz * 0.13 + 1.9) * 2 - 1);
+  let rock = (r1 * r1 - 0.42) * 2.9 + (n2Sea(wx * 0.0062 + 4.2, wz * 0.0062 + 0.8) - 0.5) * 2.05;
+  rock += (r2 * r2 - 0.45) * 2.35 + (r2b * r2b - 0.48) * 1.55;
+  rock += (n2Sea(wx * 0.045 + 3.3, wz * 0.042) - 0.5) * 1.25;
+  rock += (n2Sea(wx * 0.07 + 8.4, wz * 0.066 + 1.1) - 0.5) * 0.95;
+  rock += (n2Sea(wx * 0.092 + 4.7, wz * 0.088 + 2.6) - 0.5) * 0.85;
+  rock += (r3 * r3 - 0.5) * 0.95 + (n2Sea(wx * 0.32 + 5, wz * 0.29) - 0.5) * 0.38;
+  rock += (n2Sea(wx * 0.21 + 1.3, wz * 0.19 + 7.2) - 0.5) * 0.42;
+  rock += (n2Sea(wx * 0.18 + 2.2, wz * 0.17 + 0.4) - 0.5) * 1.15;
+  rock += (n2Sea(wx * 0.26 + 6.1, wz * 0.24 + 3.8) - 0.5) * 0.85;
+  rock += (n2Sea(wx * 0.38 + 0.7, wz * 0.35 + 4.4) - 0.5) * 0.55;
+  rock += (n2Sea(wx * 0.47 + 3.9, wz * 0.44 + 1.2) - 0.5) * 0.35;
+  return rock;
+}
+
 function sat(t) { return t < 0 ? 0 : t > 1 ? 1 : t; }
 function ler(a, b, t) { return a + (b - a) * t; }
 function ss(e0, e1, x) {
@@ -129,7 +172,9 @@ function coastHeight(x, z) {
   // Height-field only (no true caves/overhangs). Surface FFT / nearshore untouched.
   const dist = Math.hypot(x, z);
   let bed = -4.2 - Math.max(0, dist - 140) * 0.072;
-  bed += (fbm(x * 0.012 + 3, z * 0.012, 3) - 0.5) * 2.2;
+  // Soft regional undulation only — multi-scale seaFloorRock owns irregularity
+  // (the old ±1.1 m fbm canceled rock into near-planar 16 m windows at the rim).
+  bed += (fbm(x * 0.012 + 3, z * 0.012, 3) - 0.5) * 0.55;
 
   // Continental slope belt east of the reef wall — smooth reef→abyss handoff.
   const slope = ss(230, 310, x) * ss(420, 340, x) * (1 - ss(80, -40, Math.abs(z + 30)));
@@ -192,12 +237,22 @@ function coastHeight(x, z) {
   const wreckHollow2 = Math.exp(-((x - 240) * (x - 240)) / 800 - ((z - 10) * (z - 10)) / 650);
   bed -= wreckHollow2 * 1.9;
 
-  // Ancient wreck scour on the flat deep plain (x 336, z -150). Separate from the shelf hulls.
+  // Ancient wreck scour on the deep shelf (x 336, z -150). Separate from the shelf hulls.
   // Centre drop is 0.55 m; placement in ancient-wreck.js adds that back when seating the bilge.
+  // Surrounding bed keeps permanent rocky geology — not a featureless plain.
   const ancientHollow = Math.exp(-((x - 336) * (x - 336)) / 2400 - ((z + 150) * (z + 150)) / 900);
   bed -= ancientHollow * 0.55;
 
+  // Permanent rocky geology on every submerged sample. Documented lagoon / sand-channel
+  // deposits damp amplitude for softer sediment but never collapse to a smooth plane.
+  // Fade toward the strand; never under the land SDF blend (wet-beach locks stay put).
   const land = sat(mask + isletM);
+  const sandDeposit = inLag * 0.52 + channel * 0.32;
+  const strandFade = ss(-0.08, -2.4, bed);
+  bed += seaFloorRock(x, z) * (1 - sandDeposit * 0.62) * strandFade * (1 - land);
+
+  // Keep open-sea rock from creating dry land outside the island SDF.
+  if (land < 0.02 && bed > -0.22) bed = -0.22 + (bed + 0.22) * 0.12;
   let H = ler(bed, h, land);
 
   // Dry-beach berm, cusps, and rills. The waterline and the open sea (H <= 0.25)

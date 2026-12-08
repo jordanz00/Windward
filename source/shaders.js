@@ -405,17 +405,47 @@ fn caustic(p: vec3<f32>, foot: f32) -> vec3<f32> {
   return uwCaustic(p, foot);
 }
 
+// Open-ocean rock geology (mirrors island.js seaFloorRock via n2 ridged approx).
+fn seaFloorRockProc(xz: vec2<f32>) -> f32 {
+  let w = xz + vec2<f32>(
+    (n2(xz * 0.0041 + vec2<f32>(9.1, 2.7)) - 0.5) * 28.0,
+    (n2(xz * 0.0037 + vec2<f32>(1.4, 6.3)) - 0.5) * 28.0
+  );
+  let r1 = 1.0 - abs(n2(w * 0.0095 + vec2<f32>(1.7, 0.0)) * 2.0 - 1.0);
+  let r2 = 1.0 - abs(n2(w * 0.028 + vec2<f32>(2.1, 0.4)) * 2.0 - 1.0);
+  let r2b = 1.0 - abs(n2(w * 0.055 + vec2<f32>(0.9, 2.2)) * 2.0 - 1.0);
+  let r3 = 1.0 - abs(n2(w * 0.12 + vec2<f32>(0.6, 1.9)) * 2.0 - 1.0);
+  var rock = (r1 * r1 - 0.42) * 2.9 + (n2(w * 0.0062 + vec2<f32>(4.2, 0.8)) - 0.5) * 2.05;
+  rock += (r2 * r2 - 0.45) * 2.35 + (r2b * r2b - 0.48) * 1.55;
+  rock += (n2(w * 0.045 + vec2<f32>(3.3, 0.0)) - 0.5) * 1.25;
+  rock += (n2(w * 0.07 + vec2<f32>(8.4, 1.1)) - 0.5) * 0.95;
+  rock += (n2(w * 0.092 + vec2<f32>(4.7, 2.6)) - 0.5) * 0.85;
+  rock += (r3 * r3 - 0.5) * 0.95 + (n2(w * 0.32 + vec2<f32>(5.0, 0.0)) - 0.5) * 0.38;
+  rock += (n2(w * 0.21 + vec2<f32>(1.3, 7.2)) - 0.5) * 0.42;
+  rock += (n2(w * 0.18 + vec2<f32>(2.2, 0.4)) - 0.5) * 1.15;
+  rock += (n2(w * 0.26 + vec2<f32>(6.1, 3.8)) - 0.5) * 0.85;
+  rock += (n2(w * 0.38 + vec2<f32>(0.7, 4.4)) - 0.5) * 0.55;
+  rock += (n2(w * 0.47 + vec2<f32>(3.9, 1.2)) - 0.5) * 0.35;
+  return rock;
+}
 fn seaBedProc(xz: vec2<f32>) -> f32 {
   let r = length(xz);
-  var h = -12.5 - r * 0.009 - pow(r * 0.0011, 1.35) * 6.0;
-  h += (n2(xz * 0.0014) - 0.5) * 14.0;
-  h += (n2(xz * 0.0038 + vec2<f32>(7.2, 1.1)) - 0.5) * 7.0;
-  h += (n2(xz * 0.0095 + vec2<f32>(4.1, 1.7)) - 0.5) * 3.2;
-  h += (n2(xz * 0.028 + vec2<f32>(2.0, 9.0)) - 0.5) * 1.1;
-  h += (n2(xz * 0.085) - 0.5) * 0.28;
+  // Field-like radial continuation (matches coastHeight base + shared rock) at SPAN.
+  var fieldLike = -4.2 - max(0.0, r - 140.0) * 0.072;
+  fieldLike += (n2(xz * 0.012 + vec2<f32>(3.0, 0.0)) - 0.5) * 0.55;
+  fieldLike += seaFloorRockProc(xz);
+  var ocean = -12.5 - r * 0.009 - pow(r * 0.0011, 1.35) * 6.0;
+  ocean += (n2(xz * 0.0014) - 0.5) * 14.0;
+  ocean += (n2(xz * 0.0038 + vec2<f32>(7.2, 1.1)) - 0.5) * 7.0;
+  ocean += (n2(xz * 0.0095 + vec2<f32>(4.1, 1.7)) - 0.5) * 3.2;
+  ocean += (n2(xz * 0.028 + vec2<f32>(2.0, 9.0)) - 0.5) * 1.1;
+  ocean += (n2(xz * 0.085) - 0.5) * 0.28;
   let mound = smoothstep(0.72, 0.92, n2(xz * 0.0042 + vec2<f32>(11.0, 3.0)));
-  h += mound * mound * 4.5;
-  return min(h, -1.8);
+  ocean += mound * mound * 4.5;
+  ocean += seaFloorRockProc(xz);
+  ocean = min(ocean, -1.8);
+  let toOcean = smoothstep(560.0, 1100.0, r);
+  return mix(fieldLike, ocean, toOcean);
 }
 fn seaBedAt(xz: vec2<f32>) -> f32 {
   let fld = sampleField(xz);

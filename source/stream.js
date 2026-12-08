@@ -307,11 +307,12 @@ WorldStream.prototype.prepareCell = function (rec) {
   rec.iMin = iMin; rec.iMax = iMax; rec.jMin = jMin; rec.jMax = jMax;
   rec.minY = minY;
   rec.maxY = maxY;
-  // Coarse only for a flat submerged floor. A slope, a reef, or dry land stays
-  // on the original triangles so a ridge cannot crack. Shallow open floor sits
-  // near -1.7 m; the abyssal plain is deeper and still eligible when flat.
-  rec.deep = (maxY < -1.2 && (maxY - minY) < 0.45)
-    || (maxY < -8.0 && (maxY - minY) < 1.1);
+  // Coarse only for a nearly planar submerged floor. Permanent rocky geology
+  // keeps real cells above these ranges so half-res never replaces rock with a
+  // plate. Synthetic stream-check flats (−12, zero range) still qualify.
+  // A slope, reef, or dry land always stays on the original triangles.
+  rec.deep = (maxY < -1.2 && (maxY - minY) < 0.22)
+    || (maxY < -8.0 && (maxY - minY) < 0.55);
   rec.empty = false;
   rec.quadIJ = null;
   if (rec.deep) {

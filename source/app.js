@@ -236,18 +236,50 @@ function n2xz(x, z) {
   const c = hash21xz(ix, iz + 1), d = hash21xz(ix + 1, iz + 1);
   return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
 }
+// Shared rock contract with island.js seaFloorRock / shaders.js seaFloorRockProc.
+function seaFloorRockProcCPU(x, z) {
+  if (typeof seaFloorRock === 'function') return seaFloorRock(x, z);
+  const wx = x + (n2xz(x * 0.0041 + 9.1, z * 0.0041 + 2.7) - 0.5) * 28;
+  const wz = z + (n2xz(x * 0.0037 + 1.4, z * 0.0037 + 6.3) - 0.5) * 28;
+  const r1 = 1 - Math.abs(n2xz(wx * 0.0095 + 1.7, wz * 0.0095) * 2 - 1);
+  const r2 = 1 - Math.abs(n2xz(wx * 0.028 + 2.1, wz * 0.031 + 0.4) * 2 - 1);
+  const r2b = 1 - Math.abs(n2xz(wx * 0.055 + 0.9, wz * 0.052 + 2.2) * 2 - 1);
+  const r3 = 1 - Math.abs(n2xz(wx * 0.12 + 0.6, wz * 0.13 + 1.9) * 2 - 1);
+  let rock = (r1 * r1 - 0.42) * 2.9 + (n2xz(wx * 0.0062 + 4.2, wz * 0.0062 + 0.8) - 0.5) * 2.05;
+  rock += (r2 * r2 - 0.45) * 2.35 + (r2b * r2b - 0.48) * 1.55;
+  rock += (n2xz(wx * 0.045 + 3.3, wz * 0.042) - 0.5) * 1.25;
+  rock += (n2xz(wx * 0.07 + 8.4, wz * 0.066 + 1.1) - 0.5) * 0.95;
+  rock += (n2xz(wx * 0.092 + 4.7, wz * 0.088 + 2.6) - 0.5) * 0.85;
+  rock += (r3 * r3 - 0.5) * 0.95 + (n2xz(wx * 0.32 + 5, wz * 0.29) - 0.5) * 0.38;
+  rock += (n2xz(wx * 0.21 + 1.3, wz * 0.19 + 7.2) - 0.5) * 0.42;
+  rock += (n2xz(wx * 0.18 + 2.2, wz * 0.17 + 0.4) - 0.5) * 1.15;
+  rock += (n2xz(wx * 0.26 + 6.1, wz * 0.24 + 3.8) - 0.5) * 0.85;
+  rock += (n2xz(wx * 0.38 + 0.7, wz * 0.35 + 4.4) - 0.5) * 0.55;
+  rock += (n2xz(wx * 0.47 + 3.9, wz * 0.44 + 1.2) - 0.5) * 0.35;
+  return rock;
+}
 function seaBedProcCPU(x, z) {
   const r = Math.hypot(x, z);
-  let h = -12.5 - r * 0.009 - Math.pow(r * 0.0011, 1.35) * 6;
-  h += (n2xz(x * 0.0014, z * 0.0014) - 0.5) * 14;
-  h += (n2xz(x * 0.0038 + 7.2, z * 0.0038 + 1.1) - 0.5) * 7;
-  h += (n2xz(x * 0.0095 + 4.1, z * 0.0095 + 1.7) - 0.5) * 3.2;
-  h += (n2xz(x * 0.028 + 2, z * 0.028 + 9) - 0.5) * 1.1;
-  h += (n2xz(x * 0.085, z * 0.085) - 0.5) * 0.28;
+  // Field-like radial continuation (matches coastHeight base + shared rock) so the
+  // SPAN skirt blend is continuous — closes the old ~7–10 m rim cliff.
+  let fieldLike = -4.2 - Math.max(0, r - 140) * 0.072;
+  fieldLike += (n2xz(x * 0.012 + 3, z * 0.012) - 0.5) * 0.55;
+  fieldLike += seaFloorRockProcCPU(x, z);
+  // Far-ocean character beyond the island domain.
+  let ocean = -12.5 - r * 0.009 - Math.pow(r * 0.0011, 1.35) * 6;
+  ocean += (n2xz(x * 0.0014, z * 0.0014) - 0.5) * 14;
+  ocean += (n2xz(x * 0.0038 + 7.2, z * 0.0038 + 1.1) - 0.5) * 7;
+  ocean += (n2xz(x * 0.0095 + 4.1, z * 0.0095 + 1.7) - 0.5) * 3.2;
+  ocean += (n2xz(x * 0.028 + 2, z * 0.028 + 9) - 0.5) * 1.1;
+  ocean += (n2xz(x * 0.085, z * 0.085) - 0.5) * 0.28;
   const mound = Math.max(0, Math.min(1, (n2xz(x * 0.0042 + 11, z * 0.0042 + 3) - 0.72) / 0.2));
-  const m2 = mound * mound;
-  h += m2 * m2 * 4.5; // smoothstep-ish
-  return Math.min(h, -1.8);
+  ocean += mound * mound * 4.5;
+  ocean += seaFloorRockProcCPU(x, z);
+  ocean = Math.min(ocean, -1.8);
+  // 0 at SPAN (560), 1 by ~1100 m — prefer fieldLike across the blend, ocean farther out.
+  const t = Math.max(0, Math.min(1, (r - 560) / 540));
+  const toOcean = t * t * (3 - 2 * t);
+  return fieldLike * (1 - toOcean) + ocean * toOcean;
 }
 // Annulus from r0..r1 so the open-ocean bed continues past the island terrain mesh.
 function annulusMesh(nTheta, nRad, r0, r1, heightAt) {
@@ -2613,7 +2645,8 @@ async function main() {
     // Open-ocean bed past the island mesh — same fsTerrain path, procedural heights.
     const abyssR0 = q.textent - 36;
     const abyssR1 = Math.max(q.textent + 900, 1600);
-    const abyss = annulusMesh(96, 28, abyssR0, abyssR1, (x, z) => {
+    // Dense skirt so multi-scale rock silhouette survives at distance (was 96×28 plate).
+    const abyss = annulusMesh(128, 72, abyssR0, abyssR1, (x, z) => {
       const fld = fieldSample(world, x, z);
       // Blend like seaBedAt: inside SPAN prefer field, outside prefer procedural.
       const u = (x + q.span) / (q.span * 2);
