@@ -1,0 +1,195 @@
+{
+  "schemaVersion": "windward.visual-qa/1",
+  "program": "natural-systems",
+  "phase": 1,
+  "title": "Windward Natural Systems — Visual QA Manifest",
+  "defaults": {
+    "q": "high",
+    "tod": 15.8,
+    "wx": "clear",
+    "t": 2.5,
+    "rf": 8,
+    "dyn": "0",
+    "shotEntry": "1",
+    "resolution": { "width": 960, "height": 540 },
+    "seed": {
+      "world": "fixed-seed coast (source/island.js)",
+      "plant": "0x51A7C0DE",
+      "note": "No query override. Determinism is source-fixed; stills must record commit SHA."
+    },
+    "labels": ["PASS", "CONDITIONAL", "RETURN", "UNVERIFIED"],
+    "lookPolicy": "SwiftShader / software / headless ≠ visual PASS. Mac or discrete-GPU eye-check required for PASS. Pixel delta alone never auto-passes."
+  },
+  "suites": {
+    "places": { "description": "Number-key Places cameras 1–8 (nShots)", "ids": ["NS-P01", "NS-P02", "NS-P03", "NS-P04", "NS-P05", "NS-P06", "NS-P07", "NS-P08"] },
+    "forest": { "description": "Natural Systems forest eye-checks (Phase 1 harness / Phase 2 grading)", "ids": ["NS-F01", "NS-F02", "NS-F03", "NS-F04"] },
+    "seafloor": { "description": "Natural Systems seafloor / dive eye-checks (Phase 1 harness / Phase 3 grading)", "ids": ["NS-S01", "NS-S02", "NS-S03", "NS-S04", "NS-S05", "NS-S06"] },
+    "natural": { "description": "Forest + seafloor Natural Systems set", "ids": ["NS-F01", "NS-F02", "NS-F03", "NS-F04", "NS-S01", "NS-S02", "NS-S03", "NS-S04", "NS-S05", "NS-S06"] }
+  },
+  "shots": [
+    {
+      "id": "NS-P01",
+      "suite": "places",
+      "subject": "Palm Beach (key 1)",
+      "vr": null,
+      "framing": { "vp": 1 },
+      "eye": "Shore wash, palms, leading line along sand"
+    },
+    {
+      "id": "NS-P02",
+      "suite": "places",
+      "subject": "Lagoon bank / horseshoe (key 2)",
+      "vr": null,
+      "framing": { "vp": 2 },
+      "eye": "Lagoon fills mid-frame from high bank"
+    },
+    {
+      "id": "NS-P03",
+      "suite": "places",
+      "subject": "Island from above (key 3)",
+      "vr": null,
+      "framing": { "vp": 3 },
+      "eye": "Whole island + reef ring"
+    },
+    {
+      "id": "NS-P04",
+      "suite": "places",
+      "subject": "Lagoon level (key 4)",
+      "vr": null,
+      "framing": { "vp": 4 },
+      "eye": "Over shallows toward forested bank"
+    },
+    {
+      "id": "NS-P05",
+      "suite": "places",
+      "subject": "Offshore (key 5)",
+      "vr": null,
+      "framing": { "vp": 5 },
+      "eye": "Island low on horizon from seaward"
+    },
+    {
+      "id": "NS-P06",
+      "suite": "places",
+      "subject": "Coral garden / outer reef (key 6)",
+      "vr": "VR-01",
+      "framing": { "vp": 6 },
+      "eye": "Underwater reef slope with coral heads"
+    },
+    {
+      "id": "NS-P07",
+      "suite": "places",
+      "subject": "Forest headland clearing (key 7)",
+      "vr": null,
+      "framing": { "vp": 7 },
+      "eye": "Out of trees onto grass, sea ahead"
+    },
+    {
+      "id": "NS-P08",
+      "suite": "places",
+      "subject": "The wreck (key 8)",
+      "vr": "VR-01",
+      "framing": { "vp": 8 },
+      "eye": "Wreck flank underwater with bed context"
+    },
+    {
+      "id": "NS-F01",
+      "suite": "forest",
+      "subject": "Headland clearing → sea",
+      "vr": null,
+      "phaseGrade": 2,
+      "framing": { "vp": 7 },
+      "eye": "Canopy edge / clearing read; not ecosystem-done",
+      "residuals": ["gap-sprinkle", "soft-fallback"]
+    },
+    {
+      "id": "NS-F02",
+      "suite": "forest",
+      "subject": "Interior canopy + gap",
+      "vr": null,
+      "phaseGrade": 2,
+      "framing": { "at": "-126,-8,95,-12,1.7" },
+      "eye": "Gap/clearing band inside high forestMask; sapling/understory readable",
+      "residuals": ["A3-gaps", "A6-lod2"]
+    },
+    {
+      "id": "NS-F03",
+      "suite": "forest",
+      "subject": "Forest floor / litter pitch",
+      "vr": null,
+      "phaseGrade": 2,
+      "framing": { "at": "-50,-60,40,-28,1.55" },
+      "eye": "Floor/deadwood sprinkle read; no causal-floor claim",
+      "residuals": ["A4-deadwood"]
+    },
+    {
+      "id": "NS-F04",
+      "suite": "forest",
+      "subject": "Coastal forest fringe",
+      "vr": null,
+      "phaseGrade": 2,
+      "framing": { "at": "-170,20,100,-8,1.65" },
+      "eye": "Coast forms (pandanus/frangipani family) vs inland canopy; habitat edge",
+      "residuals": ["A1-ecology", "A7-soft-fallback"]
+    },
+    {
+      "id": "NS-S01",
+      "suite": "seafloor",
+      "subject": "Outer reef coral sit",
+      "vr": "VR-01",
+      "phaseGrade": 3,
+      "framing": { "vp": 6 },
+      "eye": "Coral/boulders sit on heightfield; no floating props",
+      "residuals": ["B5-reef-sit"]
+    },
+    {
+      "id": "NS-S02",
+      "suite": "seafloor",
+      "subject": "Reef shelf geology",
+      "vr": "VR-01",
+      "phaseGrade": 3,
+      "framing": { "at": "210,-40,-150,-18,-2.2" },
+      "eye": "Shallow rocky relief continuity (coverage sample reef-shelf)",
+      "residuals": ["B1-coverage", "B2-geology"]
+    },
+    {
+      "id": "NS-S03",
+      "suite": "seafloor",
+      "subject": "Reef wall drop",
+      "vr": "VR-01",
+      "phaseGrade": 3,
+      "framing": { "at": "250,18,-90,-25,-8" },
+      "eye": "Steep wall / shelf drop readable (not terrace stack claim)",
+      "residuals": ["B3-terraces"]
+    },
+    {
+      "id": "NS-S04",
+      "suite": "seafloor",
+      "subject": "Deep basin bed",
+      "vr": "VR-01",
+      "phaseGrade": 3,
+      "framing": { "at": "320,-200,30,-35,-8.5" },
+      "eye": "Deep rocky basin relief (coverage sample deep-basin)",
+      "residuals": ["B1-coverage", "B7-rim"]
+    },
+    {
+      "id": "NS-S05",
+      "suite": "seafloor",
+      "subject": "Lagoon sand vs rock ring",
+      "vr": "VR-01",
+      "phaseGrade": 3,
+      "framing": { "at": "120,10,-120,-20,-1.8" },
+      "eye": "Sand deposit damping vs rocky context; not craggy-everywhere",
+      "residuals": ["B4-sand-rock"]
+    },
+    {
+      "id": "NS-S06",
+      "suite": "seafloor",
+      "subject": "Wreck scour / deep flank",
+      "vr": "VR-01",
+      "phaseGrade": 3,
+      "framing": { "vp": 8 },
+      "eye": "Bed falls away behind wreck; geology present under props",
+      "residuals": ["B5-reef-sit", "B2-geology"]
+    }
+  ]
+}
