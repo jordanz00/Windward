@@ -45,7 +45,7 @@ assert(!/flat deep plain/.test(islandSrc), 'no "flat deep plain" unfinished-floo
 assert(/seafloor-coverage-check\.mjs/.test(healthSrc), 'health-gate wires seafloor-coverage-check');
 assert(/\(maxY - minY\) < 0\.22/.test(streamSrc) && /\(maxY - minY\) < 0\.55/.test(streamSrc),
   'stream coarse LOD thresholds require near-planar beds only');
-assert(/annulusMesh\(\s*128\s*,\s*72\s*,/.test(appSrc), 'abyss skirt densified to 128×72 (rocky silhouette LOD)');
+assert(/annulusMesh\(\s*160\s*,\s*84\s*,/.test(appSrc), 'abyss skirt densified to 160×84 (Phase 3 rocky silhouette LOD)');
 assert(/fieldLike/.test(appSrc) && /fieldLike/.test(shaderSrc) && /smoothstep\(560\.0, 1100\.0, r\)/.test(shaderSrc),
   'rim field-like continuation wired in CPU + WGSL seaBedProc');
 
@@ -134,7 +134,8 @@ assert(flatHits === 0 && dryHits === 0, `all ${SAMPLES.length} coverage samples 
 }
 
 // Primary grid + denser adversarial sweep (CEO/red-team rigor).
-for (const [label, step] of [['40m', 40], ['20m', 20]]) {
+// 10 m is a first-class contract (not residual debt) — same needs as 20/40 m.
+for (const [label, step] of [['40m', 40], ['20m', 20], ['10m', 10]]) {
   let underwater = 0, tooFlat = 0, worstFlat = null;
   for (let z = -520; z <= 520; z += step) {
     for (let x = -520; x <= 520; x += step) {
@@ -142,8 +143,8 @@ for (const [label, step] of [['40m', 40], ['20m', 20]]) {
       if (h >= -0.15) continue;
       underwater++;
       const range = localRange(island.coastHeight, x, z, 8, 4);
-      // Raised shallow floors — soft sediment cannot rubber-stamp as rocky continuity.
-      const need = h < -8 ? 0.85 : h < -3 ? 0.65 : 0.55;
+      // Phase 3: tighter shallow/structural floors — soft sediment cannot rubber-stamp as rock.
+      const need = h < -8 ? 0.90 : h < -3 ? 0.75 : 0.65;
       if (range < need) {
         tooFlat++;
         if (!worstFlat || range < worstFlat.range) worstFlat = { x, z, h, range, need };
@@ -188,9 +189,60 @@ for (const [label, step] of [['40m', 40], ['20m', 20]]) {
   const avg = sum / n;
   // Stated band: avg must kill the old ~8 m cliff; max allows SE trench/basin macros
   // that fieldLike radial+rock does not fully reproduce (documented residual, not a plate).
-  assert(avg < 3.5, `rim |field−proc| avg ${avg.toFixed(2)} m < 3.5 (SPAN=${SPAN})`);
-  assert(maxD < 9.0, `rim |field−proc| max ${maxD.toFixed(2)} m < 9.0 (macro residual band)`);
+  assert(avg < 3.0, `rim |field−proc| avg ${avg.toFixed(2)} m < 3.0 (SPAN=${SPAN})`);
+  // Phase 3: shrink macro residual band (was <9.0 with observed max 8.50).
+  assert(maxD < 7.5, `rim |field−proc| max ${maxD.toFixed(2)} m < 7.5 (24-angle gate ring; was ~8.5)`);
   ok(`rim continuity: avg ${avg.toFixed(2)} m max ${maxD.toFixed(2)} m over ${n} samples`);
+}
+
+// Dense 144-angle rim — same radii; must clear the same residual band (not gate-ring-only).
+{
+  let sum = 0, maxD = 0, n = 0, ge75 = 0;
+  for (let a = 0; a < 144; a++) {
+    const th = (a / 144) * Math.PI * 2;
+    for (const r of [520, 540, 560, 580]) {
+      const x = Math.cos(th) * r, z = Math.sin(th) * r;
+      const d = Math.abs(island.coastHeight(x, z) - seaBedProcCPU(x, z));
+      sum += d;
+      maxD = Math.max(maxD, d);
+      n++;
+      if (d >= 7.5) ge75++;
+    }
+  }
+  assert(sum / n < 3.0, `dense rim avg ${ (sum / n).toFixed(2) } m < 3.0`);
+  assert(maxD < 7.5, `dense 144-angle rim max ${maxD.toFixed(2)} m < 7.5`);
+  assert(ge75 === 0, `dense rim has 0 samples ≥7.5 m (${ge75})`);
+  ok(`dense rim: avg ${(sum / n).toFixed(2)} m max ${maxD.toFixed(2)} m over ${n} samples`);
+}
+
+// Phase 3: mid-shelf terrace benches — measurable flats + steps (not absolute Y locks).
+{
+  const zs = -2;
+  let flats = 0, steps = 0;
+  let prev = null;
+  for (let x = 220; x <= 270; x += 2) {
+    const h = island.coastHeight(x, zs);
+    const h0 = island.coastHeight(x - 3, zs);
+    const h1 = island.coastHeight(x + 3, zs);
+    const slope = Math.abs(h1 - h0) / 6;
+    // Wider depth band — benches blend into ambient wall/slope (not absolute Y locks).
+    if (slope < 0.14 && h < -5 && h > -24) flats++;
+    if (prev != null && Math.abs(h - prev) > 1.2) steps++;
+    prev = h;
+  }
+  assert(flats >= 4, `shelf terrace flats present along east corridor (${flats} samples)`);
+  assert(steps >= 2, `shelf terrace risers present along east corridor (${steps} steps)`);
+  ok(`terrace profile: flats=${flats} steps=${steps} (flats+steps, not absolute bench Y)`);
+}
+
+// Documented sand classes: lagoon + channel softer than open rock, still non-planar.
+{
+  const lagR = localRange(island.coastHeight, 120, 10, 8, 4);
+  const chanR = localRange(island.coastHeight, 110, 18, 8, 4);
+  const openR = localRange(island.coastHeight, 400, 50, 8, 4);
+  assert(lagR > 0.55 && lagR < openR * 0.85, `lagoon sand class softer than open rock (${lagR.toFixed(2)} vs ${openR.toFixed(2)})`);
+  assert(chanR > 0.45, `sand channel keeps non-planar relief (${chanR.toFixed(2)} m)`);
+  ok(`sand classes: lagoon ${lagR.toFixed(2)} channel ${chanR.toFixed(2)} open ${openR.toFixed(2)}`);
 }
 
 // Far procedural bed must keep rock.

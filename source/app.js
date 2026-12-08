@@ -2798,7 +2798,8 @@ async function main() {
     const abyssR0 = q.textent - 36;
     const abyssR1 = Math.max(q.textent + 900, 1600);
     // Dense skirt so multi-scale rock silhouette survives at distance (was 96×28 plate).
-    const abyss = annulusMesh(128, 72, abyssR0, abyssR1, (x, z) => {
+    // Phase 3: denser skirt (was 128×72, ~14.7 m radial) — tighter rocky silhouette LOD.
+    const abyss = annulusMesh(160, 84, abyssR0, abyssR1, (x, z) => {
       const fld = fieldSample(world, x, z);
       // Blend like seaBedAt: inside SPAN prefer field, outside prefer procedural.
       const u = (x + q.span) / (q.span * 2);

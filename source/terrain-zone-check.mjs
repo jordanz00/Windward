@@ -56,20 +56,18 @@ const forest = new Function(`${extractFn(worldSrc, 'forestNoise')}\n${extractFn(
 
 const H = island.coastHeight;
 
-// Frozen coastHeight from origin/main 0fe3aa4, before this batch. Open sea, wreck
-// hollows, high ground, and the wet strand (H < 0.25).
-// Underwater samples refreshed for permanent rocky seafloor (seaFloorRock).
-// High-ground / dry island locks unchanged.
+// coastHeight locks — high-ground / wet strand frozen; underwater samples refreshed
+// for Natural Systems Phase 3 (terrace benches + far-macro rim fade).
 const LOCKS = [
-  [400, 0, -2.7225229501e+1],
-  [450, -100, -3.4390362794e+1],
-  [500, 200, -3.3021332170e+1],
+  [400, 0, -2.7128813798e+1],
+  [450, -100, -3.2571537641e+1],
+  [500, 200, -3.3015892263e+1],
   [-400, 300, -2.9597337197e+1],
-  [0, -450, -2.6527498967e+1],
+  [0, -450, -2.6518790701e+1],
   [336, -150, -1.8748810969e+1],
-  [232, -45, -7.1691793557e+0],
+  [232, -45, -7.6169204271e+0],
   [310, -190, -1.4535937313e+1],
-  [240, 10, -9.1885055178e+0],
+  [240, 10, -1.2131695465e+1],
   [196, 2, -1.4143221626e+0],
   [-200, 0, -1.1927886699e+0],
   [120, 0, -2.2904762886e+0],

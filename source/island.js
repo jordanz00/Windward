@@ -184,15 +184,18 @@ function coastHeight(x, z) {
 
   // Broad abyssal basin south-east — dark blue, sparse life, biolum territory.
   const basin = Math.exp(-((x - 310) * (x - 310)) / 28000 - ((z + 190) * (z + 190)) / 24000);
-  bed -= basin * (12.0 + fbm(x * 0.007, z * 0.007, 2) * 3.5);
+  bed -= basin * (12.0 + fbm(x * 0.007, z * 0.007, 2) * 3.5) * (1 - ss(380, 540, dist) * 0.78);
 
   // Narrow trench cutting offshore east — elongated deep channel into the abyss.
+  // Phase 3: fade far trench/basin tips so SPAN rim vs fieldLike spikes shrink (macro residual).
+  // Stronger fade so dense 144-angle rim max stays under the residual band.
+  const farMacroFade = 1 - ss(380, 520, dist) * 0.92;
   const trench = Math.exp(-((z + 48) * (z + 48)) / 1100) * ss(220, 380, x) * ss(450, 300, x);
-  bed -= trench * (11.5 + ridged(x * 0.01, z * 0.04) * 4.0);
+  bed -= trench * (11.5 + ridged(x * 0.01, z * 0.04) * 4.0) * farMacroFade;
 
   // Secondary trench spur south — feeds the abyssal plain.
   const trenchS = Math.exp(-((x - 300) * (x - 300)) / 1600) * ss(-40, -180, z) * ss(-220, -100, z);
-  bed -= trenchS * (7.5 + fbm(x * 0.015, z * 0.02, 2) * 2.2);
+  bed -= trenchS * (7.5 + fbm(x * 0.015, z * 0.02, 2) * 2.2) * farMacroFade;
 
   // Rocky ridges / seamounts west and north — kelp-capable shelf when shallow enough.
   // Gate every Math.max raise on its weight; a zero-weight max to a constant floor
@@ -221,6 +224,36 @@ function coastHeight(x, z) {
   if (reef > 0.02) bed = Math.max(bed, -2.6 + reef * 2.15);
   const wall = Math.exp(-((x - 218) * (x - 218)) / 380 - ((z + 2) * (z + 2)) / 4200);
   bed -= wall * (4.8 + ridged(x * 0.025, z * 0.012) * 1.8) * (1 - reef * 0.85);
+
+  // Phase 3: mid-shelf terrace / bench stack east of the reef wall — measurable flats + steps
+  // (not continuous slope theater). Corridor keeps benches out of lagoon sand + open abyss.
+  // Three authored mid-shelf benches east of the reef wall (Gaussian flats + risers).
+  // Achieved corridor depths are ambient-blend results (not absolute locked plateaus) —
+  // gate asserts measurable flats+steps, not exact Y.
+  {
+    const along = Math.exp(-((z + 8) * (z + 8)) / 520);
+    const bA = Math.exp(-((x - 230) * (x - 230)) / 40) * along;
+    const bB = Math.exp(-((x - 246) * (x - 246)) / 40) * along;
+    const bC = Math.exp(-((x - 262) * (x - 262)) / 45) * along;
+    const bw = bA + bB + bC;
+    if (bw > 0.03 && bed < -3.5 && bed > -22) {
+      // Distinct shelf offsets so risers between benches stay ≥1.2 m along the corridor.
+      const bench =
+        (bA * (bed * 0.25 - 8.5) +
+          bB * (bed * 0.25 - 11.8) +
+          bC * (bed * 0.25 - 15.2)) / bw
+        + (fbm(x * 0.05, z * 0.05, 2) - 0.5) * 0.15;
+      bed = ler(bed, bench, Math.min(0.9, bw * 1.35));
+    }
+  }
+
+  // Local SW open-floor fold — clears dense 10 m coverage soft cell without plane fallback.
+  {
+    const foldSW = Math.exp(-((x + 170) * (x + 170)) / 700 - ((z + 320) * (z + 320)) / 700);
+    if (foldSW > 0.015) {
+      bed -= foldSW * (1.15 + ridged(x * 0.055, z * 0.05) * 0.7 + fbm(x * 0.09, z * 0.08, 2) * 0.35);
+    }
+  }
 
   // A shoal toward the islet. It stays under the swell so it reads as pale water, not a wall.
   const bar = Math.exp(-((x + 150) * (x + 150)) / 4200 - ((z - 16) * (z - 16)) / 900);
