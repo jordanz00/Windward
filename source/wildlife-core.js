@@ -150,3 +150,75 @@ function wwWeatherDrop(rain, gust, habitat) {
   if (g > 8) drop = Math.max(drop, Math.min(1, (g - 8) / 7));
   return drop;
 }
+
+// Crown perch on a planted tree site [x, z, baseY, tall]. Seed picks a stable branch
+// ring offset so the bird sits in the canopy, not on the trunk axis. `prefer` is 0..1
+// height fraction through the crown (0 = lower limbs, 1 = top). Writes into `out`
+// [x, y, z, ang, rad] when provided; otherwise returns a fresh array.
+function wwTreePerch(tx, tz, baseY, tall, seed, prefer, out) {
+  const s = Number.isFinite(seed) ? seed : 0.37;
+  const pref = Number.isFinite(prefer) ? Math.max(0, Math.min(1, prefer)) : 0.62;
+  const t = Math.max(1.2, Number.isFinite(tall) ? tall : 8);
+  // Crown radius grows with height; keep birds off the bole and inside the foliage envelope.
+  const rad = t * (0.18 + 0.22 * pref + 0.08 * ((s * 17.13) % 1));
+  const ang = (s * 41.7 + pref * 2.3) % WW_TAU;
+  const lift = t * (0.42 + 0.48 * pref + 0.06 * ((s * 9.1) % 1));
+  const x = tx + Math.cos(ang) * rad;
+  const z = tz + Math.sin(ang) * rad;
+  const y = baseY + lift;
+  if (out && out.length >= 5) {
+    out[0] = x; out[1] = y; out[2] = z; out[3] = ang; out[4] = rad;
+    return out;
+  }
+  return [x, y, z, ang, rad];
+}
+
+// Beach / shallow footing score in 0..1. Higher = better habitat for the role.
+// beach wants wet sand above sea level; shallow wants the swash / nearshore band.
+function wwBeachFoot(h, wash, habitat) {
+  const height = Number.isFinite(h) ? h : 0;
+  const w = Number.isFinite(wash) && wash > 0 ? wash : 0;
+  if (habitat === 'shallow') {
+    if (height < -0.4 || height > 0.65) return 0;
+    const band = 1 - Math.min(1, Math.abs(height - 0.05) / 0.55);
+    return Math.max(0, Math.min(1, band * (0.45 + 0.55 * Math.min(1, w + 0.35))));
+  }
+  // Default beach / sandpiper: feet on damp sand, retreat from deep wash.
+  if (height < 0.02 || height > 1.25) return 0;
+  const damp = Math.min(1, w * 1.35 + Math.max(0, 0.55 - height) * 0.8);
+  const dry = Math.max(0, 1 - Math.max(0, height - 0.85) / 0.4);
+  return Math.max(0, Math.min(1, damp * dry));
+}
+
+// Takeoff clearance above a crown perch: climb this many metres before banking away.
+function wwTakeoffClear(tall, seed) {
+  const t = Math.max(1.2, Number.isFinite(tall) ? tall : 8);
+  const s = Number.isFinite(seed) ? seed : 0.5;
+  return 1.1 + t * 0.08 + s * 0.55;
+}
+
+// School / fish bed clearance: keep cy at least clear metres above the sampled bed.
+// `clear: 0` is zero (do not coerce to 0.2). Callers that want a default pass it explicitly.
+function wwBedClear(cy, bed, clear) {
+  const c = Number.isFinite(clear) ? Math.max(0, clear) : 0.2;
+  const b = Number.isFinite(bed) ? bed : -2;
+  const y = Number.isFinite(cy) ? cy : b + c;
+  return y < b + c ? b + c : y;
+}
+
+// Free-swimming school centroid vs rocky bed. Role 1 (anemone) and 3 (goby) are never
+// lifted — they keep authored seats. `clear: 0` stays zero. Never ratchets home `hy`.
+// If the bed floor would breach the surface home cap (−0.5 / hy), leave cy alone so
+// shallow chromis keep their Math.min(top+0.45, −0.5) seat underwater.
+function wwSchoolBedCy(cy, bed, ahead, clear, r, role, hy) {
+  if (role === 1 || role === 3) return Number.isFinite(cy) ? cy : -0.5;
+  const c = Number.isFinite(clear) ? Math.max(0, clear) : 0.2;
+  const rad = Number.isFinite(r) && r > 0 ? r : 0;
+  const need = c + 0.35 + rad * 0.15;
+  const lo = Math.max(Number.isFinite(bed) ? bed : -2, Number.isFinite(ahead) ? ahead : -2);
+  const floor = lo + need;
+  const ceil = Math.min(-0.5, Number.isFinite(hy) ? hy : -0.5);
+  let y = Number.isFinite(cy) ? cy : ceil;
+  if (y < floor && floor <= ceil) y = floor;
+  return y;
+}

@@ -17,8 +17,8 @@ This document is the architecture map for staged delivery. It is **not** a visua
 | Ocean / shore | `source/ocean.js`, `source/shore.js` | Sea amp scaled by `env.sea` (from trades + storm rain). FFT solver unchanged by this PR. |
 | Atmosphere / storms | `source/sky.js`, storm paths in `shaders.js` | Cover, humid, rain, bolt state from `env` / `bolt*`. |
 | Procedural audio | `source/audio.js`, `source/audio-mix.js` | Beds via `wwAudioMix`; fed from once-per-frame `envSimCapture` in `app.js`. |
-| Wildlife | `source/birds.js`, `source/insects.js`, `source/fish.js`, `source/wildlife-core.js` | Rain shelter `wwWeatherDrop(sim.rain)`; birds/insects/fish **read `envSim` / `envSimWindAt`**. |
-| World-gen / scatter | `source/world-gen.js` + planting in `app.js` | Placement uses terrain/forest mask; wind exposure baked per instance. |
+| Wildlife | `source/birds.js`, `source/insects.js`, `source/fish.js`, `source/wildlife-core.js` | Rain shelter `wwWeatherDrop(sim.rain)`; birds/insects/fish **read `envSim` / `envSimWindAt`**. Habitat: `wwTreePerch` / `wwBeachFoot` / `wwBedClear` (no `shaders.js` ownership). |
+| World-gen / scatter | `source/world-gen.js` + planting in `app.js` | Placement uses terrain/forest mask; wind exposure baked per instance. `buildHabitatPerches(trees, blooms)` feeds bird crown/bloom sites. |
 
 **Rule:** one shared environmental simulation. Do not invent a second rain, gust, or clock for a feature lane.
 

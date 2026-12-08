@@ -1669,3 +1669,26 @@ Scatter.prototype.collect = function (out, at, vp, ex, ey, ez, reach, coarser, i
   draws.end = run;
   return draws;
 };
+
+// Habitat perch catalog for wildlife: crown sites from planted trees plus blossom
+// pads. Flat layout [x, y, z, kind, treeIx] where kind 0 = crown branch, 1 = bloom.
+// Uses wwTreePerch (wildlife-core) so birds and insects share one geometry rule.
+// Does not change plant meshes or scatter hashes.
+function buildHabitatPerches(trees, blooms, rnd) {
+  const out = [];
+  const roll = typeof rnd === 'function' ? rnd : mulberry32(0xA81B17A7);
+  const T = trees || [];
+  for (let i = 0; i + 3 < T.length; i += 4) {
+    const n = 2 + ((roll() * 2) | 0);
+    for (let k = 0; k < n; k++) {
+      const prefer = 0.35 + roll() * 0.55;
+      const p = wwTreePerch(T[i], T[i + 1], T[i + 2], T[i + 3], roll(), prefer);
+      out.push(p[0], p[1], p[2], 0, i);
+    }
+  }
+  const B = blooms || [];
+  for (let i = 0; i + 2 < B.length; i += 5) {
+    out.push(B[i], B[i + 1], B[i + 2], 1, -1);
+  }
+  return out;
+}

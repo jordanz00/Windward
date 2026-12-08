@@ -135,10 +135,16 @@ function birdMeshes() {
   return list;
 }
 
-function BirdLife(world, q, beach, trees, blooms) {
+function BirdLife(world, q, beach, trees, blooms, habitats) {
   this.world = world; this.beach = beach; this.trees = trees || []; this.blooms = blooms || [];
   this.rnd = mulberry32(0xB1ED5); this.time = 0; this.calm = false; this.bugLife = null;
   this.heard = {}; this.singers = [];
+  // Habitat perch catalog [x,y,z,kind,treeIx]. Prefer world-gen builder; fall back locally.
+  this.habitats = habitats && habitats.length
+    ? habitats
+    : (typeof buildHabitatPerches === 'function'
+      ? buildHabitatPerches(this.trees, this.blooms, this.rnd)
+      : []);
   const f = Math.max(0.35, (q.birds || 8) / 8);
   const A = this.agents = [];
   this.first = [];
@@ -151,7 +157,8 @@ function BirdLife(world, q, beach, trees, blooms) {
         x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: this.rnd() * 6.28, pitch: 0, roll: 0,
         st: 0, t: this.rnd() * 4, ph: this.rnd() * 6.28, amp: 0.4, mode: 0,
         hx: 0, hy: 0, hz: 0, flock: (i / Math.max(3, (n / 3) | 0)) | 0,
-        wait: this.rnd() * 2, perch: -1, prey: -1, gait: 0
+        wait: this.rnd() * 2, perch: -1, prey: -1, gait: 0,
+        poffX: 0, poffZ: 0, pLift: 0, pTall: 8, take: 0
       });
     }
   });
@@ -214,9 +221,46 @@ BirdLife.prototype.levels = function () {
   if (dark > 0.7) for (let i = 0; i < L.length; i++) L[i] *= 1 - dark * 0.92;
 };
 
+// Pick a crown / bloom perch into agent fields. Returns true when a site was found.
+BirdLife.prototype.pickPerch = function (a, preferBloom) {
+  const H = this.habitats, T = this.trees, rnd = this.rnd;
+  if (H.length >= 5) {
+    const n = (H.length / 5) | 0;
+    for (let tries = 0; tries < 8; tries++) {
+      const j = ((rnd() * n) | 0) * 5;
+      const kind = H[j + 3];
+      if (preferBloom && kind !== 1 && tries < 4) continue;
+      if (!preferBloom && kind === 1 && tries < 3) continue;
+      a.x = H[j]; a.y = H[j + 1]; a.z = H[j + 2];
+      a.hx = a.x; a.hy = a.y; a.hz = a.z;
+      a.perch = H[j + 4];
+      a.poffX = 0; a.poffZ = 0; a.pLift = 0;
+      if (kind === 0 && a.perch >= 0 && T.length > a.perch + 3) {
+        a.poffX = a.x - T[a.perch];
+        a.poffZ = a.z - T[a.perch + 1];
+        a.pLift = a.y - T[a.perch + 2];
+        a.pTall = T[a.perch + 3];
+        a.hx = T[a.perch]; a.hz = T[a.perch + 1]; a.hy = a.y;
+      } else a.pTall = 4;
+      return true;
+    }
+  }
+  if (T.length >= 4) {
+    const i = ((rnd() * (T.length / 4)) | 0) * 4;
+    const prefer = 0.45 + rnd() * 0.4;
+    const p = wwTreePerch(T[i], T[i + 1], T[i + 2], T[i + 3], a.seed + prefer, prefer);
+    a.x = p[0]; a.y = p[1]; a.z = p[2];
+    a.hx = T[i]; a.hz = T[i + 1]; a.hy = a.y;
+    a.perch = i; a.poffX = p[0] - T[i]; a.poffZ = p[2] - T[i + 1];
+    a.pLift = p[1] - T[i + 2]; a.pTall = T[i + 3];
+    return true;
+  }
+  return false;
+};
+
 BirdLife.prototype.newHome = function (a) {
   const B = BIRD_SPECIES[a.sp], rnd = this.rnd, beach = this.beach;
-  a.vx = a.vy = a.vz = 0; a.st = 0; a.t = 1 + rnd() * 3; a.prey = -1; a.perch = -1;
+  a.vx = a.vy = a.vz = 0; a.st = 0; a.t = 1 + rnd() * 3; a.prey = -1; a.perch = -1; a.take = 0;
   if (a.fk) {
     const f = a.fk;
     a.x = f.cx + (rnd() - 0.5) * f.r; a.z = f.cz + (rnd() - 0.5) * f.r;
@@ -224,24 +268,23 @@ BirdLife.prototype.newHome = function (a) {
     return true;
   }
   if (B.habitat === 'beach' || B.habitat === 'shallow') {
-    const ang = rnd() * 6.28, rad = 4 + rnd() * 28;
-    a.x = beach.x + Math.cos(ang) * rad; a.z = beach.z + Math.sin(ang) * rad;
-    for (let k = 0; k < 12; k++) {
-      const h = this.ground(a.x, a.z);
-      if (B.habitat === 'shallow' ? (h > -0.35 && h < 0.55) : (h > 0.05 && h < 1.1)) break;
-      a.x = beach.x + (rnd() - 0.5) * 50; a.z = beach.z + (rnd() - 0.5) * 40;
+    let bestX = beach.x, bestZ = beach.z, best = -1;
+    for (let k = 0; k < 16; k++) {
+      const ang = rnd() * 6.28, rad = 3 + rnd() * 30;
+      const x = beach.x + Math.cos(ang) * rad, z = beach.z + Math.sin(ang) * rad;
+      const h = this.ground(x, z), wash = this.wash(x, z);
+      const score = wwBeachFoot(h, wash, B.habitat);
+      if (score > best) { best = score; bestX = x; bestZ = z; }
     }
-    a.y = Math.max(this.ground(a.x, a.z), 0) + 0.06; a.mode = 2; a.hx = a.x; a.hz = a.z; a.hy = a.y;
+    a.x = bestX; a.z = bestZ;
+    a.y = Math.max(this.ground(a.x, a.z), B.habitat === 'shallow' ? -0.12 : 0) + 0.06;
+    a.mode = 2; a.hx = a.x; a.hz = a.z; a.hy = a.y;
     a.st = 2; // standing / feeding
     return true;
   }
-  // Forest: perch on a tree or near blooms.
-  const T = this.trees;
-  if (T.length >= 4) {
-    const i = ((rnd() * (T.length / 4)) | 0) * 4;
-    a.hx = T[i]; a.hz = T[i + 1]; a.hy = T[i + 2] + T[i + 3] * (0.62 + rnd() * 0.2);
-    a.x = a.hx; a.z = a.hz; a.y = a.hy;
-    a.perch = i; a.mode = 3; a.st = 3;
+  // Forest: perch on a crown branch (or bloom pad for hunters).
+  if (this.pickPerch(a, !!B.hunt && rnd() < 0.35)) {
+    a.mode = 3; a.st = 3;
     return true;
   }
   const ang = rnd() * 6.28, rad = 20 + rnd() * 80;
@@ -344,11 +387,17 @@ BirdLife.prototype.beachWalk = function (a, dt, B) {
     }
     a.ph += dt * B.flap; a.amp = 0.65;
   } else if (a.st === 2) {
-    // Probe wet sand: short runs along the strand.
+    // Probe wet sand: short runs along the strand, biased to damp footing.
     if (a.t < 0) {
       const along = Math.atan2(this.beach.z - a.z, this.beach.x - a.x) + Math.PI * 0.5;
-      a.tx = a.x + Math.cos(along + (rnd() - 0.5)) * (0.6 + rnd() * 1.8);
-      a.tz = a.z + Math.sin(along + (rnd() - 0.5)) * (0.6 + rnd() * 1.8);
+      let bx = a.x, bz = a.z, best = -1;
+      for (let k = 0; k < 5; k++) {
+        const tx = a.x + Math.cos(along + (rnd() - 0.5)) * (0.6 + rnd() * 1.8);
+        const tz = a.z + Math.sin(along + (rnd() - 0.5)) * (0.6 + rnd() * 1.8);
+        const score = wwBeachFoot(this.ground(tx, tz), this.wash(tx, tz), B.habitat);
+        if (score > best) { best = score; bx = tx; bz = tz; }
+      }
+      a.tx = bx; a.tz = bz;
       a.ty = Math.max(this.ground(a.tx, a.tz), 0) + 0.05;
       a.t = 0.6 + rnd() * 1.4;
       // A hard gust keeps them on the sand instead of lifting off over the bent grass.
@@ -364,10 +413,17 @@ BirdLife.prototype.beachWalk = function (a, dt, B) {
     a.y = Math.max(this.ground(a.x, a.z), 0) + 0.05;
     a.pitch = envSimWindAt(a.x, a.z) > 8 ? 0.28 : 0.05; a.roll = 0; a.mode = 2; a.amp = 0; a.ph = a.gait;
   } else {
-    // Short flight relocate along beach.
-    a.tx = this.beach.x + (rnd() - 0.5) * 36;
-    a.tz = this.beach.z + (rnd() - 0.5) * 28;
-    a.ty = Math.max(this.ground(a.tx, a.tz), 0) + 3 + rnd() * 4;
+    // Short flight relocate along beach — land on the wettest of a few candidates.
+    if (a.t > 2.5 || a.tx == null) {
+      let bx = this.beach.x, bz = this.beach.z, best = -1;
+      for (let k = 0; k < 6; k++) {
+        const tx = this.beach.x + (rnd() - 0.5) * 36, tz = this.beach.z + (rnd() - 0.5) * 28;
+        const score = wwBeachFoot(this.ground(tx, tz), this.wash(tx, tz), B.habitat);
+        if (score > best) { best = score; bx = tx; bz = tz; }
+      }
+      a.tx = bx; a.tz = bz;
+      a.ty = Math.max(this.ground(a.tx, a.tz), 0) + 3 + rnd() * 4;
+    }
     if (this.steer(a, a.tx, a.ty, a.tz, B.cruise, 10, dt) < 0.5 || a.t < 0) {
       a.st = 2; a.t = 2 + rnd() * 4; a.mode = 2; a.y = Math.max(this.ground(a.x, a.z), 0) + 0.05;
       a.vx = a.vy = a.vz = 0;
@@ -415,7 +471,7 @@ BirdLife.prototype.forest = function (a, dt, B) {
   const rnd = this.rnd;
   a.t -= dt;
   if (a.st === 3) {
-    // Perched in the crown: the same shift the shader applies to that tree.
+    // Perched on a crown offset: ride the same crown shift the foliage shader uses.
     const T = this.trees, i = a.perch;
     if (i >= 0 && T.length > i + 3) {
       const tw = this.treeWind, ti = i >> 2;
@@ -425,9 +481,11 @@ BirdLife.prototype.forest = function (a, dt, B) {
         const sh = envCrownShift(T[i], T[i + 1], tw[o], tw[o + 1], tw[o + 2], 0.46, this.time, a.seed * 1.7);
         sx = sh[0]; sy = sh[1]; sz = sh[2];
       }
-      a.x = T[i] + sx; a.z = T[i + 1] + sz;
-      a.y = T[i + 2] + T[i + 3] * (0.62 + a.seed * 0.2) + sy;
-      a.hx = T[i]; a.hz = T[i + 1];
+      const ox = a.poffX || 0, oz = a.poffZ || 0;
+      const lift = a.pLift > 0 ? a.pLift : T[i + 3] * (0.55 + a.seed * 0.2);
+      a.x = T[i] + ox + sx; a.z = T[i + 1] + oz + sz;
+      a.y = T[i + 2] + lift + sy;
+      a.hx = T[i]; a.hz = T[i + 1]; a.hy = a.y;
       const sim = envSimHooks();
       let face = Math.atan2(-sim.windZ, -sim.windX) - a.yaw;
       face -= Math.round(face / 6.2831853) * 6.2831853;
@@ -440,13 +498,25 @@ BirdLife.prototype.forest = function (a, dt, B) {
     if (a.t < 0 || a.scare) {
       if (B.hunt && rnd() < 0.55) { a.st = 4; a.t = 2 + rnd() * 3; a.mode = 0; this.pickPrey(a); }
       else {
-        a.st = 0; a.t = 2 + rnd() * 4; a.mode = 0; a.amp = 0.9; a.vy = B.burst * 0.4;
-        const T2 = this.trees;
-        if (T2.length >= 4) {
-          const j = ((rnd() * (T2.length / 4)) | 0) * 4;
-          a.tx = T2[j]; a.tz = T2[j + 1]; a.ty = T2[j + 2] + T2[j + 3] * (0.62 + rnd() * 0.2); a.perch = j;
-        } else { a.tx = a.x + (rnd() - 0.5) * 20; a.tz = a.z + (rnd() - 0.5) * 20; a.ty = a.y + 2; }
+        // Takeoff: climb clear of the crown before committing to the next perch.
+        a.st = 7; a.t = 0.55 + rnd() * 0.35; a.mode = 0; a.amp = 0.95;
+        a.vy = B.burst * 0.55; a.take = wwTakeoffClear(a.pTall || 8, a.seed);
+        a.tx = a.x; a.tz = a.z; a.ty = a.y + a.take;
       }
+    }
+  } else if (a.st === 7) {
+    // Vertical clear after leaving the branch, then pick the next perch.
+    a.mode = 0; a.amp = 0.85; a.ph += dt * B.flap * 1.1;
+    this.steer(a, a.tx, a.ty, a.tz, B.burst * 0.7, 12, dt);
+    if (a.y >= a.ty - 0.35 || a.t < 0) {
+      const sx = a.x, sy = a.y, sz = a.z;
+      a.st = 0; a.t = 2 + rnd() * 4; a.amp = 0.9;
+      if (this.pickPerch(a, !!B.hunt && rnd() < 0.3)) {
+        a.tx = a.x; a.ty = a.y; a.tz = a.z;
+      } else {
+        a.tx = sx + (rnd() - 0.5) * 20; a.tz = sz + (rnd() - 0.5) * 20; a.ty = sy + 2;
+      }
+      a.x = sx; a.y = sy; a.z = sz;
     }
   } else if (a.st === 4) { this.chasePrey(a, dt, B); }
   else if (a.st === 5) {
@@ -579,7 +649,7 @@ BirdLife.prototype.update = function (dt, time, cx, cy, cz) {
     // Flocking roles only. Ground birds stay on the full state machine: they are close,
     // and skipping them would consume a different number of shared random draws.
     const flockRole = B.role === 0 || B.role === 1 || B.role === 6;
-    const busy = a.st === 6 || a.st === 4;
+    const busy = a.st === 6 || a.st === 4 || a.st === 7;
     const near = B.simNear != null ? B.simNear : 48;
     const mid = B.simMid != null ? B.simMid : 110;
     const band = (flockRole && !busy) ? wwSimBand(d, near, mid) : 0;

@@ -1193,6 +1193,13 @@ FishLife.prototype.update = function (dt, time, ex, ey, ez) {
       s.face += Math.sin(time * 0.05 + s.id) * 0.02 * dt;
     }
     s.cx += mx; s.cy += my; s.cz += mz;
+    // Rocky seafloor clearance for free-swimming schools only. Anemones / gobies keep seats;
+    // shallow homes stay under the −0.5 cap; hy is never ratcheted (wwSchoolBedCy).
+    {
+      const bed = fieldSample(this.world, s.cx, s.cz);
+      const ahead = fieldSample(this.world, s.cx + Math.cos(s.face || 0) * 1.2, s.cz + Math.sin(s.face || 0) * 1.2);
+      s.cy = wwSchoolBedCy(s.cy, bed, ahead, sp.clear, s.r, sp.role, s.hy);
+    }
     // A blow lays the surface schools down, the way it lays the seagrass. Anemones and gobies stay.
     const windSpeed = envSimHooks().speed;
     if (windSpeed > 9 && sp.role !== 1 && sp.role !== 3 && s.cy > -1.6) s.cy -= (windSpeed - 9) * 0.018 * dt;

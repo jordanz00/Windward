@@ -2954,7 +2954,11 @@ async function main() {
     const fishVB = upload(fishPack.vert, GPUBufferUsage.VERTEX);
     const fishIB = upload(fishPack.idx, GPUBufferUsage.INDEX);
     const bugLife = new BugLife(world, blooms, perch);
-    const birdLife = new BirdLife(world, q, beach, treeSites, blooms);
+    // Habitat perch catalog (crown offsets + blooms) — wildlife-owned geometry, not shaders.
+    const habitatPerches = typeof buildHabitatPerches === 'function'
+      ? buildHabitatPerches(treeSites, blooms, mulberry32(0xA81B17A7))
+      : [];
+    const birdLife = new BirdLife(world, q, beach, treeSites, blooms, habitatPerches);
     birdLife.bugLife = bugLife;
     birdLife.treeWind = treeWind;
     birdLife.fishLife = fishLife;

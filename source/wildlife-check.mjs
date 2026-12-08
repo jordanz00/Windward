@@ -21,6 +21,7 @@ function check(name, cond, detail) {
 const {
   wwWrapAngle, wwSteer3D, wwInFrustum, wwBuildDraws, wwRegisterSpecies,
   wwSimBand, wwSimScale, wwFlockStep, wwFlockStats, wwWeatherDrop,
+  wwTreePerch, wwBeachFoot, wwTakeoffClear, wwBedClear, wwSchoolBedCy,
 } = ctx;
 
 // 1. Angle wrapping
@@ -182,6 +183,43 @@ check('sea ignores gust', wwWeatherDrop(0, 20, 'sea') === 0);
 check('sea eases only in heavy rain', Math.abs(wwWeatherDrop(1, 20, 'sea') - 0.135) < 1e-9);
 check('gust above 8 shelters non-sea', wwWeatherDrop(0, 15, 'coast') === 1);
 
+// 9b. Habitat geometry: crown perch, beach footing, takeoff clear, bed clear.
+{
+  const p0 = wwTreePerch(10, -4, 2, 12, 0.21, 0.7);
+  const p1 = wwTreePerch(10, -4, 2, 12, 0.88, 0.7);
+  check('tree perch leaves trunk axis', Math.hypot(p0[0] - 10, p0[2] + 4) > 1.5, `rad=${Math.hypot(p0[0] - 10, p0[2] + 4).toFixed(2)}`);
+  check('tree perch stays in crown height', p0[1] > 2 + 12 * 0.4 && p0[1] < 2 + 12 * 1.05, `y=${p0[1].toFixed(2)}`);
+  check('tree perch seed varies azimuth', Math.abs(p0[3] - p1[3]) > 0.2, `ang ${p0[3].toFixed(2)} vs ${p1[3].toFixed(2)}`);
+  const out = [0, 0, 0, 0, 0];
+  wwTreePerch(0, 0, 1, 8, 0.5, 0.5, out);
+  check('tree perch writes into out buffer', out[1] > 1 && out[4] > 0);
+  check('beach rejects dry high ground', wwBeachFoot(1.4, 0.1, 'beach') === 0);
+  check('beach rejects submerged', wwBeachFoot(-0.2, 0.8, 'beach') === 0);
+  check('beach prefers damp sand', wwBeachFoot(0.25, 0.6, 'beach') > wwBeachFoot(0.9, 0.05, 'beach'));
+  check('shallow prefers nearshore band', wwBeachFoot(0.05, 0.4, 'shallow') > wwBeachFoot(0.7, 0.1, 'shallow'));
+  check('takeoff clear scales with tall', wwTakeoffClear(16, 0.5) > wwTakeoffClear(4, 0.5));
+  check('bed clear lifts below floor', Math.abs(wwBedClear(-3, -2, 0.5) - (-1.5)) < 1e-9);
+  check('bed clear keeps above floor', wwBedClear(-0.5, -2, 0.5) === -0.5);
+  check('bed clear treats clear 0 as zero', Math.abs(wwBedClear(-3, -2, 0) - (-2)) < 1e-9);
+  // Anemone seat: role 1 must not leave the authored host (Grok RETURN residual).
+  const anemoneSeat = -2.0 + 0.15;
+  check('school bed skips anemone role', wwSchoolBedCy(anemoneSeat, -2.0, -2.0, 0.03, 0.3, 1, anemoneSeat) === anemoneSeat);
+  check('school bed skips goby role', wwSchoolBedCy(-1.5, -1.6, -1.6, 0, 0.7, 3, -1.5) === -1.5);
+  // Shallow chromis: plantReef bed≈-0.85, r≈1.15, home Math.min(top+0.45,-0.5).
+  // Floor would be above −0.5 — leave the authored underwater seat alone.
+  const shallowHome = -0.5;
+  const shallowCy = wwSchoolBedCy(shallowHome, -0.85, -0.85, 0.1, 1.15, 0, shallowHome);
+  check('school bed keeps shallow chromis under surface', shallowCy === shallowHome && shallowCy <= -0.5, `cy=${shallowCy}`);
+  // Upslope lookahead that would push above sea: ignore the floor.
+  const upslope = wwSchoolBedCy(-0.5, -0.85, -0.19, 0.1, 1.15, 0, -0.5);
+  check('school bed ignores upslope above-sea floor', upslope === -0.5, `cy=${upslope}`);
+  // Deep free-swim: lift off the rocky bed when floor still fits under the cap.
+  const deep = wwSchoolBedCy(-2.9, -3.0, -3.0, 0.1, 0.9, 0, -0.5);
+  check('school bed lifts deep free-swim off rock', deep > -2.9 && deep <= -0.5, `cy=${deep}`);
+  // Never ratchet hy: helper returns cy only; call sites must not rewrite hy.
+  check('school bed does not imply hy rewrite', wwSchoolBedCy(-0.5, -0.85, -0.85, 0.1, 1.15, 0, -0.5) === -0.5);
+}
+
 // 10. Fish cull and draw packing stay equivalent to the inlined loops.
 function oldFishFrustum(vp, x, y, z, L) {
   const cw = vp[3] * x + vp[7] * y + vp[11] * z + vp[15];
@@ -237,13 +275,22 @@ check('birds call wwFlockStep', birdsSrc.includes('wwFlockStep('));
 check('birds call wwWeatherDrop', birdsSrc.includes('wwWeatherDrop('));
 check('birds read envSimHooks', birdsSrc.includes('envSimHooks('));
 check('birds use envSimWindAt', birdsSrc.includes('envSimWindAt('));
+check('birds call wwTreePerch', birdsSrc.includes('wwTreePerch('));
+check('birds call wwBeachFoot', birdsSrc.includes('wwBeachFoot('));
+check('birds call wwTakeoffClear', birdsSrc.includes('wwTakeoffClear('));
 check('bird species carry sim distances', birdsSrc.includes('simNear: 72') && birdsSrc.includes('simMid: 58'));
 check('fish calls wwSimBand', fishSrc.includes('wwSimBand('));
 check('fish calls wwSimScale', fishSrc.includes('wwSimScale('));
 check('fish calls wwInFrustum', fishSrc.includes('wwInFrustum('));
 check('fish calls wwBuildDraws', fishSrc.includes('wwBuildDraws('));
 check('fish calls wwWrapAngle', fishSrc.includes('wwWrapAngle('));
+check('fish calls wwSchoolBedCy', fishSrc.includes('wwSchoolBedCy('));
+check('fish does not ratchet hy via bed clear', !/s\.hy\s*=\s*wwBedClear|s\.hy\s*=\s*wwSchoolBedCy/.test(fishSrc));
 check('insects call wwWeatherDrop', bugSrc.includes('wwWeatherDrop('));
+const worldGenSrc = readFileSync(new URL('./world-gen.js', import.meta.url), 'utf8');
+check('world-gen builds habitat perches', worldGenSrc.includes('function buildHabitatPerches('));
+check('world-gen habitat uses wwTreePerch', worldGenSrc.includes('wwTreePerch('));
+check('shaders.js not owning habitat wildlife', !readFileSync(new URL('./shaders.js', import.meta.url), 'utf8').includes('wwTreePerch'));
 
 // 12. BirdLife: rain lowers coastal flocks more than frigates, and distance LOD skips scans.
 ctx.globalThis = ctx;
@@ -297,7 +344,16 @@ check('frigates drop less than coastal flocks', seaDrop >= 0 && seaDrop < coastD
 
 ctx.env.v[1] = 0;
 ctx.env.speed = 4.5;
+ctx.buildHabitatPerches = function buildHabitatPerches(trees, blooms, rnd) {
+  const out = [], roll = rnd || (() => 0.37);
+  for (let i = 0; i + 3 < trees.length; i += 4) {
+    const p = wwTreePerch(trees[i], trees[i + 1], trees[i + 2], trees[i + 3], roll(), 0.55 + roll() * 0.3);
+    out.push(p[0], p[1], p[2], 0, i);
+  }
+  return out;
+};
 const life = new ctx.BirdLife(world, { birds: 8 }, beach, trees, []);
+check('birdlife builds habitat catalog', life.habitats.length >= 5, `n=${life.habitats.length}`);
 wwFlockStats(true);
 const lod = [0, 0, 0];
 // Far camera first, so ground birds newHome instead of walking from the origin.
@@ -309,16 +365,28 @@ for (let frame = 0; frame < 180; frame++) {
   lod[0] += life.lod[0]; lod[1] += life.lod[1]; lod[2] += life.lod[2];
 }
 const live = wwFlockStats(false);
-let finite = true, on = 0;
+let finite = true, on = 0, perched = 0, offAxis = 0, beachOk = 0, beachN = 0;
 for (const a of life.agents) {
   if (!a.on) continue;
   on++;
   if (!Number.isFinite(a.x) || !Number.isFinite(a.y) || !Number.isFinite(a.z)) finite = false;
+  // Forest perch: mode 3 + tree index. Beach walker: grounded mode 2 without a flock.
+  if (a.mode === 3 && a.st === 3 && a.perch >= 0 && trees.length > a.perch + 1) {
+    perched++;
+    const tx = trees[a.perch], tz = trees[a.perch + 1];
+    if (Math.hypot(a.x - tx, a.z - tz) > 0.8) offAxis++;
+  }
+  if (a.mode === 2 && !a.fk) {
+    beachN++;
+    if (wwBeachFoot(ctx.fieldSample(world, a.x, a.z), life.wash(a.x, a.z), 'beach') > 0) beachOk++;
+  }
 }
 const saved = live.potential - live.iters;
 check('bird positions stay finite', finite && on > 0, `on=${on}`);
+check('forest birds perch off trunk axis', perched === 0 || offAxis >= Math.max(1, (perched * 0.5) | 0), `off=${offAxis}/${perched}`);
+check('beach walkers keep wet-sand footing', beachN === 0 || beachOk === beachN, `ok=${beachOk}/${beachN}`);
 check('distance LOD skips neighbour work', lod[0] > 0 && lod[1] > 0 && live.potential > 0 && saved > live.potential * 0.5, `saved=${saved} lod=${lod.join('/')} skips=${live.skips} iters=${live.iters} potential=${live.potential}`);
-console.log(`counts bands synthetic 9/9/6; bird-frames full=${lod[0]} centre=${lod[1]} carry=${lod[2]}; pair-iters=${live.iters} potential=${live.potential} saved=${saved}; rain-drop coast=${coastDrop.toFixed(2)} sea=${seaDrop.toFixed(2)}`);
+console.log(`counts bands synthetic 9/9/6; bird-frames full=${lod[0]} centre=${lod[1]} carry=${lod[2]}; pair-iters=${live.iters} potential=${live.potential} saved=${saved}; rain-drop coast=${coastDrop.toFixed(2)} sea=${seaDrop.toFixed(2)}; perch off-axis ${offAxis}/${perched}; beach ${beachOk}/${beachN}`);
 
 // The mixed-distance run above left frigates inside simMid, so it never took the carry path.
 const carrier = new ctx.BirdLife(world, { birds: 8 }, beach, trees, []);
