@@ -513,7 +513,13 @@ function envNextStop(back) {
   env.goal = DAY_STOPS[i][0];
   env.astroDay = 0;
 }
-// Shown in the uniform block as eight vec4 after the shadow matrices.
+// Photorealism P0-A Frame lighting units (see shaders.js Frame contract):
+//   arr[52..54]/sunDir  key direction (env.key, island-rotated)
+//   arr[56..58]/sunCol  key radiance = env.keyCol * sunK (same air path as sky disc)
+//   arr[59]=exposure     display exposure only (tonemap via present)
+//   arr[o..o+2]/amb     hemispheric fill; arr[o+3]=env.gnd relative ground luminance
+//   arr[o+28..30]/day   open-ground illuminant vs noon ref; arr[o+31]=env.low chroma preserve
+//   disc / sunTrue share envSunT with keyCol so sun and sky stay one clock.
 function envWrite(arr, o, sunAng, sunK) {
   const ca = Math.cos(sunAng), sa = Math.sin(sunAng);
   const rot = (d, at, w) => { arr[at] = d[0] * ca - d[2] * sa; arr[at + 1] = d[1]; arr[at + 2] = d[0] * sa + d[2] * ca; arr[at + 3] = w; };

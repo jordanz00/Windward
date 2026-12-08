@@ -1,3 +1,16 @@
+## Unreleased — Photorealism P0-A lighting contract (2026-12-08)
+
+Not a visual sign-off. No Mac / discrete-GPU eye-check. SwiftShader ≠ visual PASS. Owner-only merge/Pages. Binds to `docs/photorealism-rendering-audit.md` §10 **P0-A** on tip `4324190`. Preserves FFT ocean, single-HTML pack, deterministic gen. Not numbered Phase 1 PBR / textures.
+
+### What changed
+- Documented Frame lighting units (sunCol / exposure / amb / day / lit / disc) in `shaders.js` + `envWrite`.
+- Extracted shared BRDF helpers (`dielectricRough`, `dielectricF0`, `lookAlbedo`) and sun/hemi accessors; `shade()` uses them. Ground bounce shares `F.lit.y` with baked hemi. Removed opaque `skyIrr * 1.08` fudge.
+- Honest display path: `present()` labeled production; uwDebug tonemap-only / raw-linear exits labeled **NON-PRODUCTION**. Milder tonemap lift/contrast/desat and softer vignette/mid-sat; bloom `0.16→0.12` (not cinematic wash).
+- `light-check.mjs` locks the P0-A contract + display-exit inventory.
+
+### Visual claim
+**UNVERIFIED** until real-GPU stills (noon / golden / overcast / underwater).
+
 ## Unreleased — one gust through the vegetation (2026-12-05)
 
 Not a visual sign-off. Headless Chrome on SwiftShader is not Jordan's GPU. This did not merge and did not push Pages. Rebased on Origin `eb5c365` (shore wash, then softer shadows and bloom). Leaf F0 stays **0.007**, leaf spec gain stays **0.04**, crown gloss stays **0**. `windAt` speed is the same expression. Ocean η and the underwater fog integral were not edited. `present()` is still the only display grade.

@@ -168,12 +168,30 @@ assert(Math.abs(tZenith - (1 - r0)) < 1e-12, `zenith transmission is ${(tZenith 
   assert(worst < 0.05, `sunUnder 0.75 is within ${worst.toFixed(3)}° of 1/1.333`);
 }
 
-// Phase 01 image work sits in front of present(). The grade itself is not a second curve.
-assert(shaderSrc.includes('fn present(linear: vec3<f32>, frag: vec2<f32>) -> vec3<f32>'), 'present() is still the one display grade');
+// Production blit contract: AA + bloom in linear, then present() once.
+// Tip also has NON-PRODUCTION tonemap-only / raw-linear uwDebug exits — inventory locked below.
+assert(shaderSrc.includes('fn present(linear: vec3<f32>, frag: vec2<f32>) -> vec3<f32>'), 'present() is the production display grade');
+assert(shaderSrc.includes('PRODUCTION display grade'), 'present() is labeled as the production display grade');
 assert(shaderSrc.includes('let linear = airOver(silhouetteAA(px, sceneCol), in.clip.xy) + bloomAdd(px, sceneCol);'), 'blit adds AA and bloom in linear light');
 assert(shaderSrc.includes('return vec4<f32>(present(linear, in.clip.xy), 1.0);'), 'blit still finishes in present()');
 assert(shaderSrc.includes('vec3<f32>(0.007)'), 'leaf F0 stays 0.007');
 assert(shaderSrc.includes('No 25 m floor()'), 'the 25 m fog-tile ban stays written next to the integral');
+
+// Photorealism P0-A lighting contract (audit §10).
+assert(shaderSrc.includes('Photorealism P0-A lighting contract'), 'Frame lighting contract is documented');
+assert(shaderSrc.includes('NOT calibrated baseColor'), 'albedo look-space authorship is stated');
+assert(shaderSrc.includes('fn dielectricRough(leaf: f32, gloss: f32, wet: f32)'), 'shared dielectricRough helper exists');
+assert(shaderSrc.includes('fn dielectricF0(leaf: f32, gloss: f32, wet: f32)'), 'shared dielectricF0 helper exists');
+assert(shaderSrc.includes('fn lookAlbedo(albedo: vec3<f32>, leaf: f32, wet: f32)'), 'lookAlbedo helper exists');
+assert(shaderSrc.includes('fn sunRadiance() -> vec3<f32>'), 'sunRadiance accessor exists');
+assert(shaderSrc.includes('fn hemiRadiance(n: vec3<f32>) -> vec3<f32>'), 'hemiRadiance accessor exists');
+assert(shaderSrc.includes('NON-PRODUCTION debug exit'), 'debug display exits are labeled NON-PRODUCTION');
+{
+  const nonProd = (shaderSrc.match(/NON-PRODUCTION debug exit/g) || []).length;
+  assert(nonProd >= 4, `at least four NON-PRODUCTION debug exit labels (found ${nonProd})`);
+}
+assert(shaderSrc.includes('acc * (0.12 / 9.0)'), 'bloom stays modest (0.12/9), not cinematic wash');
+assert(shaderSrc.includes('(hi - vec3<f32>(luma)) * 0.05'), 'tonemap lift stays mild (0.05)');
 
 // Same penumbra the shader uses. Foot minima match the landed contact radii.
 function penumbraTexels(dz, depthSpan, mapMeters) {
@@ -205,8 +223,8 @@ function bloomWeight(luma) {
   assert(bloomWeight(1.15) === 0, 'the bloom knee matches present() at 1.15');
   const hot = bloomWeight(4);
   assert(hot > 0.7 && hot < 0.72, `a luma-4 highlight keeps ${hot.toFixed(3)} of its color`);
-  const added = hot * (0.16 / 9);
-  assert(added < 0.02, `one hot tap adds ${added.toFixed(4)} of that color, not a wash`);
+  const added = hot * (0.12 / 9);
+  assert(added < 0.016, `one hot tap adds ${added.toFixed(4)} of that color, not a wash`);
   console.log('OK   bloom: luma 4 keeps ' + hot.toFixed(3) + ', one tap adds ' + added.toFixed(4));
 }
 
@@ -214,4 +232,4 @@ if (failed) {
   console.error(`${failed} light-check assertion(s) failed`);
   process.exit(1);
 }
-console.log('light-check passed — underwater window matches dielectric Fresnel');
+console.log('light-check passed — underwater window + P0-A lighting contract');

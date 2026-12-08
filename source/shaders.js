@@ -2,7 +2,16 @@ function shaderCode(res, span, wgrid, samples) {
   const texel = (span * 2) / (res - 1);
   // MSAA already softens silhouettes. The extra mix is only for the one-sample path.
   const edgeGain = samples > 1 ? 0.14 : 0.48;
-  return `struct Frame {
+  return `// Photorealism P0-A lighting contract (docs/photorealism-rendering-audit.md §10).
+// Frame lighting units — linear HDR scene energy unless noted. Written by envWrite + fillCam.
+//   sunDir / sunCol  key illuminant direction + radiance (env.key / keyCol * water sunK)
+//   exposure         display exposure; applied only inside tonemap() via present()
+//   amb.rgb / amb.w  hemispheric fill + relative ground luminance (env.gnd)
+//   day.rgb / day.w  open-ground illuminant vs noon ref; low-sun chroma preserve (env.low)
+//   lit.x / lit.y    water sun / sky energy scales (wp.sun / wp.sky); lit.z wave layer budget
+//   disc.rgb         sky-bake solar disc (same air-path clock as sunCol)
+// Albedo/vertex RGB is look-space authored for this filmic grade — NOT calibrated baseColor.
+struct Frame {
   viewProj: mat4x4<f32>,
   invViewProj: mat4x4<f32>,
   reflVP: mat4x4<f32>,
@@ -270,6 +279,8 @@ fn shoulder(x: vec3<f32>) -> vec3<f32> {
   let s = a / b;
   return s / (1.0 + max(s - 0.94, vec3<f32>(0.0)) * 0.55);
 }
+// Filmic shoulder + approx sRGB encode. Not ACES RRT. Exposure = F.exposure.
+// P0-A: keep lift/contrast mild — grading is not a substitute for lighting honesty.
 fn tonemap(c: vec3<f32>) -> vec3<f32> {
   let x = max(c, vec3<f32>(0.0)) * F.exposure;
   var soft = shoulder(x);
@@ -280,14 +291,15 @@ fn tonemap(c: vec3<f32>) -> vec3<f32> {
   let luma = dot(soft, vec3<f32>(0.2126, 0.7152, 0.0722));
   let shadow = soft + vec3<f32>(0.018, 0.01, -0.006) * (1.0 - smoothstep(0.0, 0.22, luma));
   let hi = shadow - vec3<f32>(0.01, 0.004, -0.012) * smoothstep(0.55, 0.95, luma);
-  let lift = hi + (hi - vec3<f32>(luma)) * 0.09;
-  let contrast = mix(lift, lift * lift * (3.0 - 2.0 * lift), 0.18);
+  let lift = hi + (hi - vec3<f32>(luma)) * 0.05;
+  let contrast = mix(lift, lift * lift * (3.0 - 2.0 * lift), 0.12);
   let mid = smoothstep(0.04, 0.18, luma) * (1.0 - smoothstep(0.52, 0.9, luma));
-  let photo = mix(contrast, vec3<f32>(dot(contrast, vec3<f32>(0.2126, 0.7152, 0.0722))), mid * 0.11);
+  let photo = mix(contrast, vec3<f32>(dot(contrast, vec3<f32>(0.2126, 0.7152, 0.0722))), mid * 0.06);
   return pow(clamp(photo, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(0.4545));
 }
-// One display grade. Exposure lives in tonemap (F.exposure). Scene, water, spray, and
-// insects all call this so a second curve cannot drift in. Linear color in, display out.
+// PRODUCTION display grade. Linear HDR in → display-referred out (vignette / mid sat / UW).
+// Production swapchain exits must call present(). Debug uwDebug bands may use tonemap-only
+// or raw linear — those call sites are labeled NON-PRODUCTION so the grade cannot silently drift.
 fn present(linear: vec3<f32>, frag: vec2<f32>) -> vec3<f32> {
   var hdr = linear * (1.0 + 0.14 * F.under);
   let hi = max(max(hdr.r, hdr.g), hdr.b);
@@ -295,9 +307,9 @@ fn present(linear: vec3<f32>, frag: vec2<f32>) -> vec3<f32> {
   var col = tonemap(hdr);
   let uv = frag / max(F.res, vec2<f32>(1.0));
   let rad = length(uv - 0.5);
-  col *= 1.0 - smoothstep(0.5, 0.94, rad) * 0.14;
+  col *= 1.0 - smoothstep(0.5, 0.94, rad) * 0.08;
   let midL = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
-  col = mix(col, col + (col - vec3<f32>(midL)) * 0.1, smoothstep(0.07, 0.5, midL) * (1.0 - smoothstep(0.62, 0.95, midL)));
+  col = mix(col, col + (col - vec3<f32>(midL)) * 0.05, smoothstep(0.07, 0.5, midL) * (1.0 - smoothstep(0.62, 0.95, midL)));
   let ukB = underK();
   if (ukB > 0.01) {
     col *= mix(1.0, mix(1.0, 0.68, sat(rad * 1.4)), ukB);
@@ -489,10 +501,9 @@ fn shadeFarBed(wp: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
   return col * keep + haze * (0.5 + 0.5 * sat(exp(-d * 0.01)));
 }
 
-// Image pipeline after the shared grade. present() is the only display transform
-// (exposure, shoulder, vignette, contrast). This block does not add a second curve.
-// Shadows keep their resolution. The foot radius is the minimum; a gap widens it.
-// Silhouette AA and bloom run in linear light and then call present() once.
+// Image pipeline after the production grade. Silhouette AA and bloom stay in linear
+// light; production blit finishes in present() once. Shadows keep their resolution.
+// Debug uwDebug exits may bypass present() — labeled NON-PRODUCTION at those returns.
 fn disc8(i: i32, rot: f32) -> vec2<f32> {
   let a = f32(i) * 2.39996323 + rot;
   let r = sqrt((f32(i) + 0.5) / 8.0);
@@ -607,6 +618,31 @@ fn microSpec(N: vec3<f32>, V: vec3<f32>, L: vec3<f32>, rough: f32, F0: vec3<f32>
   return Fr * (D * G * ndl) / max(4.0 * ndv, 1e-4);
 }
 
+// Shared dielectric BRDF params (P0-A). Leaves stay matte; wet solids use water F0 ~0.02.
+fn dielectricRough(leaf: f32, gloss: f32, wet: f32) -> f32 {
+  let leafK = sat(leaf);
+  var rough = clamp(mix(0.82, 0.38, sat(gloss)) * mix(1.0, 1.68, leafK) * mix(1.0, mix(0.52, 0.96, leafK), wet), 0.12, 0.98);
+  if (leaf < 0.05) {
+    rough = clamp(mix(0.90, 0.34, sat(gloss)) * mix(1.0, 0.7, wet), 0.22, 0.98);
+  }
+  return rough;
+}
+fn dielectricF0(leaf: f32, gloss: f32, wet: f32) -> vec3<f32> {
+  let leafK = sat(leaf);
+  var F0 = mix(mix(vec3<f32>(0.04), vec3<f32>(0.085), sat(gloss)), vec3<f32>(0.007), leafK);
+  if (leaf < 0.05) {
+    F0 = mix(vec3<f32>(0.035), vec3<f32>(0.02), sat(max(gloss, wet)));
+  }
+  return F0;
+}
+// Look-space albedo darkening under wet film — not a linear-reflectance baseColor migrate.
+fn lookAlbedo(albedo: vec3<f32>, leaf: f32, wet: f32) -> vec3<f32> {
+  return albedo * mix(1.0, mix(0.58, 0.92, sat(leaf)), wet);
+}
+// Shared illuminant accessors — same env.js air-path clock for sun and baked sky.
+fn sunRadiance() -> vec3<f32> { return F.sunCol; }
+fn hemiRadiance(n: vec3<f32>) -> vec3<f32> { return skyIrr(n); }
+
 fn shade(world: vec3<f32>, nrm: vec3<f32>, albedo: vec3<f32>, leaf: f32, gloss: f32) -> vec3<f32> {
   let n = normalize(nrm);
   let toCam = F.camPos - world;
@@ -631,27 +667,24 @@ fn shade(world: vec3<f32>, nrm: vec3<f32>, albedo: vec3<f32>, leaf: f32, gloss: 
   let contactAO = select(contactLeaf, contactSolid, leaf < 0.05);
   let wet = max(F.wx.y * step(0.05, world.y) * (1.0 - underK()), sat(gloss) * (1.0 - underK()) * 0.85);
   let leafK = sat(leaf);
-  var rough = clamp(mix(0.82, 0.38, sat(gloss)) * mix(1.0, 1.68, leafK) * mix(1.0, mix(0.52, 0.96, leafK), wet), 0.12, 0.98);
-  // Leaves stay matte. A dielectric coat on a thin blade reads as wax.
-  var F0 = mix(mix(vec3<f32>(0.04), vec3<f32>(0.085), sat(gloss)), vec3<f32>(0.007), leafK);
-  // Sand, rock, bark: matte dielectric. A wet film is water (F0 0.02), not a plastic shell.
-  if (leaf < 0.05) {
-    rough = clamp(mix(0.90, 0.34, sat(gloss)) * mix(1.0, 0.7, wet), 0.22, 0.98);
-    F0 = mix(vec3<f32>(0.035), vec3<f32>(0.02), sat(max(gloss, wet)));
-  }
+  let rough = dielectricRough(leaf, gloss, wet);
+  let F0 = dielectricF0(leaf, gloss, wet);
   let wrap = mix(0.2, 0.66, leafK);
   let sunDiff = sat((nl + wrap) / (1.0 + wrap));
-  let gndBounce = vec3<f32>(0.28, 0.22, 0.14) * F.day.rgb * max(-n.y, 0.0) * 0.42
-    + vec3<f32>(0.22, 0.2, 0.15) * F.day.rgb * sat(n.y) * 0.12 * (1.0 - roof)
-    + vec3<f32>(0.2, 0.17, 0.11) * F.day.rgb * sat(1.0 - abs(n.y)) * 0.14 * skyVis;
-  var light = (F.sunCol * sunDiff * sh
-    + skyIrr(n) * skyVis * 1.08
+  let sunR = sunRadiance();
+  // day.rgb shares envLight() with sunCol; lit.y scales hemi the same way skyIrr does.
+  let dayK = F.day.rgb * max(F.lit.y, 0.0);
+  let gndBounce = vec3<f32>(0.28, 0.22, 0.14) * dayK * max(-n.y, 0.0) * 0.42
+    + vec3<f32>(0.22, 0.2, 0.15) * dayK * sat(n.y) * 0.12 * (1.0 - roof)
+    + vec3<f32>(0.2, 0.17, 0.11) * dayK * sat(1.0 - abs(n.y)) * 0.14 * skyVis;
+  var light = (sunR * sunDiff * sh
+    + hemiRadiance(n) * skyVis
     + gndBounce * skyVis
     + boltOnSurf(world, n, 1.05) * mix(0.62, 1.0, skyVis)
-    + F.sunCol * vec3<f32>(0.28, 0.44, 0.12) * (0.14 * roof * max(L.y, 0.0) * cs)) * contactAO * mix(1.0, mix(0.55, 0.94, sunDiff), leafK);
+    + sunR * vec3<f32>(0.28, 0.44, 0.12) * (0.14 * roof * max(L.y, 0.0) * cs)) * contactAO * mix(1.0, mix(0.55, 0.94, sunDiff), leafK);
   let onFloor = 1.0 - smoothstep(0.35, 2.6, world.y - fld.x);
   let floorLit = sat((sh - 0.42) * 2.2) * roof * onFloor * max(L.y, 0.03) * (1.0 - 0.55 * sat(F.wx.x));
-  light += F.sunCol * vec3<f32>(1.02, 0.9, 0.58) * floorLit * 0.36;
+  light += sunR * vec3<f32>(1.02, 0.9, 0.58) * floorLit * 0.36;
   if (world.y < 0.08) {
     let depth = max(-world.y, 0.0);
     let absorb = exp(W_KD * (-depth) / max(Lw.y, 0.12))
@@ -671,7 +704,7 @@ fn shade(world: vec3<f32>, nrm: vec3<f32>, albedo: vec3<f32>, leaf: f32, gloss: 
       }
       let causK = mix(2.75, 3.85, underK());
       let nearShore = mix(1.45, 1.0, sat(depth / 2.6));
-      light += F.sunCol * max(nl, 0.14) * sh * (caus * causK * nearShore - 0.04 * k) * absorb;
+      light += sunR * max(nl, 0.14) * sh * (caus * causK * nearShore - 0.04 * k) * absorb;
     }
   }
   {
@@ -698,25 +731,25 @@ fn shade(world: vec3<f32>, nrm: vec3<f32>, albedo: vec3<f32>, leaf: f32, gloss: 
       }
     }
   }
-  let alb = albedo * mix(1.0, mix(0.58, 0.92, sat(leaf)), wet);
+  let alb = lookAlbedo(albedo, leaf, wet);
   let nv = dot(n, V);
   let ndv = mix(max(nv, 0.0), abs(nv), sat(leaf));
   let Fs = F0 + (max(vec3<f32>(1.0 - rough), F0) - F0) * 0.6 * pow5(1.0 - ndv);
   var col = alb * (1.0 - Fs) * light;
   let specGain = select(mix(2.15, 0.04, leafK), 1.05, leaf < 0.05);
   let skyGain = select(mix(1.12, 0.03, leafK), 0.55, leaf < 0.05);
-  col += F.sunCol * microSpec(n, V, Lw, rough, F0) * sh * specGain;
+  col += sunR * microSpec(n, V, Lw, rough, F0) * sh * specGain;
   col += skyDim(reflect(-V, n)) * Fs * skyVis * sat(n.y * 1.5 + 0.35) * skyGain;
   // Rim and back-face only. The old 0.62 body term was a yellow wax coat.
   let edge = pow(1.0 - ndv, 1.45);
   let thin = mix(0.4, 1.05, clamp(leaf * 0.42, 0.0, 1.0));
   let trans = max(-nl, 0.0) * leaf * (0.16 + 0.84 * edge) * thin;
-  col += alb * vec3<f32>(0.38, 1.06, 0.36) * F.sunCol * trans * mix(0.5, 1.12, sh);
+  col += alb * vec3<f32>(0.38, 1.06, 0.36) * sunR * trans * mix(0.5, 1.12, sh);
   let leak = edge * edge * leafK * max(nl, 0.0) * 0.16;
-  col += alb * vec3<f32>(0.48, 1.1, 0.4) * F.sunCol * leak * sh;
+  col += alb * vec3<f32>(0.48, 1.1, 0.4) * sunR * leak * sh;
   if (world.y > -0.08 && world.y < 0.22 && leaf < 0.05) {
     let shoreWet = smoothstep(0.2, 0.0, world.y);
-    col += F.sunCol * microSpec(n, V, Lw, 0.18, vec3<f32>(0.02)) * sh * shoreWet * 0.22;
+    col += sunR * microSpec(n, V, Lw, 0.18, vec3<f32>(0.02)) * sh * shoreWet * 0.22;
   }
   return applyFog(col, world);
 }
@@ -3438,7 +3471,7 @@ fn silhouetteAA(px: vec2<i32>, col: vec3<f32>) -> vec3<f32> {
   return mix(col, farCol, edge * ${edgeGain.toFixed(2)});
 }
 // Spatial glow for energy above the same 1.15 knee present() already shoulders.
-// Added in linear light. It is not a second grade.
+// Linear only — not a second grade. P0-A: keep bloom modest; it is not photorealism.
 fn bloomAdd(px: vec2<i32>, center: vec3<f32>) -> vec3<f32> {
   let stepPx = max(i32(min(F.res.x, F.res.y) / 110.0), 2);
   let centerL = dot(center, vec3<f32>(0.2126, 0.7152, 0.0722));
@@ -3451,15 +3484,17 @@ fn bloomAdd(px: vec2<i32>, center: vec3<f32>) -> vec3<f32> {
     let luma = dot(s, vec3<f32>(0.2126, 0.7152, 0.0722));
     acc += s * (max(luma - 1.15, 0.0) / max(luma, 1e-3));
   }
-  return acc * (0.16 / 9.0);
+  return acc * (0.12 / 9.0);
 }
 @fragment fn fsBlit(in: SkyV) -> @location(0) vec4<f32> {
   let px = vec2<i32>(in.clip.xy);
   if (F.uwDebug > 1.5 && F.uwDebug < 2.5) {
+    // NON-PRODUCTION debug exit: tonemap-only (skips present vignette/sat).
     let rayCol = airOver(vec3<f32>(0.0), in.clip.xy);
     return vec4<f32>(tonemap(rayCol * 2.2), 1.0);
   }
   if (F.uwDebug > 0.5) {
+    // NON-PRODUCTION debug exit: tonemap-only or raw-linear isolation.
     let raw = textureLoad(sceneTex, px, 0).rgb;
     return vec4<f32>(clamp(select(raw, tonemap(raw * 1.35), F.uwDebug < 1.5), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
   }
@@ -3616,6 +3651,7 @@ fn hidden(clip: vec4<f32>) -> bool {
     haveU = true;
     if (ukSurf > 0.97) {
       if (F.uwDebug > 1.5 && F.uwDebug < 2.5) {
+        // NON-PRODUCTION debug exit: tonemap-only (skips present vignette/sat).
         return vec4<f32>(tonemap(airOver(vec3<f32>(0.0), in.clip.xy) * 2.2), 1.0);
       }
       return vec4<f32>(present(airOver(colU, in.clip.xy), in.clip.xy), 1.0);
@@ -3677,6 +3713,7 @@ fn hidden(clip: vec4<f32>) -> bool {
       }
       let depth = max(d, 0.02);
       let sceneCol = textureLoad(sceneTex, vec2<i32>(look), 0).rgb;
+      // NON-PRODUCTION debug exits: tonemap-only peek / raw-linear bypass.
       if (F.uwDebug > 0.5 && F.uwDebug < 1.5) { return vec4<f32>(tonemap(sceneCol * 1.4), 1.0); }
       if (F.uwDebug > 2.5) { return vec4<f32>(clamp(sceneCol, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0); }
       // Same column as the FLIP sheet. bedK is sand under a short path.

@@ -44,7 +44,7 @@ function transAt(metres, bedK) {
   return sigmaT(bedK).map((s) => Math.exp(-p * s));
 }
 
-assert(shaderSrc.includes('fn present(linear: vec3<f32>, frag: vec2<f32>) -> vec3<f32>'), 'present() is still the one display grade');
+assert(shaderSrc.includes('fn present(linear: vec3<f32>, frag: vec2<f32>) -> vec3<f32>'), 'present() is the production display grade');
 assert(shaderSrc.includes('hdr += hdr * sat((hi - 1.15) * 0.55) * 0.18'), 'present() shoulder is unchanged');
 assert(shaderSrc.includes('let linear = airOver(silhouetteAA(px, sceneCol), in.clip.xy) + bloomAdd(px, sceneCol);'), 'blit still adds AA and bloom before present()');
 assert(shaderSrc.includes('return vec4<f32>(present(linear, in.clip.xy), 1.0);'), 'blit still finishes in present()');
