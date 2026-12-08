@@ -147,7 +147,8 @@ Legacy open PRs (ocean/surf experiments) remain open and **out of scope** for Na
 | Forest ecology beyond prototypes | Understory coherence, litter/soil read, no wildlife expansion | **2** |
 | Env coherence across consumers | One world state; avoid second weather/wind clocks; more consumers | **4** (landed `7d76579`) |
 | Tip `perf-bench` + performance baseline | Software matrix + empty real-GPU slots; `criticalGzip` WARN | **5** (landed `a577c42`) |
-| Audio decoupling + listen table | Bed setTarget + AQ rows (ear UNVERIFIED on headless) | **6** (in flight) |
+| Audio decoupling + listen table | Bed setTarget + AQ rows (ear UNVERIFIED on headless) | **6** (landed `21d9137`) |
+| Acceptance rollup | Owner-gated Phase 7 report | **7** (in flight) |
 | Stale Stage 1 “FAIL seafloor” docs | Mislead implementers if treated as tip truth | Docs hygiene (note in Phase 3/5) |
 
 ### 3.3 Redundant / stale (do not treat as tip authority)
