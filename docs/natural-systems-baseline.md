@@ -145,7 +145,7 @@ Legacy open PRs (ocean/surf experiments) remain open and **out of scope** for Na
 | No owned visual QA manifest / capture workflow in-repo | Cannot grade forest/seafloor/env without named shots | **1** |
 | Seafloor geology beyond coverage gate | Coverage ≠ believable geology; sand deposits, shelves, eye continuity | **3** |
 | Forest ecology beyond prototypes | Understory coherence, litter/soil read, no wildlife expansion | **2** |
-| Env coherence across consumers | One world state; avoid second weather/wind clocks; more consumers | **4** |
+| Env coherence across consumers | One world state; avoid second weather/wind clocks; more consumers | **4** (in flight) |
 | Real-GPU + tip performance baseline | Software numbers only; `criticalGzip` WARN headroom thin | **5** |
 | Audio decoupling + listen QA | Mix/graph ≠ immersion; beds still coupled to frame path concerns | **6** |
 | Stale Stage 1 “FAIL seafloor” docs | Mislead implementers if treated as tip truth | Docs hygiene (note in Phase 3/5) |

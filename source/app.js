@@ -3236,6 +3236,8 @@ async function main() {
     document.addEventListener('visibilitychange', () => { dynHold = 1; dynT = 0; dynN = 0; });
     const ft = new Float32Array(40);
     let ftI = 0, ftN = 0, frames = 0, ready = false;
+    // Once-per-frame env-sim capture: audio / drops share the same snapshot as live hooks.
+    let envFrameSnap = null;
     let showHint = 0;
     // 0 draws every pass. Above that, each shed pass keeps its own frames so they are not
     // stacked into one stall: clouds on even frames, the mirror on odd, the air march on even.
@@ -3592,6 +3594,7 @@ async function main() {
         if (READ && frames < 14) env.expoSmooth = null;
       }
       envStep(dt, time, wp.mood[1], wp.mood[2], wp.dir, wp.amp);
+      envFrameSnap = envSimCapture(envFrameSnap);
       if (qstr.has('bolt')) {
         // A held flash for a capture: 1 is a stroke to the sea ahead, 2 one inside the cloud.
         const far = +qstr.get('far') || 2400, g = qstr.get('bolt') !== '2';
@@ -4125,9 +4128,10 @@ async function main() {
           // motes by how much the damp air and the low sun have to show.
           pass.setPipeline(pipes.drops); pass.setBindGroup(0, geoNow); pass.setBindGroup(1, bgAir);
           pass.draw(6, 2304, 0, 60000);
-          const rain = Math.round(envSimHooks().rain * q.drops);
+          const snap = envFrameSnap || envSimHooks();
+          const rain = Math.round(snap.rain * q.drops);
           if (rain > 20) { pass.draw(6, rain, 0, 0); pass.draw(6, rain >> 2, 0, 20000); }
-          const motes = Math.round(q.drops * 0.2 * Math.min(1, env.humid + env.mist) * (1 - env.night));
+          const motes = Math.round(q.drops * 0.2 * Math.min(1, snap.humid + snap.mist) * (1 - snap.night));
           if (motes > 20) pass.draw(6, motes, 0, 40000);
         }
         pass.end();
@@ -4287,10 +4291,10 @@ async function main() {
         audio.shoreAmt = nearBreak;
         // Ocean-first continuous foundation (synth noise); beds carry, crashes are accents.
         const uw = audio.underAmt;
-        // Shared env-sim: same sea the waves use, same gust that bends the plants, split by place.
-        const sim = envSimHooks();
+        // Shared env-sim capture: same sea the waves use, same gust that bends the plants.
+        const sim = envFrameSnap || envSimHooks();
         const gust = envSimWindAt(camX, camZ);
-        const sy = env.sun[1], dark = smooth01(0.1, -0.08, sy);
+        const sy = sim.sunY, dark = smooth01(0.1, -0.08, sy);
         const wood = land > 1.2 ? Math.max(0, Math.min(1, forestMask(camX, camZ, land, fieldSlope(world, camX, camZ)) * 1.5)) : 0;
         const palmZone = Math.max(0, Math.min(1, (1.2 - Math.abs(land - 1.4)) / 1.2)) * (1 - wood * 0.5);
         const mix = wwAudioMix({

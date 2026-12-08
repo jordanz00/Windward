@@ -7,6 +7,9 @@
 // Opaque weather row layout (env.v) remains owned by env.js:
 //   [0] cover  [1] rain  [2] mist  [3] humidity  [4] wind m/s  [5] gustiness
 //   [6] cumulus  [7] deck  [8] instability  [9] cirrus
+//
+// schemaVersion 2: additive `sunY` named read (was dug via env.sun[1] by some consumers).
+// v1 readers remain valid; prefer envSim / envSimCapture / envSimWindAt for new code.
 
 // Tropical trade-island air temperature proxy (°C). Derived from the shared sun,
 // cover, rain, night, wind, and humidity — not a separate climate simulation.
@@ -28,7 +31,7 @@ function envSimTempC() {
 }
 
 const envSim = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   get hour() { return env.hour; },
   get wx() { return env.wx; },
   get cover() { return env.cover; },
@@ -46,6 +49,7 @@ const envSim = {
   get night() { return env.night; },
   get expo() { return env.expo; },
   get gnd() { return env.gnd; },
+  get sunY() { return env.sun ? env.sun[1] : 0; },
   get tempC() { return envSimTempC(); }
 };
 
@@ -55,6 +59,7 @@ function envSimHooks() { return envSim; }
 function envSimWindAt(x, z) { return envWindAt(x, z); }
 
 // Optional plain-object capture for once-per-frame systems (reuses `out` when given).
+// Capture ≡ live hooks for every named field at the moment of the call — no second clock.
 function envSimCapture(out) {
   const o = out || {};
   o.schemaVersion = envSim.schemaVersion;
@@ -75,6 +80,7 @@ function envSimCapture(out) {
   o.night = envSim.night;
   o.expo = envSim.expo;
   o.gnd = envSim.gnd;
+  o.sunY = envSim.sunY;
   o.tempC = envSim.tempC;
   return o;
 }

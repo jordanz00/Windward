@@ -359,17 +359,18 @@ BugLife.prototype.fly = function (a, tx, ty, tz, vmax, acc, dt) {
 };
 // Shared wind: small insects drift; larger ones compensate and only get shoved by gusts.
 BugLife.prototype.blow = function (a, k, dt) {
-  const speed = envWindAt(a.x, a.z);
-  const base = env.speed * 0.35;
+  const sim = envSimHooks();
+  const speed = envSimWindAt(a.x, a.z);
+  const base = sim.speed * 0.35;
   const gust = Math.max(0, speed - base);
   // Same cell that bends the plant: mean breeze is fought, the gust excess is ridden.
   const kk = speed > 8 ? k * (1 + (speed - 8) * 0.12) : k;
   const push = (gust * 1.1 + speed * 0.12) * kk * dt;
-  a.x += env.wx0 * push; a.z += env.wz0 * push;
+  a.x += sim.windX * push; a.z += sim.windZ * push;
   a.y += Math.sin(this.time * 2.1 + a.seed * 17) * push * 0.1;
   if (a.st === 0 && k < 0.06) {
-    a.vx -= env.wx0 * gust * 0.15 * dt;
-    a.vz -= env.wz0 * gust * 0.15 * dt;
+    a.vx -= sim.windX * gust * 0.15 * dt;
+    a.vz -= sim.windZ * gust * 0.15 * dt;
   }
   return speed;
 };
@@ -411,10 +412,11 @@ BugLife.prototype.newHome = function (a, cx, cz) {
 };
 // How much of each kind is out, from the hour, the rain, the wind and the cloud.
 BugLife.prototype.levels = function () {
-  const sy = env.sun[1], day = smooth01(0.0, 0.25, sy), low = smooth01(0.5, 0.18, sy) * smooth01(-0.1, 0.0, sy);
-  const dark = smooth01(0.08, -0.06, sy), dry = 1 - Math.min(1, env.v[1] * 3), calm = 1 - smooth01(7, 12, env.speed), bright = 1 - 0.6 * env.cover;
+  const sim = envSimHooks();
+  const sy = sim.sunY, day = smooth01(0.0, 0.25, sy), low = smooth01(0.5, 0.18, sy) * smooth01(-0.1, 0.0, sy);
+  const dark = smooth01(0.08, -0.06, sy), dry = 1 - Math.min(1, sim.rain * 3), calm = 1 - smooth01(7, 12, sim.speed), bright = 1 - 0.6 * sim.cover;
   // Morning ramp: insects wake gradually after first light.
-  const morn = smooth01(5.8, 8.5, env.hour) * (1 - smooth01(10, 12, env.hour));
+  const morn = smooth01(5.8, 8.5, sim.hour) * (1 - smooth01(10, 12, sim.hour));
   const L = this.lvl;
   L[0] = dry * Math.max(day * (0.35 + 0.65 * bright), 0.55 * low) * (0.55 + 0.45 * morn + 0.45 * day);
   L[1] = day * dry * calm * bright * (0.5 + 0.5 * morn + 0.5 * day);
@@ -422,10 +424,10 @@ BugLife.prototype.levels = function () {
   L[3] = day * dry * calm * (0.45 + 0.55 * bright) * (0.4 + 0.6 * day);
   // Moths at dusk/night; gnats in humid low light; fireflies only in real dark.
   L[4] = Math.max(low * 0.75, dark) * dry * calm;
-  L[5] = Math.max(low, 0.2 * day) * dry * calm * (0.6 + 0.4 * env.humid);
-  L[6] = Math.max(low, dark * 0.7, env.humid * 0.35) * calm * dry;
-  L[7] = 0.5 + 0.5 * dry; L[8] = 1 - env.v[1] * 0.85;
-  L[9] = dark * dry * calm * (0.7 + 0.3 * (1 - env.cover));
+  L[5] = Math.max(low, 0.2 * day) * dry * calm * (0.6 + 0.4 * sim.humid);
+  L[6] = Math.max(low, dark * 0.7, sim.humid * 0.35) * calm * dry;
+  L[7] = 0.5 + 0.5 * dry; L[8] = 1 - sim.rain * 0.85;
+  L[9] = dark * dry * calm * (0.7 + 0.3 * (1 - sim.cover));
   for (let i = 10; i < L.length; i++) L[i] = day * dry * calm * bright;
 };
 BugLife.prototype.update = function (dt, time, cx, cy, cz) {
@@ -467,10 +469,10 @@ BugLife.prototype.dragonfly = function (a, dt, B) {
     if (a.k > 0) { const s = Math.min(a.k, dt * 8); a.yaw += s * a.dir; a.k -= s; }
     else if (rnd() < dt * (slim ? 0.55 : 0.85)) { a.k = 0.4 + rnd() * (slim ? 0.9 : 1.6); a.dir = rnd() < 0.5 ? -1 : 1; }
     const gust = this.blow(a, slim ? 0.02 : 0.04, dt);
-    const rainIn = wwWeatherDrop(env.v[1] || 0, 0, 'air') > 0.55;
+    const rainIn = wwWeatherDrop(envSimHooks().rain || 0, 0, 'air') > 0.55;
     if (gust > 10 || rainIn) { a.st = 2; a.t = 4 + rnd() * 5; }
     else if (a.t < 0) {
-      if (rnd() < (slim ? 0.55 : 0.18) || env.cover > 0.75) { a.st = 2; a.t = 5 + rnd() * 4; }
+      if (rnd() < (slim ? 0.55 : 0.18) || envSimHooks().cover > 0.75) { a.st = 2; a.t = 5 + rnd() * 4; }
       else {
         a.st = 1; a.t = slim ? 3 + rnd() * 3 : 4 + rnd() * 4;
         for (let k = 0; k < 6; k++) {
@@ -494,7 +496,7 @@ BugLife.prototype.dragonfly = function (a, dt, B) {
       a.st = 3; a.t = 3 + rnd() * 12; a.x = a.px; a.y = py; a.z = a.pz; a.vx = a.vy = a.vz = 0; a.pitch = 0; a.roll = 0;
     }
   } else if (a.t < 0 || a.scare) {
-    if (!a.scare && envWindAt(a.x, a.z) > 10) a.t = 2 + rnd() * 3;
+    if (!a.scare && envSimWindAt(a.x, a.z) > 10) a.t = 2 + rnd() * 3;
     else { a.st = 1; a.t = 4; a.tx = a.hx; a.tz = a.hz; a.ty = slim ? 0.35 : 0.7; }
   }
   const up = a.st < 3;
@@ -527,7 +529,7 @@ BugLife.prototype.butterfly = function (a, dt) {
     a.x += Math.cos(a.yaw) * sp * dt; a.z += Math.sin(a.yaw) * sp * dt;
     a.y = Math.max(this.ground(a.x, a.z) + 0.05, a.by + 0.022 * Math.sin(a.ph + 1.1) * Math.min(1, d * 2.5));
     const gust = this.blow(a, 0.14, dt);
-    const rainIn = wwWeatherDrop(env.v[1] || 0, 0, 'air') > 0.55;
+    const rainIn = wwWeatherDrop(envSimHooks().rain || 0, 0, 'air') > 0.55;
     a.pitch = 0.25 + 0.28 * Math.sin(a.ph); a.roll = Math.max(-0.55, Math.min(0.55, -a.k * 0.18));
     a.wing = 0.32; a.amp = 0.92; a.sweep = 0;
     if ((d < 0.035 && Math.abs(a.by - a.ty) < 0.035) || (gust > 10 && d < 0.55) || (rainIn && d < 1.1)) {
@@ -537,7 +539,7 @@ BugLife.prototype.butterfly = function (a, dt) {
   } else {
     a.amp = 0; a.pitch = 0.45; a.roll = 0; a.sweep = 0;
     a.wing = 1.42 - 1.0 * Math.pow(Math.max(0, Math.sin(this.time * 0.75 + a.seed * 20)), 3);
-    if ((a.t < 0 || a.scare) && !a.scare && envWindAt(a.x, a.z) > 10) a.t = 2 + rnd() * 4;
+    if ((a.t < 0 || a.scare) && !a.scare && envSimWindAt(a.x, a.z) > 10) a.t = 2 + rnd() * 4;
     if (a.t < 0 || a.scare) { this.bloom(a, rnd() < 0.55 ? 1.8 : 18); a.st = 0; a.t = 0; a.by = a.y + 0.06; }
   }
 };
@@ -554,7 +556,7 @@ BugLife.prototype.bee = function (a, dt, B) {
     const d = this.fly(a, S[i] + ox + weave * S[i + 4], S[i + 1] + 0.04 + Math.abs(weave) * 0.3, S[i + 2] + oz - weave * S[i + 3],
       a.k > 0 ? 0.85 : (moth ? 3.2 : 4.0), moth ? 11 : 14, dt);
     const gust = this.blow(a, moth ? 0.06 : 0.035, dt);
-    const rainIn = !moth && d < 0.8 && wwWeatherDrop(env.v[1] || 0, 0, 'air') > 0.55;
+    const rainIn = !moth && d < 0.8 && wwWeatherDrop(envSimHooks().rain || 0, 0, 'air') > 0.55;
     if (d < 0.055 || a.t < -9 || (gust > 10 && d < 0.45 && !moth) || rainIn) {
       a.st = (gust > 10 || rainIn) && !moth ? 2 : 1;
       a.t = (gust > 10 || rainIn) ? 2.5 + rnd() * 5 : 0.35 + rnd() * (moth ? 2.8 : 1.0);
@@ -569,7 +571,7 @@ BugLife.prototype.bee = function (a, dt, B) {
     const fx = S[i + 3], fz = S[i + 4], hh = Math.hypot(fx, fz), fy = Math.sqrt(Math.max(0, 1 - hh * hh)), up = (0.006 * a.sc + 0.0015) / Math.max(hh, 0.2), e = Math.min(1, dt * 8);
     a.x += (S[i] - fx * fy * up - a.x) * e; a.y += (S[i + 1] + hh * hh * up - a.y) * e; a.z += (S[i + 2] - fz * fy * up - a.z) * e;
     a.yaw += angTo(a.yaw, Math.atan2(-fz, -fx) + 0.3 * Math.sin(this.time * 1.7 + a.seed * 30)) * e; a.pitch = -Math.asin(Math.min(1, fy)); a.roll = 0; a.amp = 0; a.sweep = 1.15; a.wing = 0.12;
-    if ((a.t < 0 || a.scare) && !a.scare && !moth && envWindAt(a.x, a.z) > 10) a.t = 1.5 + rnd() * 3;
+    if ((a.t < 0 || a.scare) && !a.scare && !moth && envSimWindAt(a.x, a.z) > 10) a.t = 1.5 + rnd() * 3;
     if (a.t < 0 || a.scare) { const hop = rnd() < 0.75; this.bloom(a, hop ? 1.6 : 14); a.st = 0; a.k = hop ? 1 : 0; a.t = 0; }
   }
 };
@@ -584,10 +586,11 @@ BugLife.prototype.gnat = function (a, dt, B) {
     // Irregular swarm centroid — slow drift, not a perfect circle.
     cx = s.x + Math.sin(t * 0.19 + s.seed * 9) * 0.55 + Math.sin(t * 0.07 + s.seed) * 0.2;
     cz = s.z + Math.cos(t * 0.15 + s.seed * 5) * 0.55 + Math.cos(t * 0.11 + s.seed * 2) * 0.18;
-    cy = this.ground(cx, cz) + 1.35 + 0.35 * Math.sin(t * 0.12 + s.seed * 7) + 0.15 * env.humid;
+    const sim = envSimHooks();
+    cy = this.ground(cx, cz) + 1.35 + 0.35 * Math.sin(t * 0.12 + s.seed * 7) + 0.15 * sim.humid;
     r = 0.24 + 0.16 * Math.sin(t * 0.27 + s.seed * 3);
-    const g = envWindAt(cx, cz), flick = Math.max(0, g - env.speed) * 0.08;
-    cx += env.wx0 * flick; cz += env.wz0 * flick;
+    const g = envSimWindAt(cx, cz), flick = Math.max(0, g - sim.speed) * 0.08;
+    cx += sim.windX * flick; cz += sim.windZ * flick;
   } else if (a.t < 0) {
     a.t = 2 + rnd() * 4;
     a.tx = a.hx + (rnd() - 0.5) * 3; a.tz = a.hz + (rnd() - 0.5) * 3;

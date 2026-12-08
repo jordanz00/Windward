@@ -27,7 +27,7 @@ function check(name, cond, detail) {
 const env = ctx.env;
 const sim = ctx.envSimHooks();
 
-check('schemaVersion is 1', sim.schemaVersion === 1);
+check('schemaVersion is 2', sim.schemaVersion === 2);
 check('hooks return the shared object', ctx.envSimHooks() === ctx.envSim);
 
 env.hour = 15.8;
@@ -56,6 +56,7 @@ check('windX/Z mirror trades', sim.windX === 0.6 && sim.windZ === -0.8);
 check('sea mirrors env.sea', sim.sea === 1.15);
 check('cover mirrors env.cover', sim.cover === 0.08);
 check('wx mirrors env.wx', sim.wx === 'clear');
+check('sunY mirrors env.sun[1]', sim.sunY === 0.55);
 
 const t = ctx.envSimTempC();
 check('tempC is finite tropical', Number.isFinite(t) && t > 15 && t < 40, 't=' + t);
@@ -73,20 +74,62 @@ const b = ctx.envWindAt(12.5, -4);
 check('envSimWindAt matches envWindAt', Math.abs(a - b) < 1e-12, a + ' vs ' + b);
 
 const snap = ctx.envSimCapture();
-check('capture rain matches live hook', snap.rain === sim.rain);
-check('capture tempC matches', Math.abs(snap.tempC - sim.tempC) < 1e-12);
+const CAP_KEYS = [
+  'schemaVersion', 'hour', 'wx', 'cover', 'rain', 'mist', 'humid', 'wet', 'dew', 'haze',
+  'windX', 'windZ', 'speed', 'gust', 'sea', 'night', 'expo', 'gnd', 'sunY', 'tempC'
+];
+let captureOk = true;
+for (const k of CAP_KEYS) {
+  const live = sim[k];
+  const got = snap[k];
+  if (typeof live === 'number' ? Math.abs(got - live) >= 1e-12 : got !== live) {
+    captureOk = false;
+    console.error('FAIL capture≡live field ' + k + ' — ' + got + ' vs ' + live);
+    failed++;
+  }
+}
+check('capture ≡ live for all named fields', captureOk);
+check('capture includes sunY', Object.prototype.hasOwnProperty.call(snap, 'sunY') && snap.sunY === sim.sunY);
 const reused = ctx.envSimCapture(snap);
 check('capture reuses out object', reused === snap);
 
+// Mutate writer state; capture must track (no stale second clock).
+env.hour = 6.25;
+env.v[1] = 0.11;
+env.cover = 0.91;
+env.speed = 11.2;
+env.sea = 1.4;
+env.sun = [0.1, 0.33, -0.2];
+const snap2 = ctx.envSimCapture();
+check('post-mutate capture hour tracks', snap2.hour === 6.25 && snap2.hour === sim.hour);
+check('post-mutate capture rain tracks', snap2.rain === 0.11 && snap2.rain === sim.rain);
+check('post-mutate capture cover/speed/sea track',
+  snap2.cover === sim.cover && snap2.speed === sim.speed && snap2.sea === sim.sea);
+check('post-mutate capture sunY tracks', snap2.sunY === 0.33 && snap2.sunY === sim.sunY);
+check('post-mutate tempC matches live', Math.abs(snap2.tempC - sim.tempC) < 1e-12);
+
 const appSrc = read('source/app.js');
 const birdsSrc = read('source/birds.js');
+const insectsSrc = read('source/insects.js');
+const fishSrc = read('source/fish.js');
 const buildSrc = read('source/build.mjs');
+const envSimSrc = read('source/env-sim.js');
+
 check('build manifests env-sim.js', buildSrc.includes("'env-sim.js'"));
-check('app audio reads envSimHooks', appSrc.includes('envSimHooks()'));
+check('app captures envSim once per frame', appSrc.includes('envSimCapture(envFrameSnap)'));
+check('app audio reads frame snap / hooks', appSrc.includes('envFrameSnap || envSimHooks()'));
 check('app wind uses envSimWindAt', appSrc.includes('envSimWindAt(camX, camZ)'));
 check('birds flocks read envSimHooks', birdsSrc.includes('envSimHooks()'));
 check('birds wind uses envSimWindAt', birdsSrc.includes('envSimWindAt(f.cx, f.cz)'));
-check('no parallel WEATHER table in env-sim', !read('source/env-sim.js').includes('const WEATHER'));
+check('birds have no bare envWindAt', !/\benvWindAt\s*\(/.test(birdsSrc));
+check('insects levels read envSimHooks', insectsSrc.includes('envSimHooks()'));
+check('insects wind uses envSimWindAt', insectsSrc.includes('envSimWindAt('));
+check('insects have no bare envWindAt', !/\benvWindAt\s*\(/.test(insectsSrc));
+check('insects rain not via opaque env.v[1]', !/wwWeatherDrop\(\s*env\.v\[1\]/.test(insectsSrc));
+check('fish schools use envSimWindAt', fishSrc.includes('envSimWindAt(s.cx, s.cz)'));
+check('fish speed via envSimHooks', fishSrc.includes('envSimHooks().speed'));
+check('no parallel WEATHER table in env-sim', !envSimSrc.includes('const WEATHER'));
+check('env-sim never writes env.v', !/env\.v\[\d+\]\s*=/.test(envSimSrc));
 
 if (failed) {
   console.error('env-sim-check FAIL ' + failed);

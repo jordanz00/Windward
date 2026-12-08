@@ -63,7 +63,7 @@ Architecture: [`LIVING_WORLD_ARCHITECTURE.md`](LIVING_WORLD_ARCHITECTURE.md). Pr
 | --- | --- | --- | --- |
 | **ER-LW-01** | Shared env-sim read hooks | `done` (#159 / tip `6946a0a`) | `source/env-sim.js` named wind/rain/TOD/humidity/sea/tempC over existing `env.js`; no parallel `WEATHER`; `env-sim-check` in health-gate; ≥1 consumer wired. |
 | **ER-LW-02** | Audio beds via env-sim | `done` (#159) | `app.js` feeds `wwAudioMix` / `audio.air` from `envSimHooks` + `envSimWindAt`; mix identity checks still pass. |
-| **ER-LW-03** | Wildlife reads env-sim | `in_progress` | Bird levels/flocks use `envSim` rain/wind; insects/fish follow in later stages (ME-P2-04). |
+| **ER-LW-03** | Wildlife reads env-sim | `done` (Phase 4 / WSR-221) | Birds/insects/fish use `envSim` / `envSimWindAt`; frame `envSimCapture` drives audio+drops; capture≡live gated. |
 | **ER-LW-04** | Vegetation wind via shared sim | `open` | GPU `windAt` remains the authority; CPU consumers keep `envSimWindAt`; no second gust clock. |
 | **ER-LW-05** | P1 trees / floor / audio depth | `open` | Per living-world directive P1; hierarchical species templates; audio driven by sim state. |
 | **ER-LW-06** | P2 weather↔wildlife interactions | `open` | Insects/fish/birds react through env-sim fields only. |

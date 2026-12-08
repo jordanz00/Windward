@@ -267,7 +267,8 @@ ctx.envSimWindAt = function envSimWindAt(x, z) { return ctx.envWindAt(x, z); };
 ctx.envSimHooks = function envSimHooks() {
   const e = ctx.env;
   return {
-    hour: e.hour, rain: e.v[1], speed: e.speed, windX: e.wx0, windZ: e.wz0, cover: e.cover || 0
+    hour: e.hour, rain: e.v[1], speed: e.speed, windX: e.wx0, windZ: e.wz0, cover: e.cover || 0,
+    sunY: e.sun ? e.sun[1] : 0, humid: e.humid || 0
   };
 };
 vm.runInContext(readFileSync(new URL('./birds.js', import.meta.url), 'utf8'), ctx);

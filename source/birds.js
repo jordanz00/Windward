@@ -197,7 +197,7 @@ BirdLife.prototype.wash = function (x, z) {
 
 BirdLife.prototype.levels = function () {
   const sim = envSimHooks();
-  const sy = env.sun[1], day = smooth01(0.0, 0.22, sy), dark = smooth01(0.08, -0.05, sy);
+  const sy = sim.sunY, day = smooth01(0.0, 0.22, sy), dark = smooth01(0.08, -0.05, sy);
   const dawn = smooth01(5.5, 7.5, sim.hour) * (1 - smooth01(9, 11, sim.hour));
   const dusk = smooth01(16.5, 18, sim.hour) * (1 - smooth01(19.5, 21, sim.hour));
   const dry = 1 - Math.min(1, sim.rain * 2.8), calm = 1 - smooth01(9, 14, sim.speed);
@@ -313,14 +313,15 @@ BirdLife.prototype.soar = function (a, dt, B) {
   const ground = this.ground(a.x, a.z);
   if (a.y < ground + 6) { a.y = ground + 6; if (a.vy < 0) a.vy = 0; }
   const beat = Math.sin(this.time * B.flap * 0.35 + a.seed * 20);
-  const gust = envWindAt(a.x, a.z);
-  const flick = Math.max(0, gust - env.speed);
+  const sim = envSimHooks();
+  const gust = envSimWindAt(a.x, a.z);
+  const flick = Math.max(0, gust - sim.speed);
   a.mode = gust > 8 ? 1 : (beat > B.glide * 2 - 1 ? 0 : 1);
   a.amp = a.mode === 0 ? 0.72 + 0.38 * Math.max(0, beat) : 0.1 + 0.08 * Math.abs(a.roll);
   a.ph += dt * (a.mode === 0 ? B.flap : B.flap * 0.12);
-  const cross = env.wz0 * Math.cos(a.yaw) - env.wx0 * Math.sin(a.yaw);
+  const cross = sim.windZ * Math.cos(a.yaw) - sim.windX * Math.sin(a.yaw);
   a.roll = Math.max(-0.9, Math.min(0.9, a.roll * 0.9 + Math.sin(w * 0.5) * 0.08 + cross * Math.min(0.35, flick * 0.1)));
-  a.x += env.wx0 * flick * 0.85 * dt; a.z += env.wz0 * flick * 0.85 * dt;
+  a.x += sim.windX * flick * 0.85 * dt; a.z += sim.windZ * flick * 0.85 * dt;
   if (gust > 10 && B.habitat !== 'sea' && a.y > B.alt[0] + 2) a.vy -= dt * 3;
 };
 
@@ -351,7 +352,7 @@ BirdLife.prototype.beachWalk = function (a, dt, B) {
       a.ty = Math.max(this.ground(a.tx, a.tz), 0) + 0.05;
       a.t = 0.6 + rnd() * 1.4;
       // A hard gust keeps them on the sand instead of lifting off over the bent grass.
-      if (rnd() < 0.12 && envWindAt(a.x, a.z) < 9) { a.st = 0; a.t = 3 + rnd() * 4; a.mode = 0; a.ty = a.y + 4 + rnd() * 6; }
+      if (rnd() < 0.12 && envSimWindAt(a.x, a.z) < 9) { a.st = 0; a.t = 3 + rnd() * 4; a.mode = 0; a.ty = a.y + 4 + rnd() * 6; }
     }
     const sp = 0.55 + a.seed * 0.4;
     const dx = a.tx - a.x, dz = a.tz - a.z, d = Math.hypot(dx, dz);
@@ -361,7 +362,7 @@ BirdLife.prototype.beachWalk = function (a, dt, B) {
       a.gait += dt * sp / 0.04;
     }
     a.y = Math.max(this.ground(a.x, a.z), 0) + 0.05;
-    a.pitch = envWindAt(a.x, a.z) > 8 ? 0.28 : 0.05; a.roll = 0; a.mode = 2; a.amp = 0; a.ph = a.gait;
+    a.pitch = envSimWindAt(a.x, a.z) > 8 ? 0.28 : 0.05; a.roll = 0; a.mode = 2; a.amp = 0; a.ph = a.gait;
   } else {
     // Short flight relocate along beach.
     a.tx = this.beach.x + (rnd() - 0.5) * 36;
@@ -427,14 +428,15 @@ BirdLife.prototype.forest = function (a, dt, B) {
       a.x = T[i] + sx; a.z = T[i + 1] + sz;
       a.y = T[i + 2] + T[i + 3] * (0.62 + a.seed * 0.2) + sy;
       a.hx = T[i]; a.hz = T[i + 1];
-      let face = Math.atan2(-env.wz0, -env.wx0) - a.yaw;
+      const sim = envSimHooks();
+      let face = Math.atan2(-sim.windZ, -sim.windX) - a.yaw;
       face -= Math.round(face / 6.2831853) * 6.2831853;
       a.yaw += face * Math.min(1, dt * 0.8);
     }
     a.mode = 3; a.amp = 0; a.pitch = 0.12; a.roll = 0;
     a.vx = a.vy = a.vz = 0;
     // Grip the branch while the gust that bends it is still up.
-    if ((a.t < 0 || a.scare) && !a.scare && envWindAt(a.x, a.z) > 9) a.t = 1.5 + rnd() * 3;
+    if ((a.t < 0 || a.scare) && !a.scare && envSimWindAt(a.x, a.z) > 9) a.t = 1.5 + rnd() * 3;
     if (a.t < 0 || a.scare) {
       if (B.hunt && rnd() < 0.55) { a.st = 4; a.t = 2 + rnd() * 3; a.mode = 0; this.pickPrey(a); }
       else {
@@ -454,7 +456,7 @@ BirdLife.prototype.forest = function (a, dt, B) {
     if (a.t < 0) { a.st = 3; a.t = 2 + rnd() * 6; a.mode = 3; }
   } else {
     const d = Math.hypot(a.tx - a.x, a.ty - a.y, a.tz - a.z), land = d < 2.2;
-    if (envWindAt(a.x, a.z) > 9) a.t = Math.min(a.t, 0.35);
+    if (envSimWindAt(a.x, a.z) > 9) a.t = Math.min(a.t, 0.35);
     a.mode = land && d < 0.9 ? 1 : 0; a.amp = land && d < 0.9 ? 0.15 : 0.65;
     if (land) a.pitch = 0.35 + (1.2 - Math.min(d, 1.2)) * 0.35;
     a.ph += dt * B.flap * (land && d < 0.9 ? 0.4 : 1);

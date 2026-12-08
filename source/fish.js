@@ -1194,7 +1194,8 @@ FishLife.prototype.update = function (dt, time, ex, ey, ez) {
     }
     s.cx += mx; s.cy += my; s.cz += mz;
     // A blow lays the surface schools down, the way it lays the seagrass. Anemones and gobies stay.
-    if (env.speed > 9 && sp.role !== 1 && sp.role !== 3 && s.cy > -1.6) s.cy -= (env.speed - 9) * 0.018 * dt;
+    const windSpeed = envSimHooks().speed;
+    if (windSpeed > 9 && sp.role !== 1 && sp.role !== 3 && s.cy > -1.6) s.cy -= (windSpeed - 9) * 0.018 * dt;
     const dc = Math.hypot(s.cx - ex, s.cz - ez);
     const level = wwSimBand(dc, 24 + s.r, 52 + s.r);
     if (level === 2) {
@@ -1213,7 +1214,7 @@ FishLife.prototype.update = function (dt, time, ex, ey, ez) {
       if (!scale) continue;
       step = dt * scale;
     }
-    s.wind = envWindAt(s.cx, s.cz);
+    s.wind = envSimWindAt(s.cx, s.cz);
     // The heading the school shares, for its fish to line up with.
     let ax = 0, az = 0;
     for (let i = s.first; i < s.first + s.n; i++) { ax += this.vx[i]; az += this.vz[i]; }

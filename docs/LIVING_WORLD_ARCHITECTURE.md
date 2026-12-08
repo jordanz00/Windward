@@ -12,12 +12,12 @@ This document is the architecture map for staged delivery. It is **not** a visua
 | System | Primary modules | Env coupling today |
 | --- | --- | --- |
 | Weather / TOD / lighting | `source/env.js` | Sole writer: `envStep`, `envSet`, cinematic pins. Opaque row `env.v[]`. |
-| Named read hooks | `source/env-sim.js` | **New.** Named wind/rain/TOD/humidity/sea/tempC over the same `env` — no parallel weather. |
+| Named read hooks | `source/env-sim.js` | Named wind/rain/TOD/humidity/sea/sunY/tempC over the same `env` — no parallel weather. `schemaVersion: 2`. |
 | Vegetation / trees | `source/world-gen.js`, plant paths in `app.js`, WGSL `windAt` / `plantLean` / `grassGust` in `shaders.js` | GPU reads trades + gust offsets from `envWrite`; CPU mirror `envWindAt` / `envCrownShift`. |
 | Ocean / shore | `source/ocean.js`, `source/shore.js` | Sea amp scaled by `env.sea` (from trades + storm rain). FFT solver unchanged by this PR. |
 | Atmosphere / storms | `source/sky.js`, storm paths in `shaders.js` | Cover, humid, rain, bolt state from `env` / `bolt*`. |
-| Procedural audio | `source/audio.js`, `source/audio-mix.js` | Beds via `wwAudioMix`; **now fed from `envSimHooks()`** in `app.js`. |
-| Wildlife | `source/birds.js`, `source/insects.js`, `source/fish.js`, `source/wildlife-core.js` | Rain shelter `wwWeatherDrop`; birds flocks/levels **read `envSim`**. Fish still lean with `envWindAt`. |
+| Procedural audio | `source/audio.js`, `source/audio-mix.js` | Beds via `wwAudioMix`; fed from once-per-frame `envSimCapture` in `app.js`. |
+| Wildlife | `source/birds.js`, `source/insects.js`, `source/fish.js`, `source/wildlife-core.js` | Rain shelter `wwWeatherDrop(sim.rain)`; birds/insects/fish **read `envSim` / `envSimWindAt`**. |
 | World-gen / scatter | `source/world-gen.js` + planting in `app.js` | Placement uses terrain/forest mask; wind exposure baked per instance. |
 
 **Rule:** one shared environmental simulation. Do not invent a second rain, gust, or clock for a feature lane.
@@ -54,11 +54,12 @@ This document is the architecture map for staged delivery. It is **not** a visua
 | `speed` / `gust` | Mean wind & gustiness | `env.speed` / `env.gust` |
 | `sea` | Live sea scale | `env.sea` |
 | `night` / `expo` / `gnd` | Lighting summaries | `env.*` |
+| `sunY` | Sun elevation component | `env.sun[1]` |
 | `tempC` | Derived tropical air °C | `envSimTempC()` from sun, rain, cover, night, wind, humid |
 
 Spatial wind: `envSimWindAt(x, z)` ≡ `envWindAt` (same gust the foliage shader uses).
 
-`schemaVersion: 1` — bump only with a documented migration. Prefer additive fields.
+`schemaVersion: 2` — additive `sunY`. Prefer additive fields; bump only with a documented migration. Capture ≡ live is gated in `env-sim-check`.
 
 ---
 
