@@ -51,7 +51,7 @@ const island = new Function(`${islandSrc}\nreturn { coastHeight, beachDetail, is
 const zoneStart = appSrc.indexOf('// ZONE-TREE-BEGIN');
 const zoneEnd = appSrc.indexOf('// ZONE-TREE-END');
 if (zoneStart < 0 || zoneEnd < zoneStart) throw new Error('zone tree block missing');
-const zone = new Function(`${appSrc.slice(zoneStart, zoneEnd)}\nreturn { zoneTreeForms, pickZonedTree, nearestTreeForm, hash01, localFormFrac, treeAgeOf };`)();
+const zone = new Function(`${appSrc.slice(zoneStart, zoneEnd)}\nreturn { zoneTreeForms, pickZonedTree, nearestTreeForm, hash01, localFormFrac, treeAgeOf, deadwoodChance, nearbySeedUsed };`)();
 const forest = new Function(`${extractFn(worldSrc, 'forestNoise')}\n${extractFn(worldSrc, 'forestMask')}\n${extractFn(worldSrc, 'smooth01')}\nreturn { forestMask, smooth01 };`)();
 
 const H = island.coastHeight;
@@ -168,14 +168,14 @@ function legacyDune(x, z) {
   assert(rms > 0.012 && peak < 0.13, `east beach height changed without a step (rms ${rms.toFixed(4)} m, peak ${peak.toFixed(4)} m)`);
 }
 
-// Keep in sync with treeSeeds in app.js — exactly 30 prototypes (5 per habit).
+// Keep in sync with treeSeeds in app.js — exactly 30 prototypes (5 per habit), cult ~7/7/8/8.
 const SEEDS = [
-  72, 36, 6, 24, 12,
-  1, 37, 7, 25, 67,
-  2, 38, 8, 26, 14,
-  3, 39, 9, 27, 69,
-  4, 40, 10, 28, 16,
-  5, 41, 11, 29, 71
+  72, 18, 42, 60, 48,
+  7, 31, 37, 55, 25,
+  14, 20, 50, 68, 2,
+  33, 45, 57, 9, 63,
+  40, 70, 16, 28, 52,
+  59, 11, 35, 41, 65
 ];
 
 function legacyForms(h, slope, inland, moist, fm) {
@@ -225,6 +225,9 @@ function beachFrac(forms) {
   const pickState = { seeds: placedSd, forms: placed, sites: sites };
   const ids = SEEDS.map((_, i) => i);
   const ageCount = [0, 0, 0];
+  const planted = [];
+  let tryN = 0;
+  let skipN = 0;
   for (const c of cells) {
     const legacy = legacyForms(c.h, c.sl, c.inland, c.moist, c.fm);
     const forms = zone.zoneTreeForms(c.h, c.sl, c.inland, c.moist, c.fm);
@@ -245,41 +248,54 @@ function beachFrac(forms) {
     else if (hx < 0.22) wantAge = 2;
     else if (hx < 0.50) wantAge = 0;
     const near = zone.nearestTreeForm(sites, placed, c.x, c.z);
+    tryN++;
     const picked = zone.pickZonedTree(ids, SEEDS, c.x, c.z, forms, near, wantAge, pickState);
     const again = zone.pickZonedTree(ids, SEEDS, c.x, c.z, forms, near, wantAge, pickState);
-    if (picked.id !== again.id || picked.form !== again.form) newBeach = -1;
+    if (!picked) {
+      skipN++;
+      c.form = -1;
+      c.age = -1;
+      c.legacyForm = legacy[(zone.hash01((c.x * 1.3) | 0, (c.z * 1.7) | 0) * legacy.length) | 0];
+      continue;
+    }
+    if (!again || picked.id !== again.id || picked.form !== again.form) newBeach = -1;
     if (picked.form === 4 || picked.form === 5) newBeach++;
     ageCount[picked.age]++;
     sites.push(c.x, c.z, c.h, 1);
     placed.push(picked.form);
     placedSd.push(picked.seed);
+    planted.push(c);
     c.form = picked.form;
     c.age = picked.age;
+    c.seed = picked.seed;
     c.legacyForm = legacy[(zone.hash01((c.x * 1.3) | 0, (c.z * 1.7) | 0) * legacy.length) | 0];
   }
   legacyBeach /= cells.length;
-  const newBeachShare = newBeach / cells.length;
+  const newBeachShare = planted.length ? newBeach / planted.length : 0;
 
   let nnNew = 0;
   let nnOld = 0;
   let nnN = 0;
   let hotLocal = 0;
-  for (let i = 0; i < cells.length; i++) {
+  let minSameSeed = 1e12;
+  for (let i = 0; i < planted.length; i++) {
     let best = -1;
     let bd = 1e12;
-    for (let j = 0; j < cells.length; j++) {
+    for (let j = 0; j < planted.length; j++) {
       if (i === j) continue;
-      const dx = cells[i].x - cells[j].x;
-      const dz = cells[i].z - cells[j].z;
+      const dx = planted[i].x - planted[j].x;
+      const dz = planted[i].z - planted[j].z;
       const d2 = dx * dx + dz * dz;
       if (d2 < bd) { bd = d2; best = j; }
+      if (planted[i].seed === planted[j].seed) minSameSeed = Math.min(minSameSeed, Math.sqrt(d2));
     }
     if (best < 0) continue;
     nnN++;
-    if (cells[i].form === cells[best].form) nnNew++;
-    if (cells[i].legacyForm === cells[best].legacyForm) nnOld++;
-    const frac = zone.localFormFrac(cells[i].x, cells[i].z, cells[i].form, 484, pickState);
-    if (frac > 0.5) hotLocal++;
+    if (planted[i].form === planted[best].form) nnNew++;
+    if (planted[i].legacyForm === planted[best].legacyForm) nnOld++;
+    // Align hotspot metric with picker threshold (0.34), not a looser 0.5.
+    const frac = zone.localFormFrac(planted[i].x, planted[i].z, planted[i].form, 484, pickState);
+    if (frac > 0.34) hotLocal++;
   }
   nnNew /= nnN;
   nnOld /= nnN;
@@ -287,6 +303,9 @@ function beachFrac(forms) {
   const youngShare = ageCount[0] / ageTotal;
   const vetShare = ageCount[2] / ageTotal;
   const hotShare = hotLocal / nnN;
+  // softShare is tautological after hard-ban (returns always soft:false). Real evidence:
+  // skip count, plantShare, and the mono-form null probe below.
+  const plantShare = planted.length / Math.max(1, tryN);
 
   assert(coastOk === coastN && coastN > 0, `coastal forest stays pandanus and frangipani (${coastOk}/${coastN})`);
   assert(inlandBeach === 0, `inland forest has no beach species (${inlandBeach} of ${inlandN})`);
@@ -298,8 +317,90 @@ function beachFrac(forms) {
   assert(youngShare > 0.15 && youngShare < 0.55, `young age mix in band (${youngShare.toFixed(3)})`);
   assert(vetShare > 0.12 && vetShare < 0.55, `veteran age mix in band (${vetShare.toFixed(3)})`);
   assert(ageCount[1] / ageTotal > 0.12, `mature age present (${(ageCount[1] / ageTotal).toFixed(3)})`);
-  assert(hotShare < 0.12, `local same-form hotspots < 12% (${hotShare.toFixed(3)})`);
-  console.log(`forest cells ${cells.length} coast ${coastN} legacyBeach ${legacyBeach.toFixed(3)} newBeach ${newBeachShare.toFixed(3)} nnSame ${nnNew.toFixed(3)} vs ${nnOld.toFixed(3)} ages ${ageCount.join('/')} hotLocal ${hotShare.toFixed(3)}`);
+  assert(hotShare < 0.12, `local same-form hotspots < 12% at picker threshold (${hotShare.toFixed(3)})`);
+  assert(plantShare > 0.45, `hard-ban still plants a majority of zone cells (${plantShare.toFixed(3)}; skips ${skipN})`);
+  assert(minSameSeed >= 18, `same-seed spacing ≥ 18 m (min ${minSameSeed.toFixed(2)} m)`);
+  assert(zone.deadwoodChance(2, 14) > zone.deadwoodChance(0, 6) * 3,
+    `veteran deadwood chance dominates young (${zone.deadwoodChance(2, 14).toFixed(2)} vs ${zone.deadwoodChance(0, 6).toFixed(2)})`);
+
+  // Adversarial mono-form neighborhood must hard-null (not soft twin) — replaces softShare tautology.
+  // Each probe sits inside a local form-0 ring so localFormFrac → 1 and diverse pool empties.
+  {
+    let monoNull = 0;
+    for (let i = 0; i < 30; i++) {
+      const x = 100 + i * 3;
+      const z = 100;
+      const monoState = { seeds: [], forms: [], sites: [] };
+      for (let k = 0; k < 10; k++) {
+        const a = k * 0.6283;
+        monoState.sites.push(x + Math.cos(a) * 8, z + Math.sin(a) * 8, 5, 1);
+        monoState.forms.push(0);
+        monoState.seeds.push(SEEDS[k % 5]); // rain bank (form 0)
+      }
+      const p = zone.pickZonedTree(ids, SEEDS, x, z, [0], 0, 1, monoState);
+      if (!p) monoNull++;
+    }
+    assert(monoNull === 30, `mono-form neighborhood hard-nulls (${monoNull}/30)`);
+  }
+
+  // Planted-litter spatial gate: Bernoulli logs from deadwoodChance; most must sit near veterans.
+  {
+    const logs = [];
+    for (let i = 0; i < planted.length; i++) {
+      const age = planted[i].age;
+      const tall = age === 2 ? 14 : age === 1 ? 10 : 6;
+      const p = zone.deadwoodChance(age, tall);
+      const hx = zone.hash01((planted[i].x * 5.3 + 3) | 0, (planted[i].z * 4.1 - 7) | 0);
+      if (hx > p) continue;
+      const a = hx * 6.2832;
+      const r = 0.9 + hx * 1.4;
+      logs.push({
+        x: planted[i].x + Math.cos(a) * r,
+        z: planted[i].z + Math.sin(a) * r,
+      });
+    }
+    let nearVet = 0;
+    for (const L of logs) {
+      let best = 1e12;
+      for (let i = 0; i < planted.length; i++) {
+        if (planted[i].age !== 2) continue;
+        const dx = L.x - planted[i].x, dz = L.z - planted[i].z;
+        best = Math.min(best, dx * dx + dz * dz);
+      }
+      if (best < 16) nearVet++; // within 4 m of a veteran bole
+    }
+    const nearShare = logs.length ? nearVet / logs.length : 0;
+    assert(logs.length > 20, `planted litter sample large enough (${logs.length})`);
+    assert(nearShare > 0.55, `most planted litter sits near veterans (${nearShare.toFixed(3)} of ${logs.length})`);
+    console.log(`deadwood litter ${logs.length} nearVet ${nearShare.toFixed(3)}`);
+  }
+
+  console.log(`forest cells ${cells.length} planted ${planted.length} coast ${coastN} legacyBeach ${legacyBeach.toFixed(3)} newBeach ${newBeachShare.toFixed(3)} nnSame ${nnNew.toFixed(3)} vs ${nnOld.toFixed(3)} ages ${ageCount.join('/')} hotLocal ${hotShare.toFixed(3)} skip ${skipN} plantShare ${plantShare.toFixed(3)} minSameSeed ${minSameSeed.toFixed(2)}`);
+}
+
+// Measurable clearing fraction on forest-mask cells — matches planter skip thresholds
+// (gapField < 0.22 / clearField < 0.26), not the wider young-age wantAge band.
+{
+  let forestN = 0;
+  let gapN = 0;
+  for (let z = -180; z <= 180; z += 6) {
+    for (let x = -200; x <= 200; x += 6) {
+      const h = H(x, z);
+      if (h < 1.9) continue;
+      const e = 2;
+      const sl = Math.hypot(H(x + e, z) - H(x - e, z), H(x, z + e) - H(x, z - e)) / (2 * e);
+      const fm = forest.forestMask(x, z, h, sl);
+      if (fm < 0.28) continue;
+      forestN++;
+      const gapField = island.vnoise(x * 0.018 + 7, z * 0.018);
+      const clearField = island.vnoise(x * 0.045 + 2, z * 0.045);
+      if (gapField < 0.22 || clearField < 0.26) gapN++;
+    }
+  }
+  const gapFrac = gapN / Math.max(1, forestN);
+  assert(forestN > 200, `gap scan forest sample large enough (${forestN})`);
+  assert(gapFrac > 0.18 && gapFrac < 0.48, `clearing/gap fraction in band (${gapFrac.toFixed(3)})`);
+  console.log(`gap fraction ${gapFrac.toFixed(3)} of ${forestN} forest-mask cells`);
 }
 
 assert(buildSrc.includes("file: 'underwater.js'"), 'underwater.js stays in the inline module list');

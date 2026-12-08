@@ -2016,19 +2016,20 @@ async function main() {
     // Interior forest: grown anatomy + placement ecology (Phase 2 diversity — not ecosystem-done).
     // Seeds: form=sd%6, age=floor(sd/6)%3, cultivar=floor(sd/18)%4.
     // sd = 18*cultivar + 6*age + form (skip 0 → 72). Exactly 30 prototypes (5 per habit).
+    // Cultivar bank rebalanced ~7/7/8/8 (was ~15/6/6/3 cult0-heavy).
     const treeSeeds = [
-      // rain 0 — young c0/c2, mature c0/c1, veteran c0
-      72, 36, 6, 24, 12,
-      // kapok 1 — veteran c3 for cult spread
-      1, 37, 7, 25, 67,
+      // rain 0
+      72, 18, 42, 60, 48,
+      // kapok 1
+      7, 31, 37, 55, 25,
       // breadfruit 2
-      2, 38, 8, 26, 14,
+      14, 20, 50, 68, 2,
       // fig 3
-      3, 39, 9, 27, 69,
+      33, 45, 57, 9, 63,
       // frangipani 4
-      4, 40, 10, 28, 16,
+      40, 70, 16, 28, 52,
       // pandanus 5
-      5, 41, 11, 29, 71
+      59, 11, 35, 41, 65
     ];
     const treeIds = treeSeeds.map((sd) => scatter.proto([makeTree(sd, 0), makeTree(sd, 1), makeTree(sd, 2)], 7.5, [48, 130], [28, 95]));
     let trees = 0;
@@ -2115,30 +2116,31 @@ async function main() {
           if (soft.length) pool = soft;
         }
       }
-      // Reject same prototype (~18 m) and same habit when local form frac would exceed 0.34 (~22 m).
+      // Reject same prototype (~22 m) and same habit when local form frac would exceed 0.34 (~22 m).
+      // Hard ban: never soft-fallback into form twins when the diverse pool is empty —
+      // planter skips / relocates instead (Phase 2 ecology lock).
       const diverse = [];
       for (let i = 0; i < pool.length; i++) {
         const sd = seeds[pool[i]], form = sd % 6;
-        if (nearbySeedUsed(x, z, sd, 324, state)) continue;
+        if (nearbySeedUsed(x, z, sd, 484, state)) continue;
         if (localFormFrac(x, z, form, 484, state) > 0.34) continue;
         diverse.push(pool[i]);
       }
-      if (diverse.length) pool = diverse;
-      else {
-        // Soft: still block same seed; allow form only if nothing else left.
-        const soft = [];
-        for (let i = 0; i < pool.length; i++) {
-          if (!nearbySeedUsed(x, z, seeds[pool[i]], 324, state)) soft.push(pool[i]);
-        }
-        if (soft.length) pool = soft;
-      }
+      if (!diverse.length) return null;
+      pool = diverse;
       const hx = hash01((x * 2.7 + 40) | 0, (z * 2.7 - 15) | 0);
       const hy = hash01((x * 5.1 - 8) | 0, (z * 4.3 + 21) | 0);
       // Mix two hashes so habit choice is not a single-bin collapse into form twins.
       const pick = (hx * 0.61 + hy * 0.39);
       const chosen = pool[Math.min(pool.length - 1, (pick * pool.length) | 0)];
       const form = seeds[chosen] % 6;
-      return { id: ids[chosen], form: form, seed: seeds[chosen], age: treeAgeOf(seeds[chosen]), ix: chosen };
+      return { id: ids[chosen], form: form, seed: seeds[chosen], age: treeAgeOf(seeds[chosen]), ix: chosen, soft: false };
+    }
+    // Veterans seed floor litter; young almost never. Used by planter + terrain-zone-check.
+    function deadwoodChance(age, tall) {
+      const byAge = age === 2 ? 0.72 : age === 1 ? 0.38 : 0.1;
+      const byTall = tall > 12 ? 0.08 : tall > 8 ? 0.04 : 0;
+      return Math.min(0.85, byAge + byTall);
     }
     // ZONE-TREE-END
     const treePickState = { seeds: placedSeeds, forms: placedForms, sites: treeSites };
@@ -2175,6 +2177,7 @@ async function main() {
       const forms = zoneTreeForms(h, s, inland, moistAt(x, z, h), fm);
       const near = nearestTreeForm(treeSites, placedForms, x, z);
       const picked = pickZonedTree(treeIds, treeSeeds, x, z, forms, near, wantAge, treePickState);
+      if (!picked) continue;
       // Each habit gives to the wind in its own way: the emergent stands stiff, the slender
       // and the sparse bend, and of one habit the taller tree moves further.
       const flex = [0.75, 0.5, 0.6, 0.8, 0.9, 1][picked.form] * (0.5 + 0.5 * tall / 19) * (picked.age === 0 ? 1.15 : 1);
@@ -2407,11 +2410,11 @@ async function main() {
           [0.85 + og() * 0.2, 0.75 + og() * 0.15, 0.6 + og() * 0.15], 1, 0.15, og());
         roots++;
       }
-      // Fallen deadwood near canopy trees — prefer veterans / tall boles; sparse litter.
+      // Fallen deadwood near canopy trees — veterans / tall boles seed the floor (not sprinkle-only).
       for (let i = 0; i < treeSites.length && logs < logBudget; i += 4) {
         const tx = treeSites[i], tz = treeSites[i + 1], th = treeSites[i + 2], tall = treeSites[i + 3];
-        // Young saplings rarely leave logs; veterans seed the floor.
-        const fallChance = tall > 12 ? 0.62 : tall > 8 ? 0.4 : 0.18;
+        const age = treeAgeOf(placedSeeds[i >> 2]);
+        const fallChance = deadwoodChance(age, tall);
         if (og() > fallChance) continue;
         const eco = ecoPrefs(tx, tz, th, fieldSlope(world, tx, tz));
         if (eco.shade < 0.28 && eco.jungle < 0.3) continue;

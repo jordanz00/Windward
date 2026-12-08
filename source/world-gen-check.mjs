@@ -56,7 +56,7 @@ const expected = [
   'palm8-0|55110|51453|66126db48bb56b26',
   'tree31-0|11787|10440|5b181fcdda312d00',
   'tree31-1|8496|6336|a6ca0a654ef64439',
-  'tree31-2|996|1260|2cd11c61482451af',
+  'tree31-2|1176|1404|65eacd827076b033',
   'fern7|2403|1590|bbab2506c6db758c',
   'rock4-0|1926|3840|f577020842128bdc',
   'rock4-1|486|960|8126821e5fa95c51',
@@ -107,29 +107,45 @@ check('forest mask and eco prefs match', masks.join(';') === maskExpect.join(';'
 // Grown anatomy + RETURN hard fixes (CEO / Team I).
 {
   const bank = [
-    72, 36, 6, 24, 12,
-    1, 37, 7, 25, 67,
-    2, 38, 8, 26, 14,
-    3, 39, 9, 27, 69,
-    4, 40, 10, 28, 16,
-    5, 41, 11, 29, 71
+    72, 18, 42, 60, 48,
+    7, 31, 37, 55, 25,
+    14, 20, 50, 68, 2,
+    33, 45, 57, 9, 63,
+    40, 70, 16, 28, 52,
+    59, 11, 35, 41, 65
   ];
   check('tree prototype bank is exactly 30', bank.length === 30 && new Set(bank).size === 30);
   const shapes = new Set();
   const kinds = new Set();
   const cults = new Set();
   const ages = new Set();
+  const cultCount = [0, 0, 0, 0];
   for (const sd of bank) {
     const m = ctx.makeTree(sd, 2);
     shapes.add(m.pos.length + ':' + m.idx.length);
     for (let i = 0; i < m.kind.length; i++) kinds.add(m.kind[i] | 0);
-    cults.add(Math.floor(Math.abs(sd) / 18) % 4);
+    const c = Math.floor(Math.abs(sd) / 18) % 4;
+    cults.add(c);
+    cultCount[c]++;
     ages.add(Math.floor(Math.abs(sd) / 6) % 3);
   }
-  check('tree lod2 silhouettes diverge across age/cultivar', shapes.size >= 10, 'unique=' + shapes.size);
+  check('tree lod2 silhouettes diverge across age/cultivar', shapes.size >= 24, 'unique=' + shapes.size);
+  let maxCluster = 0;
+  {
+    const groups = new Map();
+    for (const sd of bank) {
+      const m = ctx.makeTree(sd, 2);
+      const k = m.pos.length + ':' + m.idx.length;
+      groups.set(k, (groups.get(k) || 0) + 1);
+    }
+    for (const n of groups.values()) maxCluster = Math.max(maxCluster, n);
+  }
+  check('tree lod2 same-key clusters stay small', maxCluster <= 2, 'maxCluster=' + maxCluster);
   check('canopy trees use BARK limbs not WOOD stamps', kinds.has(1), 'kinds=' + [...kinds].join(','));
   check('seed bank covers all three ages', ages.size === 3, 'ages=' + [...ages].join(','));
   check('seed bank covers cultivars 0-3', cults.size === 4, 'cults=' + [...cults].join(','));
+  check('cultivar bank is rebalanced (no cult ≥12)', Math.max(...cultCount) <= 9 && Math.min(...cultCount) >= 6,
+    'counts=' + cultCount.join(','));
   const log = ctx.makeFallenLog(7);
   check('fallen deadwood mesh exists', log.pos.length / 3 > 40 && log.idx.length > 80);
   const sap0 = ctx.makeSapling(5, 0), sap1 = ctx.makeSapling(14, 0), sap2 = ctx.makeSapling(28, 0);

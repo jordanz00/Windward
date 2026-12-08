@@ -1070,6 +1070,36 @@ function makeTree(seed, lod) {
         ], 0.01, 0.02, 0);
       }
     }
+  } else if (lod === 2) {
+    // Far LOD silhouette stubs — seed/cult/age readable; break same-key collision clusters.
+    const sdAbs = Math.abs(sd);
+    const nFar = 1
+      + (cult > 1 ? 1 : 0)
+      + (age === 2 ? 1 : 0)
+      + (form === 1 || form === 3 ? 1 : 0)
+      + (sdAbs % 3);
+    const sides = 3 + (sdAbs % 2);
+    for (let s = 0; s < nFar; s++) {
+      const t0 = (cult === 3 ? 0.28 : cult === 0 ? 0.52 : 0.38) + s * (0.1 + cult * 0.02) + (sdAbs % 5) * 0.012;
+      const a = s * 2.15 + cult * 0.55 + age * 0.35 + form * 0.4 + (sdAbs % 7) * 0.17;
+      const reach = (form === 1 ? 0.11 : form === 2 ? 0.1 : 0.14) + cult * 0.015 + age * 0.02 + (sdAbs % 4) * 0.008;
+      const s0 = at(Math.min(0.85, t0));
+      const s1 = [
+        s0[0] + Math.cos(a) * reach * 0.55 + lean * 0.04,
+        s0[1] + reach * (0.4 + age * 0.08),
+        s0[2] + Math.sin(a) * reach * 0.55
+      ];
+      addLimb(m, [s0, s1], r0 * (0.18 + cult * 0.02), r0 * 0.05, sides, bark, 0.01, 0.02, 0);
+      // Seed-parity tip — splits residual pos:idx twins without touching lod0/1 RNG.
+      if (((sdAbs + s * 3) % 2) === 0) {
+        const s2 = [
+          s1[0] + Math.cos(a + 0.9) * reach * 0.35,
+          s1[1] + reach * 0.12,
+          s1[2] + Math.sin(a + 0.9) * reach * 0.35
+        ];
+        addLimb(m, [s1, s2], r0 * 0.08, r0 * 0.03, sides, bark, 0.012, 0.02, 0);
+      }
+    }
   }
   if (form === 3) {
     // Extra stems. The random draws run at every level of detail so the crown above them
