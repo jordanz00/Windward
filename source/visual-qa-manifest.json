@@ -24,7 +24,8 @@
     "places": { "description": "Number-key Places cameras 1–8 (nShots)", "ids": ["NS-P01", "NS-P02", "NS-P03", "NS-P04", "NS-P05", "NS-P06", "NS-P07", "NS-P08"] },
     "forest": { "description": "Natural Systems forest eye-checks (Phase 1 harness / Phase 2 grading)", "ids": ["NS-F01", "NS-F02", "NS-F03", "NS-F04"] },
     "seafloor": { "description": "Natural Systems seafloor / dive eye-checks (Phase 1 harness / Phase 3 grading)", "ids": ["NS-S01", "NS-S02", "NS-S03", "NS-S04", "NS-S05", "NS-S06"] },
-    "natural": { "description": "Forest + seafloor Natural Systems set", "ids": ["NS-F01", "NS-F02", "NS-F03", "NS-F04", "NS-S01", "NS-S02", "NS-S03", "NS-S04", "NS-S05", "NS-S06"] }
+    "natural": { "description": "Forest + seafloor Natural Systems set", "ids": ["NS-F01", "NS-F02", "NS-F03", "NS-F04", "NS-S01", "NS-S02", "NS-S03", "NS-S04", "NS-S05", "NS-S06"] },
+    "dolphins": { "description": "Procedural spinner dolphins — swim + breach evidence (SwiftShader UNVERIFIED)", "ids": ["NS-D01", "NS-D02", "NS-D03"] }
   },
   "shots": [
     {
@@ -190,6 +191,45 @@
       "framing": { "vp": 8 },
       "eye": "Bed falls away behind wreck; geology present under props",
       "residuals": ["B5-reef-sit", "B2-geology"]
+    },
+    {
+      "id": "NS-D01",
+      "suite": "dolphins",
+      "subject": "Spinner dolphin pod swim (near-surface)",
+      "vr": null,
+      "phaseGrade": 1,
+      "framing": {
+        "vp": 1,
+        "extra": { "dolphin": "", "calm": "", "warm": "2", "fd": "12", "fup": "0.8", "turn": "0.35" }
+      },
+      "eye": "Pod cruises just under the FFT surface; no downloaded mesh; procedural fluke body",
+      "residuals": ["dolphin-swim"]
+    },
+    {
+      "id": "NS-D02",
+      "suite": "dolphins",
+      "subject": "Spinner dolphin breach arc",
+      "vr": null,
+      "phaseGrade": 1,
+      "framing": {
+        "vp": 1,
+        "extra": { "dolphin": "", "calm": "", "warm": "5", "fd": "10", "fup": "2.0", "tilt": "-0.15", "turn": "-0.2", "t": "3.5" }
+      },
+      "eye": "Ballistic leap above mean sea level with splash contact; FFT ocean not rewritten",
+      "residuals": ["dolphin-breach"]
+    },
+    {
+      "id": "NS-D03",
+      "suite": "dolphins",
+      "subject": "Spinner dolphin return / reentry",
+      "vr": null,
+      "phaseGrade": 1,
+      "framing": {
+        "vp": 1,
+        "extra": { "dolphin": "", "calm": "", "warm": "6", "fd": "9", "fup": "0.4", "tilt": "0.1", "fi": "1", "t": "4.0" }
+      },
+      "eye": "Reentry toward the surface plane with splash queue; deterministic seeded timers",
+      "residuals": ["dolphin-return"]
     }
   ]
 }

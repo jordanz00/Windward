@@ -217,8 +217,35 @@ function wwSchoolBedCy(cy, bed, ahead, clear, r, role, hy) {
   const need = c + 0.35 + rad * 0.15;
   const lo = Math.max(Number.isFinite(bed) ? bed : -2, Number.isFinite(ahead) ? ahead : -2);
   const floor = lo + need;
-  const ceil = Math.min(-0.5, Number.isFinite(hy) ? hy : -0.5);
+  // Role 6 (cetacean) keeps a near-surface home; others stay under the −0.5 cap.
+  const ceil = role === 6
+    ? Math.min(-0.35, Number.isFinite(hy) ? hy : -0.35)
+    : Math.min(-0.5, Number.isFinite(hy) ? hy : -0.5);
   let y = Number.isFinite(cy) ? cy : ceil;
   if (y < floor && floor <= ceil) y = floor;
   return y;
+}
+
+// Peak height of a vertical launch (m) under gravity g (default 9.8).
+function wwBreachPeak(v0, g) {
+  const grav = Number.isFinite(g) && g > 0 ? g : 9.8;
+  const v = Number.isFinite(v0) ? v0 : 0;
+  return (v * v) / (2 * grav);
+}
+
+// One ballistic step for a breach. Mutates st.{x,y,z,vx,vy,vz}. Mean sea level is y = 0
+// (FFT surface is not rewritten — splash contact is sampled against this plane).
+// Returns whether the body crossed up out of, or down into, the surface this step.
+function wwBreachBallistic(st, dt, g) {
+  const grav = Number.isFinite(g) && g > 0 ? g : 9.8;
+  const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
+  const y0 = st.y;
+  st.vy -= grav * step;
+  st.x += st.vx * step;
+  st.y += st.vy * step;
+  st.z += st.vz * step;
+  return {
+    crossedUp: y0 <= 0.02 && st.y > 0.02,
+    crossedDown: y0 >= -0.02 && st.y < -0.02,
+  };
 }

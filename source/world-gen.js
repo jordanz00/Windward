@@ -435,7 +435,7 @@ function makeFallenFrond(seed) {
 function makeFern(seed) {
   const rnd = seeded(seed || 2);
   const m = new Mesh(), form = seed % 4;
-  if (form === 1) { for (let i = 0; i < 6; i++) { const a = i * 1.047, c = Math.cos(a), s = Math.sin(a); addLeaflet(m, c * 0.05, 0.02, s * 0.05, c * 0.28, 1, s * 0.28, 0.38, 0.05, [0.06, 0.28, 0.07], 0.5, 0, 4); } addPlantContactDisk(m, 0.18); return m; }
+  if (form === 1) { for (let i = 0; i < 8; i++) { const a = i * 0.785, c = Math.cos(a), s = Math.sin(a); addLeaflet(m, c * 0.05, 0.02, s * 0.05, c * 0.28, 1, s * 0.28, 0.38, 0.05, [0.06, 0.28, 0.07], 0.5, 0, 5); } addPlantContactDisk(m, 0.18); return m; }
   const tall = (seed % 5) === 0;
   const trunkH = tall ? 0.35 + rnd() * 0.55 : 0;
   if (tall) {
@@ -490,7 +490,9 @@ function makeCanopy(seed, lod) {
   const trunk = cylinder(7, 7, 0.085 + rnd() * 0.04, 0.035 + rnd() * 0.02, H, [0.28 + rnd() * 0.06, 0.18 + rnd() * 0.05, 0.11], 0.035);
   appendMesh(m, trunk, 0, 0, 0, rnd() * 3, 1, null, 1);
   const form = seed % 3;
-  const leaves = form === 0 ? 7 + (seed % 3) : form === 1 ? 10 + (seed % 4) : 6 + (seed % 3);
+  // More leaves + arched midrib segs even on coarse LOD — less cardy stamp silhouette.
+  const leaves = form === 0 ? 14 + (seed % 5) : form === 1 ? 18 + (seed % 6) : 12 + (seed % 5);
+  const segs = lod ? 5 : 7;
   for (let i = 0; i < leaves; i++) {
     const ang = i * 2.399 + rnd() * 0.55;
     const reach = (form === 1 ? 0.22 : 0.3) + rnd() * (form === 2 ? 0.4 : 0.28);
@@ -498,7 +500,7 @@ function makeCanopy(seed, lod) {
     const col = [0.07 + rnd() * 0.05, 0.3 + rnd() * 0.12, 0.045 + rnd() * 0.035];
     const up = form === 0 ? 0.55 + rnd() * 0.35 : 0.12 + rnd() * 0.4;
     addLeaflet(m, Math.cos(ang) * 0.05, H - 0.02, Math.sin(ang) * 0.05,
-      Math.cos(ang), up, Math.sin(ang), reach, wid, col, 0.22 + rnd() * 0.12, (rnd() - 0.5) * 0.5, lod ? 0 : 4);
+      Math.cos(ang), up, Math.sin(ang), reach, wid, col, 0.22 + rnd() * 0.12, (rnd() - 0.5) * 0.5, segs);
   }
   return m;
 }
@@ -562,28 +564,29 @@ function makeBroad(seed, lod) {
   const H = form === 0 ? 0.28 + rnd() * 0.2 : 0.38 + rnd() * 0.28;
   const trunk = cylinder(7, 5, form === 0 ? 0.05 : 0.07, 0.03, H, [0.28, 0.2, 0.12], 0.025);
   appendMesh(m, trunk, 0, 0, 0, rnd() * 3, 1, null, 1);
+  const bladeSegs = lod ? 4 : 7;
   if (form === 0) {
-    // Large single blades — banana / heliconia style.
-    const n = 4 + (seed % 3);
+    // Large single blades — banana / heliconia style (arched midrib, not flat cards).
+    const n = 5 + (seed % 4);
     for (let i = 0; i < n; i++) {
       const ang = i / n * Math.PI * 2 + rnd() * 0.6;
       const col = [0.1 + rnd() * 0.04, 0.36 + rnd() * 0.1, 0.07];
       addLeaflet(m, Math.cos(ang) * 0.04, H * 0.7, Math.sin(ang) * 0.04,
         Math.cos(ang) * 0.4, 0.75 + rnd() * 0.4, Math.sin(ang) * 0.4,
-        0.42 + rnd() * 0.22, 0.085 + rnd() * 0.04, col, 0.4, (rnd() - 0.5) * 0.35, lod ? 0 : 5);
+        0.42 + rnd() * 0.22, 0.085 + rnd() * 0.04, col, 0.4, (rnd() - 0.5) * 0.35, bladeSegs);
     }
   } else {
-    const fans = 5 + (seed % 4);
+    const fans = 6 + (seed % 5);
     for (let i = 0; i < fans; i++) {
       const ang = i / fans * Math.PI * 2 + rnd() * 0.5;
       const reach = 0.24 + rnd() * 0.26;
       const x = Math.cos(ang) * reach * 0.35, z = Math.sin(ang) * reach * 0.35;
-      const nLeaf = form === 1 ? 5 : 3 + ((rnd() * 3) | 0);
+      const nLeaf = form === 1 ? 6 : 4 + ((rnd() * 3) | 0);
       for (let k = 0; k < nLeaf; k++) {
         const a = ang + (k - (nLeaf - 1) * 0.5) * (0.22 + rnd() * 0.12);
         const col = [0.08 + rnd() * 0.06, 0.3 + rnd() * 0.12, 0.05 + rnd() * 0.035];
         addLeaflet(m, x, H * (0.55 + rnd() * 0.3), z, Math.cos(a), 0.25 + rnd() * 0.45, Math.sin(a),
-          0.18 + rnd() * 0.16, 0.035 + rnd() * 0.03, col, 0.3 + rnd() * 0.2, (rnd() - 0.5) * 0.45, lod ? 0 : 3);
+          0.18 + rnd() * 0.16, 0.035 + rnd() * 0.03, col, 0.3 + rnd() * 0.2, (rnd() - 0.5) * 0.45, lod ? 3 : 5);
       }
     }
   }
@@ -594,20 +597,21 @@ function makeShrub(seed) {
   const rnd = seeded(seed || 9);
   const m = new Mesh();
   const dense = seed % 2 === 0;
-  const fans = dense ? 6 + (seed % 4) : 4 + (seed % 3);
+  const fans = dense ? 11 + (seed % 6) : 7 + (seed % 5);
   for (let i = 0; i < fans; i++) {
     const ang = i / fans * Math.PI * 2 + rnd() * 0.9;
     const y = 0.01 + rnd() * 0.08;
-    const nLeaf = dense ? 5 : 3 + ((rnd() * 3) | 0);
+    const nLeaf = dense ? 9 : 6 + ((rnd() * 3) | 0);
     for (let k = 0; k < nLeaf; k++) {
       const a = ang + (k - (nLeaf - 1) * 0.5) * (0.28 + rnd() * 0.2);
       const young = rnd() < 0.25;
       const col = young
         ? [0.22 + rnd() * 0.1, 0.4 + rnd() * 0.1, 0.1]
         : [0.12 + rnd() * 0.1, 0.28 + rnd() * 0.12, 0.06 + rnd() * 0.03];
+      // Arched midrib (segs≥3) — flat 5-vert cards read as stamp cards under canopy.
       addLeaflet(m, Math.cos(ang) * (0.03 + rnd() * 0.04), y, Math.sin(ang) * (0.03 + rnd() * 0.04),
         Math.cos(a), 0.4 + rnd() * 0.55, Math.sin(a),
-        0.12 + rnd() * 0.14, 0.022 + rnd() * 0.025, col, 0.45 + rnd() * 0.2, (rnd() - 0.5) * 0.5);
+        0.12 + rnd() * 0.14, 0.022 + rnd() * 0.025, col, 0.45 + rnd() * 0.2, (rnd() - 0.5) * 0.5, 4);
     }
   }
   addPlantContactDisk(m, dense ? 0.24 : 0.18, [0.05, 0.05, 0.03]);
@@ -1229,8 +1233,9 @@ function makeTree(seed, lod) {
     // detail: the coarser mesh keeps the skyline and every fourth spray, leaves bigger.
     // Open habits (frangipani / pandanus) thin sprays; emergents keep denser pads.
     const lr = seeded(sd * 53 + i * 131 + 7);
-    const densK = form === 4 ? 0.62 : form === 5 ? 0.7 : form === 1 ? 0.88 : 1;
-    const nSpray = Math.max(14, Math.min(48, Math.round(980 * size * size * densK)));
+    const densK = form === 4 ? 0.78 : form === 5 ? 0.85 : form === 1 ? 1.05 : 1.2;
+    // Hostile RETURN: denser crown sprays so BB-02 reads canopy mass, not stamp pads.
+    const nSpray = Math.max(22, Math.min(64, Math.round(1400 * size * size * densK)));
     const big = lod ? 2.05 : 1;
     const leafW = form === 2 ? 0.36 : form === 4 ? 0.22 : form === 5 ? 0.2 : 0.28;
     const leafLenK = form === 2 ? 1.15 : form === 1 ? 0.9 : form === 5 ? 0.82 : 1;
@@ -1240,9 +1245,9 @@ function makeTree(seed, lod) {
       const ga = k * 2.39996 + i + (r0l - 0.5) * 0.35;
       const petal = 1 - fam.contrast + fam.contrast * Math.pow(0.5 + 0.5 * Math.cos(ga * fam.petals + ang), 1.4);
       const skyline = Math.abs(t - 0.55) < 0.12 || petal > 0.8;
-      const keep = lod === 0 || skyline || (k % 4 === 0);
+      const keep = lod === 0 || skyline || (k % 3 === 0);
       // Extra canopy gaps on open / sparse habits so pads do not read as a solid foam.
-      if (form >= 4 && r3l < 0.22 && !skyline) continue;
+      if (form >= 4 && r3l < 0.14 && !skyline) continue;
       if (lod === 2 || !keep) continue;
       const u = 0.12 + t * 0.84;
       const shoulder = Math.sin(Math.pow(u, 0.58) * Math.PI);
@@ -1253,7 +1258,7 @@ function makeTree(seed, lod) {
       const upK = Math.max(0, Math.min(1, out[1] * 0.5 + 0.45));
       const lightK = 0.55 + 0.55 * upK * upK;
       const sa = unit(cross(out, [0.31, 0.9, 0.29])), sb = cross(out, sa);
-      const nLeaf = form === 4 ? 3 : form === 2 ? 5 : 4;
+      const nLeaf = form === 4 ? 4 : form === 2 ? 6 : 5;
       for (let q = 0; q < nLeaf; q++) {
         const a = q / nLeaf * 6.2832 + r0l * 0.8, ca = Math.cos(a), sn = Math.sin(a);
         const d = unit([
@@ -1278,7 +1283,7 @@ function makeTree(seed, lod) {
     // Leaves that actually cut the sky: longer, dripping, on the shoulder of each pad.
     // Level 1 keeps every other one so the outline does not round off as you step back.
     const rim = seeded(sd * 91 + i * 17 + 3);
-    const nRim = form === 4 ? 6 : 9;
+    const nRim = form === 4 ? 9 : 14;
     for (let u = 0; u < nRim; u++) {
       const a0 = rim(), a1 = rim(), a2 = rim();
       if (lod === 2 || (lod === 1 && (u % 2))) continue;
@@ -1510,6 +1515,9 @@ Scatter.prototype.finish = function () {
   this.data = new Float32Array(this.data);
   this.slotOf = new Int16Array(this.n);
   this.fadeQ = new Uint8Array(this.n);
+  // Sticky fine-LOD index per plant (−1 unset). Hysteresis kills band-boundary flicker.
+  this.lodHold = new Int8Array(this.n);
+  this.lodHold.fill(-1);
   this.counts = new Int32Array(meshes.length);
   this.starts = new Int32Array(meshes.length);
   this.cursor = new Int32Array(meshes.length);
@@ -1597,22 +1605,54 @@ Scatter.prototype.collect = function (out, at, vp, ex, ey, ez, reach, coarser, i
             if (ok) {
               let lod = (!vp && coarser === 1 && r <= 5.0 && dist < 20.0 ? 0 : coarser) + (cellBias > 0 ? cellBias : 0);
               const bias = Math.min(28, r * 1.8), last = p.lods.length - 1, cuts = coarser ? p.far : p.cuts;
+              // Screen-space contribution: plant radius in pixels. Meter cuts still drive
+              // bands, but the canvas scale (pxw) decides when a crown is under a pixel.
+              const pxw = this.pxw || 0.0008;
+              const screenPx = r / Math.max(dist * pxw, 1e-6);
               // The view's cuts are set for a canvas some 1400 pixels high. On a smaller one a
               // blade is under a pixel sooner, and the level with wider blades takes over sooner.
-              const near = coarser ? 1 : Math.max(0.4, Math.min(1, 0.0008 / (this.pxw || 0.0008)));
+              const near = coarser ? 1 : Math.max(0.4, Math.min(1, 0.0008 / pxw));
               // From altitude, keep finer crowns a little longer.
               const airBias = ey > 35 ? Math.min(55, (ey - 35) * 0.45) : 0;
+              // Cluster stagger: neighbors do not sync-flip at the same distance.
+              const stagger = ((i * 1103515245 + 12345) >>> 0) % 1000 / 1000;
+              // Wanted fine-LOD without hysteresis (for sticky compare).
+              let lodWant = lod;
+              while (lodWant < cuts.length && lodWant < last) {
+                const cW = cuts[lodWant] * near + bias + airBias;
+                const bandW = Math.min(Math.max(cW * 0.55, 22), 72);
+                // Screen-space gate: stay finer while the plant still spans ~1.6 px+.
+                if (dist <= cW || (vp && screenPx > 1.6 && dist <= cW + bandW * 0.35)) break;
+                lodWant++;
+              }
+              // Sticky LOD with hysteresis so walking the band does not flicker identity.
+              let hold = this.lodHold[i];
+              if (hold < 0 || hold > last) hold = lodWant;
+              // Wider sticky band: approach/retreat must not flip crown density mid-dolly.
+              const hyst = 28 + stagger * 16;
+              if (lodWant > hold) {
+                const cH = cuts[Math.min(hold, cuts.length - 1)] * near + bias + airBias;
+                if (dist > cH + hyst) hold = lodWant;
+              } else if (lodWant < hold) {
+                const prev = Math.max(0, hold - 1);
+                const cH = (cuts[prev] || 0) * near + bias + airBias;
+                if (dist < cH - hyst * 0.9) hold = lodWant;
+              }
+              lod = hold;
+              this.lodHold[i] = hold;
               while (lod < cuts.length && lod < last) {
                 const c = cuts[lod] * near + bias + airBias;
                 if (dist <= c) break;
                 // Long cross-fade: both LODs draw while the finer share falls with distance.
                 // Band scales with the cut so high-quality crowns ease out, never snap.
-                const band = Math.min(Math.max(c * 0.55, 22), 72);
-                const t = (dist - c) / band;
+                // Stagger shifts the band so a grove dissolves as a cluster, not a ring.
+                const band = Math.min(Math.max(c * 0.7, 36), 120) * (1.0 + 0.18 * stagger);
+                const t = (dist - (c - band * 0.12 * stagger)) / band;
                 if (vp && t < 1 && this.fade !== false) {
                   // Smoothstep so the midpoint is soft, not a linear half-ghost.
-                  const u = t * t * (3 - 2 * t);
-                  q = Math.max(1, Math.min(63, Math.round((1 - u) * 64)));
+                  const u = Math.max(0, Math.min(1, t));
+                  const s = u * u * (3 - 2 * u);
+                  q = Math.max(1, Math.min(63, Math.round((1 - s) * 64)));
                   break;
                 }
                 lod++;

@@ -3,9 +3,11 @@ const PRESETS = {
   // textent ≈ span so the heightfield bed fills the open ocean; fsSky seaBedAt continues past the rim.
   // Pixel budget only (scale, dpr, maxPx). Density counts stay the scene. High stops at 1080p
   // so a retina laptop does not open above the frame the M1-class window can hold.
-  low:  { name: 'low',  hres: 384, span: 560, terrain: 240, textent: 548, water: 200, shore: 320, breaker: [64, 8],  grass: 2200, weed: 280, palms: 48,  broad: 44,  forest: 380,  rocks: 40, vines: 90,  moss: 140, stacks: 6,  birds: 6,  fish: 0.6, reef: 26, seagrass: 760,  shadow: 4, clouds: 1, sky: [1536, 384, 16, 256], drops: 5000, refl: 1, scale: 0.72, dpr: 1,    maxPx: 900000 },
-  med:  { name: 'med',  hres: 512, span: 560, terrain: 210, textent: 552, water: 248, shore: 384, breaker: [96, 10], grass: 6200, weed: 960, palms: 100, broad: 96,  forest: 950,  rocks: 70, vines: 260, moss: 420, stacks: 9,  birds: 9,  fish: 1,   reef: 40, seagrass: 1720, shadow: 6, clouds: 2, sky: [2048, 512, 16, 384], drops: 9000, refl: 1, scale: 0.9,  dpr: 1.1,  maxPx: 1500000 },
-  high: { name: 'high', hres: 640, span: 560, terrain: 300, textent: 556, water: 288, shore: 448, breaker: [128, 12], grass: 9999, weed: 1680, palms: 160, broad: 152, forest: 1700, rocks: 100, vines: 480, moss: 700, stacks: 12, birds: 14, fish: 1.5, reef: 56, seagrass: 2800, shadow: 10, clouds: 3, sky: [2560, 640, 32, 512], drops: 14000, refl: 1, scale: 1,   dpr: 1.25, maxPx: 2073600 }
+  // Forest understory budgets raised so BB-02/03 read dense floor + mid-layer (Crytek P0 RETURN).
+  // Capture path uses q=low — keep forest/understory counts high enough that BB-02/03 read dense.
+  low:  { name: 'low',  hres: 384, span: 560, terrain: 240, textent: 548, water: 200, shore: 320, breaker: [64, 8],  grass: 5600, weed: 520, palms: 96,  broad: 160, forest: 980,  rocks: 40, vines: 320, moss: 560, stacks: 6,  birds: 6,  fish: 0.6, reef: 26, seagrass: 760,  shadow: 4, clouds: 1, sky: [1536, 384, 16, 256], drops: 5000, refl: 1, scale: 0.85, dpr: 1,    maxPx: 1100000 },
+  med:  { name: 'med',  hres: 512, span: 560, terrain: 210, textent: 552, water: 248, shore: 384, breaker: [96, 10], grass: 9999, weed: 1400, palms: 160, broad: 220, forest: 1700, rocks: 70, vines: 520, moss: 900, stacks: 9,  birds: 9,  fish: 1,   reef: 40, seagrass: 1720, shadow: 6, clouds: 2, sky: [2048, 512, 16, 384], drops: 9000, refl: 1, scale: 0.9,  dpr: 1.1,  maxPx: 1500000 },
+  high: { name: 'high', hres: 640, span: 560, terrain: 300, textent: 556, water: 288, shore: 448, breaker: [128, 12], grass: 9999, weed: 2200, palms: 220, broad: 280, forest: 2400, rocks: 100, vines: 720, moss: 1300, stacks: 12, birds: 14, fish: 1.5, reef: 56, seagrass: 2800, shadow: 10, clouds: 3, sky: [2560, 640, 32, 512], drops: 14000, refl: 1, scale: 1,   dpr: 1.25, maxPx: 2073600 }
 };
 
 const WAVES = [
@@ -177,6 +179,14 @@ function rollBasis(fwd, right, up, roll) {
 }
 // View-only. Collision, spots, and the shadow eye stay on the logical camera.
 const present = { y: 0, pitch: 0, roll: 0 };
+// Play feel: aim* takes look deltas; yaw/pitch ease toward them. xyz eases the
+// picture only. Captures / Places / orbit / trips snap via snapCamFeel().
+const camFeel = { x: 0, y: 0, z: 0, aimYaw: 0, aimPitch: 0, ready: 0 };
+function snapCamFeel() {
+  camFeel.x = camX; camFeel.y = camY; camFeel.z = camZ;
+  camFeel.aimYaw = yaw; camFeel.aimPitch = pitch;
+  camFeel.ready = 1;
+}
 function lookYP(dx, dy, dz) {
   const horiz = Math.hypot(dx, dz) || 1e-4;
   return [Math.atan2(dx, -dz), Math.atan2(dy, horiz)];
@@ -1502,6 +1512,8 @@ function goSpot(i) {
   setFlyMode(!!s.fly); dive = s.dive || 0;
   mode = 2;
   velX = velY = velZ = 0;
+  present.y = present.pitch = present.roll = 0;
+  snapCamFeel();
 }
 
 async function main() {
@@ -1894,7 +1906,9 @@ async function main() {
     const rockIds = [4, 11, 17, 23, 29, 37, 41, 52, 59, 68, 77, 88].map((sd) => scatter.proto([makeRock(sd, 0), makeRock(sd, 1)], 1.3, [70]));
     // Close palms keep every leaflet; coarser crowns carry the silhouette far past the beach.
     // Softer LOD handoffs — abrupt mid/far crown swaps read as tree-top flicker.
-    const palmIds = [3, 8, 21, 34, 47, 55].map((sd) => scatter.proto([makePalm(sd, 0), makePalm(sd, 1), makePalm(sd, 2)], 10.5, [95, 240], [70, 210]));
+    // Slightly longer near/mid cuts: continuous screen-space fade owns the handoff.
+    // Wider mid/far cuts + longer dissolve: hostile saw 63%→12% green collapse at ~fwd70–110.
+    const palmIds = [3, 8, 21, 34, 47, 55].map((sd) => scatter.proto([makePalm(sd, 0), makePalm(sd, 1), makePalm(sd, 2)], 10.5, [140, 300], [100, 250]));
     // A palm leans the way the ground falls, toward the open light over the water.
     const leanYaw = (x, z) => {
       const gx = fieldSample(world, x + 3, z) - fieldSample(world, x - 3, z), gz = fieldSample(world, x, z + 3) - fieldSample(world, x, z - 3);
@@ -1906,8 +1920,8 @@ async function main() {
     const broadIds = [2, 15, 28, 36, 41].map((sd) => scatter.proto([makeBroad(sd, 0), makeBroad(sd, 1)], 2.8, [58]));
     let palms = 0, broads = 0, shrubs = 0, rocks = 0, stacks = 0, ferns = 0, canopies = 0;
     const palmSites = [];
-    const fernBudget = Math.max(14, (q.broad * 0.7) | 0);
-    const canopyBudget = Math.max(5, (q.broad * 0.32) | 0);
+    const fernBudget = Math.max(48, (q.broad * 1.55) | 0);
+    const canopyBudget = Math.max(16, (q.broad * 0.55) | 0);
     const clearR = 9;
     // Overlook cabin pad (northern headland). Keep clear of trunks so the shell is enterable.
     // Coords match source/overlook-cabin.js (__wwOverlookCabinSite).
@@ -1920,7 +1934,7 @@ async function main() {
     const rowInZ = shore ? -shore.fz : -sdz;
     const rowSideX = shore ? -shore.fz : sideX;
     const rowSideZ = shore ? shore.fx : sideZ;
-    const shrubBudget = Math.max(10, (q.broad * 0.55) | 0);
+    const shrubBudget = Math.max(40, (q.broad * 1.15) | 0);
     // Habitat helpers: moist hollows, forest shade, coastal exposure.
     const moistAt = (x, z, h) => smooth01(0.2, 2.2, h) * (1 - smooth01(0.2, 0.7, fieldSlope(world, x, z))) * (0.45 + 0.55 * vnoise(x * 0.02 + 3, z * 0.02));
     const plantSoft = () => 0.65 + rnd() * 0.7;
@@ -1975,16 +1989,16 @@ async function main() {
         const ssc = 1.5 + rnd() * 1.9, ssy = 0.65 + rnd() * 0.6;
         scatter.add(pick(shrubIds, x, z), x, stemY(x, z, h, 0.1 * ssc * ssy), z, rnd() * 6.28, ssc, tint, ssy, plantSoft(), plantBias());
         shrubs++;
-      } else if (ferns < fernBudget && h > 1.1 && h < 14 && s < 0.4 && (moist > 0.45 || fm > 0.35) && clump > 0.4) {
-        // Ferns favour humid lowlands and shaded forest floor.
+      } else if (ferns < fernBudget && h > 1.0 && h < 16 && s < 0.45 && (moist > 0.32 || fm > 0.22) && clump > 0.28) {
+        // Ferns favour humid lowlands and shaded forest floor — denser under BB-02/03.
         const fsc = 1.15 + rnd() * 1.15, fsy = 0.55 + rnd() * 0.5;
         scatter.add(pick(fernIds, x, z), x, stemY(x, z, h, 0.06 * fsc * fsy), z, rnd() * 6.28, fsc, tint, fsy, 0.95 + rnd() * 0.45, plantBias());
         ferns++;
-      } else if (canopies < canopyBudget && h > 6 && h < 26 && s < 0.32 && fm > 0.2 && clump > 0.45) {
+      } else if (canopies < canopyBudget && h > 5 && h < 26 && s < 0.36 && fm > 0.15 && clump > 0.32) {
         const csc = 4.6 + rnd() * 3.2, csy = 0.85 + rnd() * 0.35;
         scatter.add(pick(canopyIds, x, z), x, stemY(x, z, h, 0.1 * csc * csy), z, rnd() * 6.28, csc, tint, csy, plantSoft(), plantBias());
         canopies++;
-      } else if (broads < q.broad && h > 2.4 && h < 18 && s < 0.4 && (fm > 0.15 || moist > 0.4) && clump > 0.38) {
+      } else if (broads < q.broad && h > 2.0 && h < 20 && s < 0.45 && (fm > 0.1 || moist > 0.28) && clump > 0.26) {
         const bsc = 4.8 + rnd() * 3.4, bsy = 0.8 + rnd() * 0.4;
         scatter.add(pick(broadIds, x, z), x, stemY(x, z, h, 0.09 * bsc * bsy), z, rnd() * 6.28, bsc, tint, bsy, plantSoft(), plantBias());
         broads++;
@@ -2031,7 +2045,8 @@ async function main() {
       // pandanus 5
       59, 11, 35, 41, 65
     ];
-    const treeIds = treeSeeds.map((sd) => scatter.proto([makeTree(sd, 0), makeTree(sd, 1), makeTree(sd, 2)], 7.5, [48, 130], [28, 95]));
+    // Forest trees: longer mid cut so canopy LOD eases under hysteresis + ordered dissolve.
+    const treeIds = treeSeeds.map((sd) => scatter.proto([makeTree(sd, 0), makeTree(sd, 1), makeTree(sd, 2)], 7.5, [95, 220], [55, 165]));
     let trees = 0;
     const treeSites = [];
     const treeWindIx = [];
@@ -2152,13 +2167,14 @@ async function main() {
       if (h < 1.9) continue;
       const s = fieldSlope(world, x, z);
       const fm = forestMask(x, z, h, s);
-      // Gaps: keep a real clearing band (low mask) instead of stamping canopy edge to edge.
+      // Gaps: keep clearings, but denser mid-canopy (hostile RETURN: sparse clone army).
       const gapField = vnoise(x * 0.018 + 7, z * 0.018);
       const clearField = vnoise(x * 0.045 + 2, z * 0.045);
-      if (fm < 0.22 + rnd() * 0.45) continue;
-      if (clearField < 0.26 && rnd() < 0.72) continue;
-      if (gapField < 0.22 && rnd() < 0.55) continue;
-      if (vnoise(x * 0.012 + 5, z * 0.012) < 0.3 && rnd() < 0.48) continue;
+      // Hostile: denser mid-canopy — keep clearings but reject fewer candidates.
+      if (fm < 0.12 + rnd() * 0.28) continue;
+      if (clearField < 0.18 && rnd() < 0.42) continue;
+      if (gapField < 0.14 && rnd() < 0.28) continue;
+      if (vnoise(x * 0.012 + 5, z * 0.012) < 0.2 && rnd() < 0.22) continue;
       const inland = smooth01(3, 14, h);
       // Age ecology: open/gap → young; mid canopy → mature; deep inland shade → veteran.
       let wantAge = 1;
@@ -2359,8 +2375,8 @@ async function main() {
         vines++;
       }
       // Moss carpet in shade. Sunlit dry ground stays bare. Leave room for trunks and rocks.
-      const mossFloor = mossBudget * 0.62;
-      for (let i = 0; i < mossBudget * 26 && mossN < mossFloor; i++) {
+      const mossFloor = mossBudget * 0.78;
+      for (let i = 0; i < mossBudget * 34 && mossN < mossFloor; i++) {
         const x = (og() - 0.5) * 440, z = (og() - 0.5) * 380;
         if (nearCabin(x, z)) continue;
         const h = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
@@ -2439,7 +2455,7 @@ async function main() {
         }
       }
       // Extra moist ferns in jungle hollows (dead tint mix).
-      const fernExtra = Math.max(18, (q.broad * 0.65) | 0);
+      const fernExtra = Math.max(36, (q.broad * 1.05) | 0);
       let fe = 0;
       for (let i = 0; i < fernExtra * 32 && fe < fernExtra; i++) {
         const x = (og() - 0.5) * 430, z = (og() - 0.5) * 370;
@@ -2460,18 +2476,18 @@ async function main() {
       // Gap-edge understory: ferns/shrubs + distinct saplings (makeSapling), never scaled canopy stamps.
       const saplingIds = [2, 5, 9, 14, 21, 28, 33, 40].map((sd) =>
         scatter.proto([makeSapling(sd, 0), makeSapling(sd, 1)], 1.8, [50]));
-      const gapBudget = Math.max(16, (q.broad * 0.55) | 0);
+      const gapBudget = Math.max(36, (q.broad * 0.95) | 0);
       let gapN = 0;
-      for (let i = 0; i < gapBudget * 40 && gapN < gapBudget; i++) {
+      for (let i = 0; i < gapBudget * 48 && gapN < gapBudget; i++) {
         const x = (og() - 0.5) * 420, z = (og() - 0.5) * 360;
         if (nearCabin(x, z)) continue;
         const h = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
-        if (h < 1.4 || h > 16 || sl > 0.4) continue;
+        if (h < 1.2 || h > 18 || sl > 0.46) continue;
         const fm = forestMask(x, z, h, sl);
         const gap = vnoise(x * 0.018 + 7, z * 0.018);
-        // Edge of a clearing: not deep shade, not open meadow.
-        if (gap > 0.55 || gap < 0.18) continue;
-        if (fm > 0.72 || fm < 0.12) continue;
+        // Edge of a clearing + soft interior understory fill (hostile: bare floor).
+        if (gap > 0.62 || gap < 0.12) continue;
+        if (fm > 0.82 || fm < 0.08) continue;
         const roll = og();
         if (roll < 0.34) {
           const fsc = 1.05 + og() * 1.2, fsy = 0.5 + og() * 0.45;
@@ -2488,6 +2504,32 @@ async function main() {
             [0.9 + og() * 0.15, 0.92 + og() * 0.12, 0.88 + og() * 0.14], ssy, 0.7 + og() * 0.35, og());
         }
         gapN++;
+      }
+      // Hostile RETURN: bare floor under canopy — pack ferns/shrubs/moss into high forestMask.
+      const floorBudget = Math.max(160, (q.moss * 1.2 + q.broad * 1.6) | 0);
+      let floorN = 0;
+      for (let i = 0; i < floorBudget * 80 && floorN < floorBudget; i++) {
+        const x = (og() - 0.5) * 400, z = (og() - 0.5) * 340;
+        if (nearCabin(x, z)) continue;
+        const h = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
+        if (h < 1.1 || h > 22 || sl > 0.6) continue;
+        const fm = forestMask(x, z, h, sl);
+        if (fm < 0.12) continue;
+        const roll = og();
+        if (roll < 0.42) {
+          const fsc = 0.95 + og() * 1.35, fsy = 0.5 + og() * 0.55;
+          scatter.add(pick(fernIds, x, z), x, stemY(x, z, h, 0.05 * fsc * fsy), z, og() * 6.28, fsc,
+            [0.78 + og() * 0.28, 0.88 + og() * 0.2, 0.72 + og() * 0.22], fsy, 0.95, og());
+        } else if (roll < 0.72) {
+          const ssc = 1.1 + og() * 1.7, ssy = 0.55 + og() * 0.55;
+          scatter.add(pick(shrubIds, x, z), x, stemY(x, z, h, 0.09 * ssc * ssy), z, og() * 6.28, ssc,
+            [0.82 + og() * 0.24, 0.88 + og() * 0.18, 0.76 + og() * 0.2], ssy, plantSoft(), og());
+        } else {
+          const sc = 0.7 + og() * 1.1;
+          scatter.add(pick(mossIds, x, z), x, h + 0.004, z, og() * 6.28, sc,
+            [0.6 + og() * 0.12, 1.0 + og() * 0.12, 0.58 + og() * 0.1], 0.2 + og() * 0.15, 0.35, og());
+        }
+        floorN++;
       }
     }
     const stackList = [];
@@ -2617,6 +2659,7 @@ async function main() {
       return deepSea;
     }
     ensureDeepSea();
+    // Dolphin species appends inside FishLife after deferred marine packs.
     const fishLife = new FishLife(world, reef, q, stackList);
     window.__fishLife = fishLife;
     reefBlocks = fishLife.blocks;
@@ -3258,11 +3301,25 @@ async function main() {
     }
     let fishCam = null, birdNear = 0;
     let stridePh = 0, presentYaw = yaw, hopWas = 0, landKick = 0;
+    function camFeelExact() {
+      // shot=/read/perf/bench and scripted wildlife/sun framings stay pose-exact.
+      return reduceMotion || qstr.has('shot') || qstr.has('read') || qstr.has('perf')
+        || (typeof WW_BENCH !== 'undefined' && WW_BENCH.active())
+        || fishCam || (bugCam && bugCam.a) || sunView || mode !== 2 || orbit || trip;
+    }
+    // View eye follow for play only. Logical camX/Y/Z stay authoritative for collision.
+    function stepCamFeel(dt) {
+      if (!camFeel.ready || camFeelExact()) {
+        snapCamFeel();
+        return;
+      }
+      camFeel.x = wwApproach(camFeel.x, camX, WW_MOVE_SMOOTH, dt);
+      camFeel.y = wwApproach(camFeel.y, camY, WW_MOVE_SMOOTH, dt);
+      camFeel.z = wwApproach(camFeel.z, camZ, WW_MOVE_SMOOTH, dt);
+    }
     // Body camera for play only. Captures, the benchmark, and scripted framings stay exact.
     function stepPresent(dt) {
-      const quiet = qstr.has('shot') || qstr.has('read') || qstr.has('perf')
-        || (typeof WW_BENCH !== 'undefined' && WW_BENCH.active())
-        || fishCam || (bugCam && bugCam.a) || sunView || mode !== 2 || orbit;
+      const quiet = camFeelExact();
       document.body.classList.toggle('present', !!(trip && mode === 2 && !qstr.has('shot') && !qstr.has('read')));
       if (quiet) {
         present.y = present.pitch = present.roll = 0;
@@ -3649,9 +3706,18 @@ async function main() {
         }
       } else if (mode === 2) {
         // Mouse pixels stay on the pointer-lock gain. A thumb adds radians of its own.
+        // Deltas land on aim*; yaw/pitch ease toward them so a turn does not hard-snap.
+        if (!camFeel.ready) snapCamFeel();
         const look = wwLookDelta(lookX, lookY, true);
-        yaw += look.yaw + lookYawAdd;
-        pitch += look.pitch + lookPitchAdd;
+        camFeel.aimYaw += look.yaw + lookYawAdd;
+        camFeel.aimPitch = Math.max(-1.45, Math.min(1.45, camFeel.aimPitch + look.pitch + lookPitchAdd));
+        if (reduceMotion) {
+          yaw = camFeel.aimYaw;
+          pitch = camFeel.aimPitch;
+        } else {
+          yaw = wwApproachAng(yaw, camFeel.aimYaw, WW_LOOK_SMOOTH, dt);
+          pitch = wwApproach(pitch, camFeel.aimPitch, WW_LOOK_SMOOTH, dt);
+        }
         pitch = Math.max(-1.45, Math.min(1.45, pitch));
         const sprint = !!(K.ShiftLeft || K.ShiftRight || stickSprint);
         const rise = !!(K.Space || K.KeyE || touchDive < 0);
@@ -3791,7 +3857,8 @@ async function main() {
       const kSea = seaK(q.water);
 
       stepPresent(dt);
-      fillCam(uf, camX, camY, camZ, yaw, pitch, 0, immersion);
+      stepCamFeel(dt);
+      fillCam(uf, camFeel.x, camFeel.y, camFeel.z, yaw, pitch, 0, immersion);
       uf[80] = seaOx; uf[81] = seaOz; uf[82] = reach; uf[83] = fieldDamp(world, camX, camZ);
       uf[87] = kSea;
       // Geometric grass fades before a cell stops submitting it. 0 keeps every tuft (?stream=0).
@@ -3827,7 +3894,7 @@ async function main() {
       if (uf[86] > 0.5) {
         cameraVectors(yaw, -(pitch + present.pitch), rfwd, rright, rup);
         rollBasis(rfwd, rright, rup, present.roll);
-        const rex = camX, rey = -(camY + present.y), rez = camZ;
+        const rex = camFeel.x, rey = -(camFeel.y + present.y), rez = camFeel.z;
         viewFrom([rex, rey, rez], rright, rup, rfwd, V);
         perspective(P, fov, viewW / viewH, near, far);
         matmul(P, V, RVP);
@@ -3941,6 +4008,10 @@ async function main() {
         if (birdDraws.end) device.queue.writeBuffer(birdInstB, 0, birdArr, 0, birdDraws.end * ISTRIDE);
       }
 
+      // Dolphin breach / reentry contact → same water disturbance path as a touch splat.
+      if (!pendingSplat && fishLife.splashes && fishLife.splashes.length && !wp.paused) {
+        pendingSplat = fishLife.splashes.shift();
+      }
       if (pendingSplat && !wp.paused) {
         simU[0] = pendingSplat.x; simU[1] = pendingSplat.z; simU[2] = pendingSplat.s; simU[3] = pendingSplat.r;
         pendingSplat = null;
@@ -4067,8 +4138,9 @@ async function main() {
         rp.end();
       }
       // GPU timestamps span scene → final swap (AG: first pass begin, last pass end).
+      // Skip on ?read — SwiftShader stalls when timing maps contend with capture mapAsync.
       let tsSlot = null;
-      if (hasTS) {
+      if (hasTS && !READ) {
         for (let i = 0; i < tsSlots.length; i++) if (!tsSlots[i].busy) { tsSlot = tsSlots[i]; break; }
       }
       scenePass.timestampWrites = tsSlot ? tsBegin : undefined;
@@ -4166,13 +4238,15 @@ async function main() {
         window.__reading = true;
         window.__stage = 'copy';
       }
-      if (tsSlot) {
+      // SwiftShader: concurrent timestamp/pass mapAsync with the capture buffer
+      // often never resolves. Skip timing maps on the ?read capture frame only.
+      if (tsSlot && !doRead) {
         enc.resolveQuerySet(tsBegin.querySet, 0, 2, tsResolve, 0);
         enc.copyBufferToBuffer(tsResolve, 0, tsSlot.b, 0, 16);
         tsSlot.busy = true;
       }
       let passRead = null;
-      if (passQi > 0 && passBuf) {
+      if (passQi > 0 && passBuf && !doRead) {
         enc.resolveQuerySet(passQs, 0, passQi, passResolve, 0);
         enc.copyBufferToBuffer(passResolve, 0, passBuf, 0, passQi * 8);
         passBusy = true;
@@ -4198,7 +4272,7 @@ async function main() {
         });
       }
       cpuEncodeMs = performance.now() - tEnc0;
-      if (tsSlot) {
+      if (tsSlot && !doRead) {
         const slot = tsSlot;
         slot.b.mapAsync(GPUMapMode.READ).then(slot.done).catch(() => { slot.busy = false; });
       }
@@ -4226,6 +4300,7 @@ async function main() {
       }
       if (doRead) {
         const wCap = viewW, hCap = viewH, bprCap = readBpr, fmtCap = format, buf = readBuf;
+        // SwiftShader often needs >7 min for a single offscreen frame + mapAsync.
         const readWatch = setTimeout(() => {
           if (!window.__png && !window.__gpuerr) {
             window.__gpuerr = 'read timeout';
@@ -4233,9 +4308,13 @@ async function main() {
             window.__reading = false;
             scheduleFrame();
           }
-        }, 420000);
-        device.queue.onSubmittedWorkDone().then(() => buf.mapAsync(GPUMapMode.READ)).then(() => {
+        }, 900000);
+        device.queue.onSubmittedWorkDone().then(() => {
+          window.__stage = 'map';
+          return buf.mapAsync(GPUMapMode.READ);
+        }).then(() => {
           clearTimeout(readWatch);
+          window.__stage = 'png';
           const data = new Uint8Array(buf.getMappedRange());
           const img = new Uint8ClampedArray(wCap * hCap * 4);
           const bgra = fmtCap === 'bgra8unorm';
@@ -4493,6 +4572,15 @@ async function main() {
             if (s.sp !== 16) continue;
             if (!!s.wreck === wantWreck) { qstr.set('fish', '16'); qstr.set('nth', String(nth)); break; }
             nth++;
+          }
+        }
+        // dolphin frames a spinner pod (breach-capable cetacean). Pass warm= explicitly to catch a leap.
+        if (qstr.has('dolphin') && !qstr.has('fish')) {
+          const ds = fishLife.dolphinSp >= 0 ? fishLife.dolphinSp : -1;
+          if (ds >= 0) {
+            qstr.set('fish', String(ds));
+            if (!qstr.has('fd')) qstr.set('fd', '8');
+            if (!qstr.has('fup')) qstr.set('fup', '1.2');
           }
         }
         if (qstr.has('fish')) {

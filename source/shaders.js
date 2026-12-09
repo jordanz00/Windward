@@ -722,13 +722,20 @@ fn evalBRDF(
   let skyGain = select(mix(1.12, 0.03, leafK), 0.55, leaf < 0.05);
   col += sunR * microSpec(N, V, L, rough, F0) * sh * specGain;
   col += skyDim(reflect(-V, N)) * Fs * skyVis * sat(N.y * 1.5 + 0.35) * skyGain;
-  // Rim and back-face only. The old 0.62 body term was a yellow wax coat.
+  // Crytek-style leaf SSS (GPU Gems 3 Ch16): (-N·L) × (E·L) × thickness.
+  // Center thicker / rim thinner + view alignment — must read as transmission, not opaque cards.
   let edge = pow(1.0 - ndv, 1.45);
-  let thin = mix(0.4, 1.05, clamp(leaf * 0.42, 0.0, 1.0));
-  let trans = max(-nl, 0.0) * leaf * (0.16 + 0.84 * edge) * thin;
-  col += alb * vec3<f32>(0.38, 1.06, 0.36) * sunR * trans * mix(0.5, 1.12, sh);
-  let leak = edge * edge * leafK * max(nl, 0.0) * 0.16;
-  col += alb * vec3<f32>(0.48, 1.1, 0.4) * sunR * leak * sh;
+  let thick = mix(0.55, 1.35, leafK) * (0.32 + 0.68 * (1.0 - edge));
+  let backLit = max(-nl, 0.0);
+  let viewThru = sat(dot(V, L));
+  // Peak when light is behind the leaf relative to the eye (true transmission lobe).
+  // Stronger transmission so backlit stills read as glow-through, not opaque cards.
+  let lobe = backLit * viewThru * viewThru * (0.55 + 0.45 * viewThru);
+  let trans = lobe * thick * leaf * (0.95 + 0.7 * edge);
+  col += alb * vec3<f32>(0.32, 1.35, 0.28) * sunR * trans * mix(0.85, 1.45, sh);
+  // Vein / structure leak on the lit face — keeps SSS from reading as a flat wax coat.
+  let leak = edge * edge * leafK * max(nl, 0.0) * 0.22;
+  col += alb * vec3<f32>(0.42, 1.05, 0.34) * sunR * leak * sh;
   return col;
 }
 
@@ -1470,19 +1477,39 @@ fn meshPlaceLean(in: MeshIn) -> vec3<f32> {
     w += sw * (0.55 + 0.45 * sat(in.c.w * 3.0));
     return w;
   }
+  // Hierarchical wind (GPU Gems 3 Ch16): main plant lean → bough → leaf detail.
+  // Amps sized to read separable plant vs leaf motion on SwiftShader motion strips.
   let L = plantLean(in.i0.xz, in.i1.x, windExpo(in.i1.z), in.i1.w, boughAt(w.xz - in.i0.xz));
   let k = i32(in.n.w + 0.5);
-  var along = L.x;
-  var across = L.y;
+  let hPlant = max(w.y - in.i0.y, 0.0);
+  let hNorm = sat(hPlant / max(in.i1.x * 7.5, 1.2));
+  // Main bending: height-scaled whole-plant lean; trunk base stays stiffer.
+  var along = L.x * mix(0.28, 1.75, hNorm * hNorm);
+  var across = L.y * mix(0.28, 1.75, hNorm * hNorm);
   if (k == 1) { along *= 0.38; across *= 0.38; }
   let sw = in.c.w * select(0.55, 1.0, k == 2 || k == 3);
   var out = w + plantShift(vec2<f32>(along, across), sw);
+  // Bough scale: secondary lean from branch offset phase (not a second wind clock).
+  let boughPh = boughAt(out.xz - in.i0.xz);
+  let boughAmp = select(0.45, 1.15, k == 2 || k == 3) * hNorm * L.z * 0.018 * in.i1.w;
+  out += plantShift(vec2<f32>(sin(boughPh + L.w), cos(boughPh * 0.81 + L.w)), boughAmp * sw);
   if (k == 2 || k == 3 || (k == 0 && in.c.w > 0.05)) {
+    // Detail bending: edge stiffness (rim), per-leaf phase (i2.w), leaf stiffness (soft).
     let tipK = select(sat(in.uv.y) * sat(in.uv.y), 0.65, k != 2);
-    let h = min(max(out.y - in.i0.y, 0.0), 4.5) * (0.35 + 0.65 * sat(in.c.w * 6.0));
-    let tw = tipSway(in.i0.xz + vec2<f32>(L.w * 3.1, L.w * 1.7), h) * 0.78 * tipK;
-    out.x += tw.x; out.z += tw.y;
-    out.y -= (abs(tw.x) + abs(tw.y)) * 0.1;
+    let edgeStiff = mix(0.22, 0.9, fract(in.i2.w * 5.3 + abs(in.uv.x) * 1.7));
+    let leafPhase = fract(in.i2.w * 3.7 + in.uv.y * 2.05 + L.w * 1.1);
+    let leafStiff = mix(0.4, 1.2, sat(in.i1.w));
+    let h = min(hPlant, 4.5) * (0.35 + 0.65 * sat(in.c.w * 6.0));
+    let tw = tipSway(in.i0.xz + vec2<f32>(L.w * 3.1, L.w * 1.7), h) * 1.25 * tipK;
+    // Edge chatter along wind-lateral (1 - edgeStiff); body bob along Y (1 - leafStiff).
+    let edgeAmp = (1.0 - edgeStiff) * L.z * 0.018 * tipK * tipK;
+    let bodyAmp = (1.0 - sat(leafStiff * 0.55)) * L.z * 0.012 * tipK;
+    let edgeWave = sin(F.time * (1.6 + leafPhase) + leafPhase * 6.28);
+    let bodyWave = sin(F.time * (1.05 + leafPhase * 0.7) + boughPh);
+    let lat = normalize(vec2<f32>(-F.wind.y, F.wind.x) + vec2<f32>(1e-4, 0.0));
+    out.x += tw.x + lat.x * edgeAmp * edgeWave;
+    out.z += tw.y + lat.y * edgeAmp * edgeWave;
+    out.y += bodyAmp * bodyWave - (abs(tw.x) + abs(tw.y)) * 0.1;
   }
   return out;
 }
@@ -1498,40 +1525,54 @@ fn meshPlace(in: MeshIn) -> vec3<f32> {
     return w;
   }
   let dist = length(in.i0.xyz - F.camPos);
-  // Close-up only. Past this the shared gust in plantLean is the whole motion.
+  // Close-up only for leaf chatter. Main+bough lean stays at all distances.
   let gustNear = 1.0 - smoothstep(16.0, 58.0, dist);
   let off = w.xz - in.i0.xz;
   let L = plantLean(in.i0.xz, in.i1.x, windExpo(in.i1.z), in.i1.w, boughAt(off));
   let v = L.z;
   let id = L.w;
   let k = i32(in.n.w + 0.5);
-  var along = L.x;
-  var across = L.y;
+  let hPlant = max(w.y - in.i0.y, 0.0);
+  let hNorm = sat(hPlant / max(in.i1.x * 7.5, 1.2));
+  // Main bending — height-scaled trunk/plant lean (Ch16). Visible vs leaf detail on tape.
+  var along = L.x * mix(0.28, 1.75, hNorm * hNorm);
+  var across = L.y * mix(0.28, 1.75, hNorm * hNorm);
+  if (k == 1) { along *= 0.38; across *= 0.38; }
+  // Bough secondary on shared wind phase (not a private clock).
+  let boughPh = boughAt(off);
+  let boughK = select(0.45, 1.15, k == 2 || k == 3) * hNorm * v * 0.018 * in.i1.w;
+  along += sin(boughPh + id) * boughK;
+  across += cos(boughPh * 0.81 + id) * boughK * 0.85;
   if (k == 2 && gustNear > 0.02) {
-    // Same crest as the crown, with a tip offset so one leaf is not a copy of the next.
+    // Detail: per-leaf phase + edge stiffness (Ch16 vertex-channel intent, procedural).
     let tip = sat(in.uv.y);
+    let edgeStiff = mix(0.22, 0.9, fract(in.i2.w * 5.3 + abs(in.uv.x) * 1.7));
+    let leafPhase = fract(in.i2.w * 3.7 + in.uv.y * 2.05 + id * 1.1);
     let phs = windPhase(in.i0.xz);
-    let ph = phs.y + id * 0.55 + in.i2.w * 0.35 + in.uv.y * 1.15 + abs(in.uv.x) * 0.12
-      + dot(off, vec2<f32>(1.4, 1.1));
+    let ph = phs.y + leafPhase * 6.28 + tip * 1.15 + abs(in.uv.x) * 0.12 + boughPh;
     let fl = (sin(ph) + 0.35 * sin(ph * 2.05 + 0.7))
-      * (0.0022 + 0.0036 * v) * tip * tip * gustNear * select(1.0, 0.12, in.uv.y < -0.5);
+      * (0.011 + 0.018 * v) * tip * tip * gustNear * (1.0 - edgeStiff * 0.55)
+      * select(1.0, 0.12, in.uv.y < -0.5);
     along += fl;
     across += fl * 0.42 * cos(ph * 0.7 + 0.4);
   } else if (k == 3 && gustNear > 0.02) {
     let phs = windPhase(in.i0.xz);
-    along += sin(phs.y + id * 2.0) * 0.004 * v * gustNear;
-    across += sin(phs.x + id * 1.3) * 0.0024 * v * gustNear;
-  } else if (k == 1) {
-    along *= 0.38; across *= 0.38;
+    let leafPhase = fract(in.i2.w * 2.9 + id * 1.4);
+    along += sin(phs.y + leafPhase * 6.28) * 0.018 * v * gustNear;
+    across += sin(phs.x + leafPhase * 4.1) * 0.011 * v * gustNear;
   }
   var out = w + plantShift(vec2<f32>(along, across), in.c.w);
   if ((k == 2 || k == 3 || (k == 0 && in.c.w > 0.05)) && gustNear > 0.02) {
     let tipK = select(sat(in.uv.y) * sat(in.uv.y), 0.65, k != 2);
-    let h = min(max(out.y - in.i0.y, 0.0), 4.5) * (0.35 + 0.65 * sat(in.c.w * 6.0));
+    let leafStiff = mix(0.4, 1.2, sat(in.i1.w));
+    let leafPhase = fract(in.i2.w * 3.7 + in.uv.y * 2.05 + id * 1.1);
+    let h = min(hPlant, 4.5) * (0.35 + 0.65 * sat(in.c.w * 6.0));
     let tw = tipSway(in.i0.xz + vec2<f32>(id * 3.1, id * 1.7), h)
-      * mix(0.3, 0.58, sat(v / 7.0)) * tipK * gustNear;
+      * mix(0.55, 1.1, sat(v / 7.0)) * tipK * gustNear;
+    let bodyAmp = (1.0 - sat(leafStiff * 0.55)) * v * 0.012 * tipK * gustNear;
     out.x += tw.x; out.z += tw.y;
-    out.y -= (abs(tw.x) + abs(tw.y)) * 0.1;
+    out.y += bodyAmp * sin(F.time * (1.05 + leafPhase * 0.7) + boughPh)
+      - (abs(tw.x) + abs(tw.y)) * 0.1;
   }
   return out;
 }
@@ -1697,6 +1738,14 @@ fn leafCells(q: vec2<f32>) -> vec4<f32> {
 fn sampleSet(n: u32) -> u32 {
   return select(0u, 1u, n > 0u) | select(0u, 8u, n > 1u) | select(0u, 2u, n > 2u) | select(0u, 4u, n > 3u);
 }
+// Stable 4×4 Bayer threshold in [0,1) from clip-pixel coords — LOD dissolve only.
+fn lodBayer(px: vec2<u32>) -> f32 {
+  let x = px.x & 3u;
+  let y = px.y & 3u;
+  // Standard ordered matrix via bit interleave (no world-space hash).
+  let v = ((x & 1u) << 3u) | ((y & 1u) << 2u) | (((x >> 1u) & 1u) << 1u) | ((y >> 1u) & 1u);
+  return (f32(v) + 0.5) / 16.0;
+}
 struct MeshOut {
   @location(0) col: vec4<f32>,
   @builtin(sample_mask) mask: u32,
@@ -1715,8 +1764,10 @@ struct MeshOut {
         let n = u32(gate * 4.0 + 0.5);
         mask = select(sampleSet(n), 15u ^ sampleSet(4u - min(n, 4u)), coarse);
         if (mask == 0u) { discard; }
+      } else if (gate < lodBayer(vec2<u32>(in.clip.xy))) {
+        // Screen-space ordered dissolve (same family as bark/crown) — no midpoint pop.
+        discard;
       }
-      else if (gate < 0.5) { discard; }
     } else {
       if (${samples} > 1) {
         // MSAA path: coverage via sample mask (ordered, not hashed stipple).
@@ -1726,9 +1777,10 @@ struct MeshOut {
         if (coarse) { mask = 15u ^ mask; }
         if (mask == 0u) { discard; }
       } else {
-        // No MSAA: hard LOD midpoint cut. World-space hash dither here used to
-        // stipple every crown/bark fragment during cross-fade (foliage haze).
-        if (keep < 0.5) { discard; }
+        // No MSAA: stable screen-space ordered dissolve (4×4 Bayer on clip pixels).
+        // Replaces the hard midpoint pop. Not world-space hash (foliage haze), not
+        // naive alpha blend — coverage is binary per fragment, silhouette-preserving.
+        if (keep < lodBayer(vec2<u32>(in.clip.xy))) { discard; }
       }
     }
   }

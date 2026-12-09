@@ -1,6 +1,7 @@
 // Walk, swim, and fly input shared by the keyboard and a phone.
 // The left 38% of the screen is a stick. The rest looks. Nothing here filters
-// the stick: the sample is the wish, and wwApproach is the only lag.
+// the stick: the sample is the wish. Lag lives in wwApproach / wwApproachAng
+// (and the view eye follow in app.js), not in the sample itself.
 
 const WW_MOVE_SPLIT = 0.38;
 const WW_STICK_DEAD = 0.18;
@@ -9,6 +10,10 @@ const WW_STICK_R = 72;
 // Pointer-lock pixels. A phone swipe uses WW_LOOK_TOUCH (160 px turns 90°).
 const WW_LOOK_FINE = 0.00215;
 const WW_LOOK_TOUCH = (Math.PI / 2) / 160;
+// Play-mode feel. 63% of a step closes in 1/rate seconds. Captures and
+// Places snaps bypass these and set the eye exactly.
+const WW_LOOK_SMOOTH = 18;
+const WW_MOVE_SMOOTH = 14;
 
 function wwTouchZone(x, width) {
   if (!(width > 0) || !Number.isFinite(x)) return 'look';
@@ -86,6 +91,16 @@ function wwApproach(vel, target, rate, dt) {
   if (!Number.isFinite(vel)) return 0;
   if (!Number.isFinite(target) || !(dt > 0) || !(rate > 0)) return vel;
   return vel + (target - vel) * (1 - Math.exp(-rate * dt));
+}
+
+// Same closed form as wwApproach, but the shortest signed turn (±π).
+function wwApproachAng(cur, target, rate, dt) {
+  if (!Number.isFinite(cur)) cur = 0;
+  if (!Number.isFinite(target) || !(dt > 0) || !(rate > 0)) return cur;
+  let d = target - cur;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return cur + d * (1 - Math.exp(-rate * dt));
 }
 
 // Dive metres. Down wins if both are held. Same rates as the old Q / Space branch.

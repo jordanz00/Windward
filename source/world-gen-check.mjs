@@ -167,6 +167,7 @@ const id = sc.proto([ctx.makePalm(3, 0), ctx.makePalm(3, 1)], 10.5, [95, 240], [
 sc.add(id, 12, 1.5, -8, 0.4, 1.1, [1, 0.9, 0.8], 1, 0.7, 0.5);
 sc.add(id, 400, 2, 400, 0, 1, null, 1);
 sc.finish();
+check('Scatter allocates lodHold for hysteresis', sc.lodHold && sc.lodHold.length === 2);
 const out = new Float32Array(64 * 12);
 const draws = sc.collect(out, 0, null, 12, 2, -8, 80, 0, []);
 check('one near palm draws, the far one does not', draws.end === 1 && draws.length === 5 && draws[0] === 0 && draws[1] === 70158 && draws[4] === 1);
@@ -174,6 +175,17 @@ const want = [12, 1.5, -8, 0.4, 1.1, 1, 0, 0.7, 1, 0.9, 0.8, 0.5];
 let instOk = true;
 for (let i = 0; i < want.length; i++) if (Math.abs(out[i] - want[i]) > 1e-5) instOk = false;
 check('the drawn instance is the near palm', instOk);
+// Frustum + fade path: sticky LOD should retain fine mesh when eye oscillates near a cut.
+sc.pxw = 0.0008;
+sc.fade = true;
+const vpId = new Float32Array(16);
+// Identity-ish clip matrix so near palm stays in frustum (cw≈1, cxi≈0, cv≈0).
+vpId[0] = 1; vpId[5] = 1; vpId[10] = 1; vpId[15] = 1;
+const out2 = new Float32Array(128 * 12);
+sc.collect(out2, 0, vpId, 12, 2, -8, 200, 0, []);
+const holdA = sc.lodHold[0];
+sc.collect(out2, 0, vpId, 12.2, 2, -8.15, 200, 0, []);
+check('lodHold sticky across small eye move', sc.lodHold[0] === holdA);
 
 let ph = 0xcbf29ce484222325n;
 const prime = 0x100000001b3n;

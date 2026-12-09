@@ -12,8 +12,9 @@ vm.createContext(ctx);
 vm.runInContext(readFileSync(new URL('./explore.js', import.meta.url), 'utf8'), ctx);
 
 const {
-  wwTouchZone, wwStick, wwLookDelta, wwTouchSample, wwWish, wwApproach, wwDive, wwLane,
+  wwTouchZone, wwStick, wwLookDelta, wwTouchSample, wwWish, wwApproach, wwApproachAng, wwDive, wwLane,
 } = ctx;
+const exploreSrc = readFileSync(new URL('./explore.js', import.meta.url), 'utf8');
 
 let failed = 0;
 function check(name, cond, detail) {
@@ -29,6 +30,7 @@ const css = readFileSync(new URL('./ui.css', import.meta.url), 'utf8');
 const build = readFileSync(new URL('./build.mjs', import.meta.url), 'utf8');
 
 check('app uses the shared wish', app.includes('wwWish(') && app.includes('wwTouchSample(') && app.includes('wwDive(') && app.includes('wwApproach('));
+check('app eases look and view eye', app.includes('wwApproachAng(') && app.includes('WW_LOOK_SMOOTH') && app.includes('WW_MOVE_SMOOTH') && app.includes('snapCamFeel('));
 check('a touch no longer walks by itself', !app.includes('touchN >= 1') && !app.includes('touchN >= 2'));
 check('phone look is not the old 1.4 pixel scale', !app.includes('touchLY) * 1.4'));
 check('stylesheet has a 44px target', css.includes('min-height: 44px') && css.includes('touch-action: manipulation'));
@@ -127,6 +129,13 @@ check('swim reaches 63% on the closed-form frame', Math.abs(swim.ms - swim.close
 check('fly reaches 63% on the closed-form frame', Math.abs(fly.ms - fly.closed) <= 1000 / 60 + 1e-6, JSON.stringify(fly));
 check('the stick itself adds no lag', wwStick(0, -72).z === 1 && wwApproach(0, 1, 11, 0) === 0);
 check('a bad approach does not invent speed', wwApproach(NaN, 1, 11, 0.016) === 0 && wwApproach(0.2, 1, 0, 0.016) === 0.2);
+check('look and move smooth rates are set', /WW_LOOK_SMOOTH\s*=\s*18/.test(exploreSrc) && /WW_MOVE_SMOOTH\s*=\s*14/.test(exploreSrc));
+check('yaw approach helper is exported', typeof wwApproachAng === 'function');
+const turn = wwApproachAng(0, Math.PI * 0.5, 18, 1 / 18);
+check('yaw approach reaches ~63% in 1/rate s', Math.abs(turn - Math.PI * 0.5 * (1 - Math.exp(-1))) < 1e-12);
+// From +3 toward -3 the short arc is +0.28 rad, not −6.
+const wrap = wwApproachAng(3, -3, 18, 1 / 60);
+check('yaw approach takes the short turn', wrap > 3 && wrap < 3.3);
 
 // Dive rates, including the cap and the shallow relax.
 check('dive down 0.5s from rest', Math.abs(wwDive(0, 0.5, true, false) - 0.8) < 1e-12);

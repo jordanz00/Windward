@@ -32,6 +32,7 @@ var goShot = function (i) {
     mode = 2;
     velX = velY = velZ = 0;
     present.y = present.pitch = present.roll = 0;
+    if (typeof snapCamFeel === 'function') snapCamFeel();
   }
   // Pose lands now. Exposure and the underwater fade jump on the next frame.
   // Rebuild the sky only when the eye changes height, so a level snap does not hitch.

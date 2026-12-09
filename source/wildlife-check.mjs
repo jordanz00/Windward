@@ -22,6 +22,7 @@ const {
   wwWrapAngle, wwSteer3D, wwInFrustum, wwBuildDraws, wwRegisterSpecies,
   wwSimBand, wwSimScale, wwFlockStep, wwFlockStats, wwWeatherDrop,
   wwTreePerch, wwBeachFoot, wwTakeoffClear, wwBedClear, wwSchoolBedCy,
+  wwBreachPeak, wwBreachBallistic,
 } = ctx;
 
 // 1. Angle wrapping
@@ -218,6 +219,27 @@ check('gust above 8 shelters non-sea', wwWeatherDrop(0, 15, 'coast') === 1);
   check('school bed lifts deep free-swim off rock', deep > -2.9 && deep <= -0.5, `cy=${deep}`);
   // Never ratchet hy: helper returns cy only; call sites must not rewrite hy.
   check('school bed does not imply hy rewrite', wwSchoolBedCy(-0.5, -0.85, -0.85, 0.1, 1.15, 0, -0.5) === -0.5);
+  // Cetacean role keeps a near-surface home ceiling (−0.35) without ratcheting hy.
+  const cet = wwSchoolBedCy(-1.2, -5.0, -5.0, 0.55, 3.4, 6, -1.35);
+  check('school bed cetacean near-surface home', cet <= -0.35 && cet >= -1.35, `cy=${cet}`);
+}
+
+// 9b. Breach ballistics — peak height and surface crossings (mean sea y=0; FFT untouched).
+{
+  check('breach peak 4.9 m/s ~ 1.225 m', Math.abs(wwBreachPeak(4.9, 9.8) - 1.225) < 1e-6);
+  check('breach peak zero launch', wwBreachPeak(0, 9.8) === 0);
+  const st = { x: 0, y: -0.05, z: 0, vx: 3, vy: 5, vz: 0 };
+  let up = false, down = false, maxY = st.y;
+  for (let k = 0; k < 120; k++) {
+    const hit = wwBreachBallistic(st, 0.016, 9.8);
+    if (hit.crossedUp) up = true;
+    if (hit.crossedDown) down = true;
+    if (st.y > maxY) maxY = st.y;
+  }
+  check('breach arc leaves water', up === true);
+  check('breach arc returns', down === true && st.y < 0);
+  check('breach arc peak finite and modest', Number.isFinite(maxY) && maxY > 0.5 && maxY < 2.5, `maxY=${maxY}`);
+  check('breach state stays finite', Number.isFinite(st.x) && Number.isFinite(st.vy));
 }
 
 // 10. Fish cull and draw packing stay equivalent to the inlined loops.
