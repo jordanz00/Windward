@@ -25,7 +25,8 @@
     "forest": { "description": "Natural Systems forest eye-checks (Phase 1 harness / Phase 2 grading)", "ids": ["NS-F01", "NS-F02", "NS-F03", "NS-F04"] },
     "seafloor": { "description": "Natural Systems seafloor / dive eye-checks (Phase 1 harness / Phase 3 grading)", "ids": ["NS-S01", "NS-S02", "NS-S03", "NS-S04", "NS-S05", "NS-S06"] },
     "natural": { "description": "Forest + seafloor Natural Systems set", "ids": ["NS-F01", "NS-F02", "NS-F03", "NS-F04", "NS-S01", "NS-S02", "NS-S03", "NS-S04", "NS-S05", "NS-S06"] },
-    "dolphins": { "description": "Procedural spinner dolphins — swim + breach evidence (SwiftShader UNVERIFIED)", "ids": ["NS-D01", "NS-D02", "NS-D03"] }
+    "dolphins": { "description": "Procedural spinner dolphins — swim + breach evidence (SwiftShader UNVERIFIED)", "ids": ["NS-D01", "NS-D02", "NS-D03"] },
+    "ferns": { "description": "Long Abyssal Garden–look underwater ferns (SwiftShader UNVERIFIED)", "ids": ["NS-U01", "NS-U02", "NS-U03"] }
   },
   "shots": [
     {
@@ -230,6 +231,45 @@
       },
       "eye": "Reentry toward the surface plane with splash queue; deterministic seeded timers",
       "residuals": ["dolphin-return"]
+    },
+    {
+      "id": "NS-U01",
+      "suite": "ferns",
+      "subject": "Abyssal fern grove — outer reef shelf",
+      "vr": null,
+      "phaseGrade": 1,
+      "framing": {
+        "at": "228,12,25,-18,-2.6",
+        "extra": { "calm": "", "no": "cloud,shoresim,drops", "t": "2.5" }
+      },
+      "eye": "Long arched fern fronds with paired pinnae on mid shelf; FFT ocean preserved",
+      "residuals": ["uw-fern-grove"]
+    },
+    {
+      "id": "NS-U02",
+      "suite": "ferns",
+      "subject": "Abyssal fern close — Places coral garden",
+      "vr": null,
+      "phaseGrade": 1,
+      "framing": {
+        "at": "235,18,-150,-8,-3.8",
+        "extra": { "calm": "", "no": "cloud,shoresim,drops", "t": "2.0" }
+      },
+      "eye": "Ferns mixed into reef-edge translucent veg near shot 6 anchors",
+      "residuals": ["uw-fern-reef"]
+    },
+    {
+      "id": "NS-U03",
+      "suite": "ferns",
+      "subject": "Abyssal fern basin lip",
+      "vr": null,
+      "phaseGrade": 1,
+      "framing": {
+        "at": "240,22,-120,-15,-2.9",
+        "extra": { "calm": "", "no": "cloud,shoresim,drops", "t": "3.0" }
+      },
+      "eye": "Tall teal/violet fern stands looking across reef-shelf grove",
+      "residuals": ["uw-fern-basin"]
     }
   ]
 }

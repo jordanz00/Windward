@@ -4,10 +4,10 @@ const PRESETS = {
   // Pixel budget only (scale, dpr, maxPx). Density counts stay the scene. High stops at 1080p
   // so a retina laptop does not open above the frame the M1-class window can hold.
   // Forest understory budgets raised so BB-02/03 read dense floor + mid-layer (Crytek P0 RETURN).
-  // Capture path uses q=low — keep forest/understory counts high enough that BB-02/03 read dense.
-  low:  { name: 'low',  hres: 384, span: 560, terrain: 240, textent: 548, water: 200, shore: 320, breaker: [64, 8],  grass: 5600, weed: 520, palms: 96,  broad: 160, forest: 980,  rocks: 40, vines: 320, moss: 560, stacks: 6,  birds: 6,  fish: 0.6, reef: 26, seagrass: 760,  shadow: 4, clouds: 1, sky: [1536, 384, 16, 256], drops: 5000, refl: 1, scale: 0.85, dpr: 1,    maxPx: 1100000 },
-  med:  { name: 'med',  hres: 512, span: 560, terrain: 210, textent: 552, water: 248, shore: 384, breaker: [96, 10], grass: 9999, weed: 1400, palms: 160, broad: 220, forest: 1700, rocks: 70, vines: 520, moss: 900, stacks: 9,  birds: 9,  fish: 1,   reef: 40, seagrass: 1720, shadow: 6, clouds: 2, sky: [2048, 512, 16, 384], drops: 9000, refl: 1, scale: 0.9,  dpr: 1.1,  maxPx: 1500000 },
-  high: { name: 'high', hres: 640, span: 560, terrain: 300, textent: 556, water: 288, shore: 448, breaker: [128, 12], grass: 9999, weed: 2200, palms: 220, broad: 280, forest: 2400, rocks: 100, vines: 720, moss: 1300, stacks: 12, birds: 14, fish: 1.5, reef: 56, seagrass: 2800, shadow: 10, clouds: 3, sky: [2560, 640, 32, 512], drops: 14000, refl: 1, scale: 1,   dpr: 1.25, maxPx: 2073600 }
+  // Hostile image RETURN: BB stills must read unmistakable canopy + living floor at q=low.
+  low:  { name: 'low',  hres: 384, span: 560, terrain: 240, textent: 548, water: 200, shore: 320, breaker: [64, 8],  grass: 7200, weed: 720, palms: 120, broad: 220, forest: 1300, rocks: 40, vines: 420, moss: 780, stacks: 6,  birds: 6,  fish: 0.6, reef: 26, seagrass: 760,  shadow: 4, clouds: 1, sky: [1536, 384, 16, 256], drops: 5000, refl: 1, scale: 0.85, dpr: 1,    maxPx: 1100000 },
+  med:  { name: 'med',  hres: 512, span: 560, terrain: 210, textent: 552, water: 248, shore: 384, breaker: [96, 10], grass: 9999, weed: 1600, palms: 180, broad: 260, forest: 2000, rocks: 70, vines: 600, moss: 1100, stacks: 9,  birds: 9,  fish: 1,   reef: 40, seagrass: 1720, shadow: 6, clouds: 2, sky: [2048, 512, 16, 384], drops: 9000, refl: 1, scale: 0.9,  dpr: 1.1,  maxPx: 1500000 },
+  high: { name: 'high', hres: 640, span: 560, terrain: 300, textent: 556, water: 288, shore: 448, breaker: [128, 12], grass: 9999, weed: 2400, palms: 240, broad: 320, forest: 2800, rocks: 100, vines: 800, moss: 1500, stacks: 12, birds: 14, fish: 1.5, reef: 56, seagrass: 2800, shadow: 10, clouds: 3, sky: [2560, 640, 32, 512], drops: 14000, refl: 1, scale: 1,   dpr: 1.25, maxPx: 2073600 }
 };
 
 const WAVES = [
@@ -266,15 +266,49 @@ function seaFloorRockProcCPU(x, z) {
   rock += (n2xz(wx * 0.26 + 6.1, wz * 0.24 + 3.8) - 0.5) * 0.85;
   rock += (n2xz(wx * 0.38 + 0.7, wz * 0.35 + 4.4) - 0.5) * 0.55;
   rock += (n2xz(wx * 0.47 + 3.9, wz * 0.44 + 1.2) - 0.5) * 0.35;
+  const sx = wx + (n2xz(wx * 0.011 + 12.4, wz * 0.011 + 3.1) - 0.5) * 14;
+  const sz = wz + (n2xz(wx * 0.013 + 0.8, wz * 0.013 + 9.7) - 0.5) * 14;
+  const fault = 1 - Math.abs(n2xz(sx * 0.017 + sz * 0.004 + 5.5, sz * 0.019 - sx * 0.003 + 2.1) * 2 - 1);
+  rock += (fault * fault - 0.45) * 1.85;
+  const block = 1 - Math.abs(n2xz(sx * 0.038 + 7.2, sz * 0.041 + 1.6) * 2 - 1);
+  rock += (block * block - 0.5) * 1.35;
+  rock += (n2xz(wx * 0.58 + 2.8, wz * 0.55 + 6.1) - 0.5) * 0.28;
+  rock += (n2xz(wx * 0.71 + 4.1, wz * 0.68 + 0.3) - 0.5) * 0.18;
+  rock += (n2xz(x * 0.0018 + 15.0, z * 0.0018 + 4.0) - 0.5) * 1.4;
   return rock;
+}
+function seaFloorSedimentProcCPU(x, z) {
+  if (typeof seaFloorSediment === 'function') return seaFloorSediment(x, z);
+  const wx = x + (n2xz(x * 0.0028 + 11.2, z * 0.0028 + 4.6) - 0.5) * 40;
+  const wz = z + (n2xz(x * 0.0031 + 2.9, z * 0.0031 + 8.1) - 0.5) * 40;
+  const basin = n2xz(wx * 0.0045 + 1.1, wz * 0.0045 + 3.7);
+  const basin2 = n2xz(wx * 0.009 + 6.4, wz * 0.0085 + 0.5);
+  const pocket = n2xz(wx * 0.022 + 3.8, wz * 0.02 + 9.2);
+  const u = Math.max(0, Math.min(1, (basin * 0.55 + basin2 * 0.30 + pocket * 0.15 - 0.40) / 0.26));
+  return u * u * (3 - 2 * u);
+}
+function seaFloorSandRippleProcCPU(x, z) {
+  if (typeof seaFloorSandRipple === 'function') return seaFloorSandRipple(x, z);
+  return (n2xz(x * 0.035 + 2.1, z * 0.032 + 4.4) - 0.5) * 0.72
+    + (n2xz(x * 0.08 + 1.7, z * 0.075 + 0.9) - 0.5) * 0.38
+    + (n2xz(x * 0.16 + 5.2, z * 0.15 + 3.1) - 0.5) * 0.18
+    + (n2xz(x * 0.011 + 8.4, z * 0.01 + 1.5) - 0.5) * 0.7
+    + (n2xz(x * 0.0055 + 12.2, z * 0.0052 + 0.7) - 0.5) * 0.5;
+}
+function seaFloorGeologyProcCPU(x, z) {
+  if (typeof seaFloorGeology === 'function') return seaFloorGeology(x, z);
+  const sed = seaFloorSedimentProcCPU(x, z);
+  const rock = seaFloorRockProcCPU(x, z);
+  const sand = seaFloorSandRippleProcCPU(x, z);
+  return rock * (1 - sed * 0.12) + sand * sed;
 }
 function seaBedProcCPU(x, z) {
   const r = Math.hypot(x, z);
-  // Field-like radial continuation (matches coastHeight base + shared rock) so the
+  // Field-like radial continuation (matches coastHeight base + shared geology) so the
   // SPAN skirt blend is continuous — closes the old ~7–10 m rim cliff.
   let fieldLike = -4.2 - Math.max(0, r - 140) * 0.072;
   fieldLike += (n2xz(x * 0.012 + 3, z * 0.012) - 0.5) * 0.55;
-  fieldLike += seaFloorRockProcCPU(x, z);
+  fieldLike += seaFloorGeologyProcCPU(x, z);
   // Far-ocean character beyond the island domain.
   let ocean = -12.5 - r * 0.009 - Math.pow(r * 0.0011, 1.35) * 6;
   ocean += (n2xz(x * 0.0014, z * 0.0014) - 0.5) * 14;
@@ -284,7 +318,7 @@ function seaBedProcCPU(x, z) {
   ocean += (n2xz(x * 0.085, z * 0.085) - 0.5) * 0.28;
   const mound = Math.max(0, Math.min(1, (n2xz(x * 0.0042 + 11, z * 0.0042 + 3) - 0.72) / 0.2));
   ocean += mound * mound * 4.5;
-  ocean += seaFloorRockProcCPU(x, z);
+  ocean += seaFloorGeologyProcCPU(x, z);
   ocean = Math.min(ocean, -1.8);
   // 0 at SPAN (560), 1 by ~1100 m — prefer fieldLike across the blend, ocean farther out.
   const t = Math.max(0, Math.min(1, (r - 560) / 540));
@@ -1907,8 +1941,8 @@ async function main() {
     // Close palms keep every leaflet; coarser crowns carry the silhouette far past the beach.
     // Softer LOD handoffs — abrupt mid/far crown swaps read as tree-top flicker.
     // Slightly longer near/mid cuts: continuous screen-space fade owns the handoff.
-    // Wider mid/far cuts + longer dissolve: hostile saw 63%→12% green collapse at ~fwd70–110.
-    const palmIds = [3, 8, 21, 34, 47, 55].map((sd) => scatter.proto([makePalm(sd, 0), makePalm(sd, 1), makePalm(sd, 2)], 10.5, [140, 300], [100, 250]));
+    // Push mid cuts farther so mid/near dolly keeps fine crowns (hostile collapseSuspect at fwd85→70).
+    const palmIds = [3, 8, 21, 34, 47, 55].map((sd) => scatter.proto([makePalm(sd, 0), makePalm(sd, 1), makePalm(sd, 2)], 10.5, [170, 340], [120, 280]));
     // A palm leans the way the ground falls, toward the open light over the water.
     const leanYaw = (x, z) => {
       const gx = fieldSample(world, x + 3, z) - fieldSample(world, x - 3, z), gz = fieldSample(world, x, z + 3) - fieldSample(world, x, z - 3);
@@ -1920,8 +1954,8 @@ async function main() {
     const broadIds = [2, 15, 28, 36, 41].map((sd) => scatter.proto([makeBroad(sd, 0), makeBroad(sd, 1)], 2.8, [58]));
     let palms = 0, broads = 0, shrubs = 0, rocks = 0, stacks = 0, ferns = 0, canopies = 0;
     const palmSites = [];
-    const fernBudget = Math.max(48, (q.broad * 1.55) | 0);
-    const canopyBudget = Math.max(16, (q.broad * 0.55) | 0);
+    const fernBudget = Math.max(72, (q.broad * 1.85) | 0);
+    const canopyBudget = Math.max(24, (q.broad * 0.7) | 0);
     const clearR = 9;
     // Overlook cabin pad (northern headland). Keep clear of trunks so the shell is enterable.
     // Coords match source/overlook-cabin.js (__wwOverlookCabinSite).
@@ -1934,7 +1968,7 @@ async function main() {
     const rowInZ = shore ? -shore.fz : -sdz;
     const rowSideX = shore ? -shore.fz : sideX;
     const rowSideZ = shore ? shore.fx : sideZ;
-    const shrubBudget = Math.max(40, (q.broad * 1.15) | 0);
+    const shrubBudget = Math.max(56, (q.broad * 1.35) | 0);
     // Habitat helpers: moist hollows, forest shade, coastal exposure.
     const moistAt = (x, z, h) => smooth01(0.2, 2.2, h) * (1 - smooth01(0.2, 0.7, fieldSlope(world, x, z))) * (0.45 + 0.55 * vnoise(x * 0.02 + 3, z * 0.02));
     const plantSoft = () => 0.65 + rnd() * 0.7;
@@ -2046,7 +2080,7 @@ async function main() {
       59, 11, 35, 41, 65
     ];
     // Forest trees: longer mid cut so canopy LOD eases under hysteresis + ordered dissolve.
-    const treeIds = treeSeeds.map((sd) => scatter.proto([makeTree(sd, 0), makeTree(sd, 1), makeTree(sd, 2)], 7.5, [95, 220], [55, 165]));
+    const treeIds = treeSeeds.map((sd) => scatter.proto([makeTree(sd, 0), makeTree(sd, 1), makeTree(sd, 2)], 7.5, [120, 260], [70, 190]));
     let trees = 0;
     const treeSites = [];
     const treeWindIx = [];
@@ -2170,11 +2204,11 @@ async function main() {
       // Gaps: keep clearings, but denser mid-canopy (hostile RETURN: sparse clone army).
       const gapField = vnoise(x * 0.018 + 7, z * 0.018);
       const clearField = vnoise(x * 0.045 + 2, z * 0.045);
-      // Hostile: denser mid-canopy — keep clearings but reject fewer candidates.
-      if (fm < 0.12 + rnd() * 0.28) continue;
-      if (clearField < 0.18 && rnd() < 0.42) continue;
-      if (gapField < 0.14 && rnd() < 0.28) continue;
-      if (vnoise(x * 0.012 + 5, z * 0.012) < 0.2 && rnd() < 0.22) continue;
+      // Hostile image RETURN: pack the mid-canopy harder; clearings stay rare.
+      if (fm < 0.08 + rnd() * 0.2) continue;
+      if (clearField < 0.14 && rnd() < 0.28) continue;
+      if (gapField < 0.1 && rnd() < 0.18) continue;
+      if (vnoise(x * 0.012 + 5, z * 0.012) < 0.15 && rnd() < 0.14) continue;
       const inland = smooth01(3, 14, h);
       // Age ecology: open/gap → young; mid canopy → mature; deep inland shade → veteran.
       let wantAge = 1;
@@ -2505,16 +2539,16 @@ async function main() {
         }
         gapN++;
       }
-      // Hostile RETURN: bare floor under canopy — pack ferns/shrubs/moss into high forestMask.
-      const floorBudget = Math.max(160, (q.moss * 1.2 + q.broad * 1.6) | 0);
+      // Hostile: BB-03 greenShare ~0.10 — flood forestMask floor with ferns/shrubs/moss.
+      const floorBudget = Math.max(260, (q.moss * 1.55 + q.broad * 2.1) | 0);
       let floorN = 0;
-      for (let i = 0; i < floorBudget * 80 && floorN < floorBudget; i++) {
+      for (let i = 0; i < floorBudget * 90 && floorN < floorBudget; i++) {
         const x = (og() - 0.5) * 400, z = (og() - 0.5) * 340;
         if (nearCabin(x, z)) continue;
         const h = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
-        if (h < 1.1 || h > 22 || sl > 0.6) continue;
+        if (h < 1.0 || h > 24 || sl > 0.65) continue;
         const fm = forestMask(x, z, h, sl);
-        if (fm < 0.12) continue;
+        if (fm < 0.08) continue;
         const roll = og();
         if (roll < 0.42) {
           const fsc = 0.95 + og() * 1.35, fsy = 0.5 + og() * 0.55;

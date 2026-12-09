@@ -442,14 +442,51 @@ fn seaFloorRockProc(xz: vec2<f32>) -> f32 {
   rock += (n2(w * 0.26 + vec2<f32>(6.1, 3.8)) - 0.5) * 0.85;
   rock += (n2(w * 0.38 + vec2<f32>(0.7, 4.4)) - 0.5) * 0.55;
   rock += (n2(w * 0.47 + vec2<f32>(3.9, 1.2)) - 0.5) * 0.35;
+  // Secondary warp — fault scarps + block shelves + soft grit + province tilt.
+  let s = w + vec2<f32>(
+    (n2(w * 0.011 + vec2<f32>(12.4, 3.1)) - 0.5) * 14.0,
+    (n2(w * 0.013 + vec2<f32>(0.8, 9.7)) - 0.5) * 14.0
+  );
+  let fault = 1.0 - abs(n2(vec2<f32>(s.x * 0.017 + s.y * 0.004 + 5.5, s.y * 0.019 - s.x * 0.003 + 2.1)) * 2.0 - 1.0);
+  rock += (fault * fault - 0.45) * 1.85;
+  let block = 1.0 - abs(n2(vec2<f32>(s.x * 0.038 + 7.2, s.y * 0.041 + 1.6)) * 2.0 - 1.0);
+  rock += (block * block - 0.5) * 1.35;
+  rock += (n2(vec2<f32>(w.x * 0.58 + 2.8, w.y * 0.55 + 6.1)) - 0.5) * 0.28;
+  rock += (n2(vec2<f32>(w.x * 0.71 + 4.1, w.y * 0.68 + 0.3)) - 0.5) * 0.18;
+  rock += (n2(xz * 0.0018 + vec2<f32>(15.0, 4.0)) - 0.5) * 1.4;
   return rock;
+}
+// Mirrors island.js seaFloorSediment / seaFloorSandRipple / seaFloorGeology.
+fn seaFloorSedimentProc(xz: vec2<f32>) -> f32 {
+  let w = xz + vec2<f32>(
+    (n2(xz * 0.0028 + vec2<f32>(11.2, 4.6)) - 0.5) * 40.0,
+    (n2(xz * 0.0031 + vec2<f32>(2.9, 8.1)) - 0.5) * 40.0
+  );
+  let basin = n2(w * 0.0045 + vec2<f32>(1.1, 3.7));
+  let basin2 = n2(vec2<f32>(w.x * 0.009 + 6.4, w.y * 0.0085 + 0.5));
+  let pocket = n2(vec2<f32>(w.x * 0.022 + 3.8, w.y * 0.02 + 9.2));
+  return smoothstep(0.40, 0.66, basin * 0.55 + basin2 * 0.30 + pocket * 0.15);
+}
+fn seaFloorSandRippleProc(xz: vec2<f32>) -> f32 {
+  let a = (n2(xz * 0.035 + vec2<f32>(2.1, 4.4)) - 0.5) * 0.72;
+  let b = (n2(vec2<f32>(xz.x * 0.08 + 1.7, xz.y * 0.075 + 0.9)) - 0.5) * 0.38;
+  let c = (n2(vec2<f32>(xz.x * 0.16 + 5.2, xz.y * 0.15 + 3.1)) - 0.5) * 0.18;
+  let d = (n2(vec2<f32>(xz.x * 0.011 + 8.4, xz.y * 0.01 + 1.5)) - 0.5) * 0.7;
+  let e = (n2(vec2<f32>(xz.x * 0.0055 + 12.2, xz.y * 0.0052 + 0.7)) - 0.5) * 0.5;
+  return a + b + c + d + e;
+}
+fn seaFloorGeologyProc(xz: vec2<f32>) -> f32 {
+  let sed = seaFloorSedimentProc(xz);
+  let rock = seaFloorRockProc(xz);
+  let sand = seaFloorSandRippleProc(xz);
+  return rock * (1.0 - sed * 0.12) + sand * sed;
 }
 fn seaBedProc(xz: vec2<f32>) -> f32 {
   let r = length(xz);
-  // Field-like radial continuation (matches coastHeight base + shared rock) at SPAN.
+  // Field-like radial continuation (matches coastHeight base + shared geology) at SPAN.
   var fieldLike = -4.2 - max(0.0, r - 140.0) * 0.072;
   fieldLike += (n2(xz * 0.012 + vec2<f32>(3.0, 0.0)) - 0.5) * 0.55;
-  fieldLike += seaFloorRockProc(xz);
+  fieldLike += seaFloorGeologyProc(xz);
   var ocean = -12.5 - r * 0.009 - pow(r * 0.0011, 1.35) * 6.0;
   ocean += (n2(xz * 0.0014) - 0.5) * 14.0;
   ocean += (n2(xz * 0.0038 + vec2<f32>(7.2, 1.1)) - 0.5) * 7.0;
@@ -458,7 +495,7 @@ fn seaBedProc(xz: vec2<f32>) -> f32 {
   ocean += (n2(xz * 0.085) - 0.5) * 0.28;
   let mound = smoothstep(0.72, 0.92, n2(xz * 0.0042 + vec2<f32>(11.0, 3.0)));
   ocean += mound * mound * 4.5;
-  ocean += seaFloorRockProc(xz);
+  ocean += seaFloorGeologyProc(xz);
   ocean = min(ocean, -1.8);
   let toOcean = smoothstep(560.0, 1100.0, r);
   return mix(fieldLike, ocean, toOcean);
@@ -729,13 +766,14 @@ fn evalBRDF(
   let backLit = max(-nl, 0.0);
   let viewThru = sat(dot(V, L));
   // Peak when light is behind the leaf relative to the eye (true transmission lobe).
-  // Stronger transmission so backlit stills read as glow-through, not opaque cards.
-  let lobe = backLit * viewThru * viewThru * (0.55 + 0.45 * viewThru);
-  let trans = lobe * thick * leaf * (0.95 + 0.7 * edge);
-  col += alb * vec3<f32>(0.32, 1.35, 0.28) * sunR * trans * mix(0.85, 1.45, sh);
+  // Hostile: prior SSS still read as dark slab — push lobe + warm fill so transmission is unmistakable.
+  let lobe = backLit * viewThru * viewThru * (0.45 + 0.55 * viewThru);
+  let trans = lobe * thick * leaf * (1.15 + 0.85 * edge);
+  col += alb * vec3<f32>(0.45, 1.55, 0.32) * sunR * trans * mix(1.0, 1.65, sh);
+  col += alb * vec3<f32>(0.55, 0.95, 0.22) * sunR * lobe * leaf * 0.35;
   // Vein / structure leak on the lit face — keeps SSS from reading as a flat wax coat.
-  let leak = edge * edge * leafK * max(nl, 0.0) * 0.22;
-  col += alb * vec3<f32>(0.42, 1.05, 0.34) * sunR * leak * sh;
+  let leak = edge * edge * leafK * max(nl, 0.0) * 0.32;
+  col += alb * vec3<f32>(0.48, 1.12, 0.36) * sunR * leak * sh;
   return col;
 }
 
@@ -1484,14 +1522,15 @@ fn meshPlaceLean(in: MeshIn) -> vec3<f32> {
   let hPlant = max(w.y - in.i0.y, 0.0);
   let hNorm = sat(hPlant / max(in.i1.x * 7.5, 1.2));
   // Main bending: height-scaled whole-plant lean; trunk base stays stiffer.
-  var along = L.x * mix(0.28, 1.75, hNorm * hNorm);
-  var across = L.y * mix(0.28, 1.75, hNorm * hNorm);
+  // Hostile: wind MAD ~2 was noise — amplify main vs leaf separation on tape.
+  var along = L.x * mix(0.4, 2.4, hNorm * hNorm);
+  var across = L.y * mix(0.4, 2.4, hNorm * hNorm);
   if (k == 1) { along *= 0.38; across *= 0.38; }
   let sw = in.c.w * select(0.55, 1.0, k == 2 || k == 3);
   var out = w + plantShift(vec2<f32>(along, across), sw);
   // Bough scale: secondary lean from branch offset phase (not a second wind clock).
   let boughPh = boughAt(out.xz - in.i0.xz);
-  let boughAmp = select(0.45, 1.15, k == 2 || k == 3) * hNorm * L.z * 0.018 * in.i1.w;
+  let boughAmp = select(0.65, 1.55, k == 2 || k == 3) * hNorm * L.z * 0.028 * in.i1.w;
   out += plantShift(vec2<f32>(sin(boughPh + L.w), cos(boughPh * 0.81 + L.w)), boughAmp * sw);
   if (k == 2 || k == 3 || (k == 0 && in.c.w > 0.05)) {
     // Detail bending: edge stiffness (rim), per-leaf phase (i2.w), leaf stiffness (soft).
@@ -1500,10 +1539,10 @@ fn meshPlaceLean(in: MeshIn) -> vec3<f32> {
     let leafPhase = fract(in.i2.w * 3.7 + in.uv.y * 2.05 + L.w * 1.1);
     let leafStiff = mix(0.4, 1.2, sat(in.i1.w));
     let h = min(hPlant, 4.5) * (0.35 + 0.65 * sat(in.c.w * 6.0));
-    let tw = tipSway(in.i0.xz + vec2<f32>(L.w * 3.1, L.w * 1.7), h) * 1.25 * tipK;
+    let tw = tipSway(in.i0.xz + vec2<f32>(L.w * 3.1, L.w * 1.7), h) * 1.7 * tipK;
     // Edge chatter along wind-lateral (1 - edgeStiff); body bob along Y (1 - leafStiff).
-    let edgeAmp = (1.0 - edgeStiff) * L.z * 0.018 * tipK * tipK;
-    let bodyAmp = (1.0 - sat(leafStiff * 0.55)) * L.z * 0.012 * tipK;
+    let edgeAmp = (1.0 - edgeStiff) * L.z * 0.028 * tipK * tipK;
+    let bodyAmp = (1.0 - sat(leafStiff * 0.55)) * L.z * 0.018 * tipK;
     let edgeWave = sin(F.time * (1.6 + leafPhase) + leafPhase * 6.28);
     let bodyWave = sin(F.time * (1.05 + leafPhase * 0.7) + boughPh);
     let lat = normalize(vec2<f32>(-F.wind.y, F.wind.x) + vec2<f32>(1e-4, 0.0));
@@ -1535,8 +1574,8 @@ fn meshPlace(in: MeshIn) -> vec3<f32> {
   let hPlant = max(w.y - in.i0.y, 0.0);
   let hNorm = sat(hPlant / max(in.i1.x * 7.5, 1.2));
   // Main bending — height-scaled trunk/plant lean (Ch16). Visible vs leaf detail on tape.
-  var along = L.x * mix(0.28, 1.75, hNorm * hNorm);
-  var across = L.y * mix(0.28, 1.75, hNorm * hNorm);
+  var along = L.x * mix(0.4, 2.4, hNorm * hNorm);
+  var across = L.y * mix(0.4, 2.4, hNorm * hNorm);
   if (k == 1) { along *= 0.38; across *= 0.38; }
   // Bough secondary on shared wind phase (not a private clock).
   let boughPh = boughAt(off);

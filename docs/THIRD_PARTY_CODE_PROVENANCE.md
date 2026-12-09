@@ -34,6 +34,7 @@ Independent reimplementations or clearly commented inspiration. **Not** a substi
 | `source/app.js` `dynScale` + `source/scale.js` | Related adaptive resolution | FPS/pace centric; AG persist+GPU-ms band still open |
 | `source/audio.js` UW rush + bubble bursts; `app.js` swim rush | Tagged Abyssal cues | Windward ecological graph otherwise distinct |
 | `source/bench.js` | “Abyssal Garden–style” MIT-inspired bench | Dev tooling |
+| `source/underwater.js` `makeUwVegMesh` species 6 + fern groves | Look **reimplement** (long arched fronds / pinnae; AG type 2–4 palettes) | Windward `uwVeg` scatter + FFT sway; **no** AG leaf strip import / no AG water |
 
 ---
 
@@ -45,7 +46,7 @@ Independent reimplementations or clearly commented inspiration. **Not** a substi
 | `surfaceNets` from `math.js` | **reimplement** owned util if needed — do not paste without NOTICE |
 | `W_WATER` / `caus()` / `W_SURF` water | **reject** — no second water; keep FFT |
 | AG audio pad/chime/whale content | **reject** |
-| AG kelp leaf meshes / world set pieces | **reject** visual clone |
+| AG kelp leaf meshes / world set pieces (verbatim) | **reject** visual clone — fern look is independent reimplement in `underwater.js` |
 | Minified `index.html` blob | **reject** embed |
 
 ---

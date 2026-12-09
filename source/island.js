@@ -64,6 +64,8 @@ function n2Sea(x, z) {
   return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
 }
 // Permanent multi-scale rocky seafloor geology (never a flat/featureless plane).
+// Dynamic provinces + fault scarps; fine grit stays subtle so beds read organic,
+// not harsh noise rubble. Paired with seaFloorSediment / seaFloorSandRipple.
 function seaFloorRock(x, z) {
   const wx = x + (n2Sea(x * 0.0041 + 9.1, z * 0.0041 + 2.7) - 0.5) * 28;
   const wz = z + (n2Sea(x * 0.0037 + 1.4, z * 0.0037 + 6.3) - 0.5) * 28;
@@ -82,6 +84,18 @@ function seaFloorRock(x, z) {
   rock += (n2Sea(wx * 0.26 + 6.1, wz * 0.24 + 3.8) - 0.5) * 0.85;
   rock += (n2Sea(wx * 0.38 + 0.7, wz * 0.35 + 4.4) - 0.5) * 0.55;
   rock += (n2Sea(wx * 0.47 + 3.9, wz * 0.44 + 1.2) - 0.5) * 0.35;
+  // Secondary warp — anisotropic fault scarps + block shelves (anti-cancel vs radial).
+  const sx = wx + (n2Sea(wx * 0.011 + 12.4, wz * 0.011 + 3.1) - 0.5) * 14;
+  const sz = wz + (n2Sea(wx * 0.013 + 0.8, wz * 0.013 + 9.7) - 0.5) * 14;
+  const fault = 1 - Math.abs(n2Sea(sx * 0.017 + sz * 0.004 + 5.5, sz * 0.019 - sx * 0.003 + 2.1) * 2 - 1);
+  rock += (fault * fault - 0.45) * 1.85;
+  const block = 1 - Math.abs(n2Sea(sx * 0.038 + 7.2, sz * 0.041 + 1.6) * 2 - 1);
+  rock += (block * block - 0.5) * 1.35;
+  // Soft grit only — harsh boulder clutter reads as noise rubble underwater.
+  rock += (n2Sea(wx * 0.58 + 2.8, wz * 0.55 + 6.1) - 0.5) * 0.28;
+  rock += (n2Sea(wx * 0.71 + 4.1, wz * 0.68 + 0.3) - 0.5) * 0.18;
+  // Regional province tilt (very low frequency geological character).
+  rock += (n2Sea(x * 0.0018 + 15.0, z * 0.0018 + 4.0) - 0.5) * 1.4;
   return rock;
 }
 
@@ -90,6 +104,38 @@ function ler(a, b, t) { return a + (b - a) * t; }
 function ss(e0, e1, x) {
   const t = sat((x - e0) / (e1 - e0));
   return t * t * (3 - 2 * t);
+}
+
+// Organic sediment province weight in [0,1]: sand/silt basins between rocky shelves.
+// Shared with shaders.js / app.js. Never used alone as a flat plane.
+function seaFloorSediment(x, z) {
+  const wx = x + (n2Sea(x * 0.0028 + 11.2, z * 0.0028 + 4.6) - 0.5) * 40;
+  const wz = z + (n2Sea(x * 0.0031 + 2.9, z * 0.0031 + 8.1) - 0.5) * 40;
+  const basin = n2Sea(wx * 0.0045 + 1.1, wz * 0.0045 + 3.7);
+  const basin2 = n2Sea(wx * 0.009 + 6.4, wz * 0.0085 + 0.5);
+  const pocket = n2Sea(wx * 0.022 + 3.8, wz * 0.02 + 9.2);
+  return ss(0.40, 0.66, basin * 0.55 + basin2 * 0.30 + pocket * 0.15);
+}
+
+// Soft sand-bed undulation (dunes / ripples as height). Non-planar by contract.
+function seaFloorSandRipple(x, z) {
+  const a = (n2Sea(x * 0.035 + 2.1, z * 0.032 + 4.4) - 0.5) * 0.72;
+  const b = (n2Sea(x * 0.08 + 1.7, z * 0.075 + 0.9) - 0.5) * 0.38;
+  const c = (n2Sea(x * 0.16 + 5.2, z * 0.15 + 3.1) - 0.5) * 0.18;
+  const d = (n2Sea(x * 0.011 + 8.4, z * 0.01 + 1.5) - 0.5) * 0.7;
+  const e = (n2Sea(x * 0.0055 + 12.2, z * 0.0052 + 0.7) - 0.5) * 0.5;
+  return a + b + c + d + e;
+}
+
+// Combined bed geology: rocky shelves blend into sand/silt basins.
+// Entire underwater world — every depth/distance. Never smooth/flat fallback.
+function seaFloorGeology(x, z) {
+  const sed = seaFloorSediment(x, z);
+  const rock = seaFloorRock(x, z);
+  const sand = seaFloorSandRipple(x, z);
+  // Same rock field + sand ripples (no second mid field that can cancel). Sediment
+  // leans amplitude toward soft undulation while residual rock keeps coverage floors.
+  return rock * (1 - sed * 0.12) + sand * sed;
 }
 function smin(a, b, k) {
   const h = Math.max(k - Math.abs(a - b), 0) / k;
@@ -278,13 +324,19 @@ function coastHeight(x, z) {
   const ancientHollow = Math.exp(-((x - 336) * (x - 336)) / 2400 - ((z + 150) * (z + 150)) / 900);
   bed -= ancientHollow * 0.55;
 
-  // Permanent rocky geology on every submerged sample. Documented lagoon / sand-channel
-  // deposits damp amplitude for softer sediment but never collapse to a smooth plane.
-  // Fade toward the strand; never under the land SDF blend (wet-beach locks stay put).
+  // Permanent geology on every submerged sample: rocky shelves + organic sand/silt basins
+  // with natural transitions (seaFloorGeology). Lagoon / sand-channel deposits bias toward
+  // softer sediment but never collapse to a smooth plane. Fade toward the strand; never
+  // under the land SDF blend (dry high-ground locks stay put).
   const land = sat(mask + isletM);
   const sandDeposit = inLag * 0.52 + channel * 0.32;
   const strandFade = ss(-0.08, -2.4, bed);
-  bed += seaFloorRock(x, z) * (1 - sandDeposit * 0.62) * strandFade * (1 - land);
+  // Geology already blends rock↔sand provinces; authored lagoon/channel only nudges
+  // sediment weight (via sandDeposit lean on ripple) without a second damp that flats beds.
+  const sed = Math.min(1, seaFloorSediment(x, z) + sandDeposit * 0.25);
+  const rock = seaFloorRock(x, z);
+  const sand = seaFloorSandRipple(x, z);
+  bed += (rock * (1 - sed * 0.12) + sand * sed) * strandFade * (1 - land);
 
   // Keep open-sea rock from creating dry land outside the island SDF.
   if (land < 0.02 && bed > -0.22) bed = -0.22 + (bed + 0.22) * 0.12;

@@ -1,6 +1,7 @@
 // Underwater world: spectral-FFT caustics & volumetric god rays, variable procedural seabed,
 // mossy boulder fields & ledges, organic multi-species coral reefs, semi-transparent swaying
-// underwater vegetation with wave-orbital physics, and benthic marine life.
+// underwater vegetation (incl. long Abyssal Garden–look ferns, reimplemented) with wave-orbital
+// physics, and benthic marine life. Preserves Windward FFT ocean — no second water system.
 
 const UW_ROCK = 4, UW_CORAL = 8, UW_LEAF = 2;
 
@@ -218,20 +219,26 @@ fn uwSeabedShade(wp: vec3<f32>, nIn: vec3<f32>, slope: f32, foot: f32, albIn: ve
   let microN = n2(q * 6.8 + vec2<f32>(3.1, 9.4));
   let nearK = sat(1.65 - foot * 16.0);
 
-  // Biome weights driven by depth, slope, and domain-warped substrate noise:
+  // Biome weights driven by depth, slope, and domain-warped substrate noise.
+  // Organic sand/silt basins are first-class (not leftover after rock); rock shelves
+  // and soft sediment transition continuously — no harsh noise-rubble floors.
+  // Sediment province mirrors heightfield seaFloorSediment character (macro basins).
+  let sedProv = smoothstep(0.38, 0.64, (1.0 - macroA) * 0.55 + macroB * 0.25 + midN * 0.20);
+
   // 1) Rock shelves / submarine limestone & basalt ledges (slopes, drop-offs, & patchy reef rock plates)
-  let rockPatch = smoothstep(0.56, 0.78, macroA * 0.68 + macroB * 0.32) * smoothstep(0.65, 2.2, depth);
-  let rockW = sat(smoothstep(0.11, 0.29, slope) * 1.15 + rockPatch * 0.85);
+  let rockPatch = smoothstep(0.58, 0.82, macroA * 0.68 + macroB * 0.32) * smoothstep(0.65, 2.2, depth) * (1.0 - sedProv * 0.72);
+  let rockW = sat(smoothstep(0.13, 0.34, slope) * 1.05 + rockPatch * 0.75) * (1.0 - sedProv * 0.55);
 
-  // 2) Coral rubble & pebble gravel aprons (margins of rock shelves, mid-shallows, reef edges)
-  let gravelBand = smoothstep(0.36, 0.62, macroB * 0.65 + midN * 0.35) * (1.0 - rockW * 0.72);
-  let gravelW = sat(gravelBand * (0.45 + 0.55 * smoothstep(0.04, 0.16, slope) + 0.35 * smoothstep(0.5, 4.0, depth)));
+  // 2) Coral rubble & pebble gravel aprons (margins of rock shelves — thinner, transition only)
+  let gravelBand = smoothstep(0.40, 0.68, macroB * 0.65 + midN * 0.35) * (1.0 - rockW * 0.55) * (1.0 - sedProv * 0.45);
+  let gravelW = sat(gravelBand * (0.32 + 0.48 * smoothstep(0.05, 0.18, slope) + 0.22 * smoothstep(0.5, 4.0, depth)));
 
-  // 3) Fine marine silt (calmer troughs and deeper basins > 2.8m)
-  let siltW = sat(smoothstep(2.2, 8.5, depth) * smoothstep(0.32, 0.70, 1.0 - macroA) * (1.0 - rockW) * (1.0 - gravelW * 0.5));
+  // 3) Fine marine silt (calmer troughs and deeper basins — soft organic beds)
+  let siltW = sat((smoothstep(2.0, 7.5, depth) * 0.85 + sedProv * 0.55)
+    * smoothstep(0.28, 0.72, 1.0 - macroA) * (1.0 - rockW) * (1.0 - gravelW * 0.4));
 
-  // 4) Smooth & rippled coral sand (dominates sunlit channels and beaches)
-  let sandW = sat(1.0 - max(rockW, max(gravelW * 0.85, siltW * 0.85)));
+  // 4) Smooth & rippled coral sand (sunlit channels, beaches, and open sediment basins)
+  let sandW = sat(max(1.0 - max(rockW, max(gravelW * 0.85, siltW * 0.70)), sedProv * 0.85 * (1.0 - rockW)));
 
   // 5) Benthic sea moss / turf algae / crustose coralline algae encrusting rock shelves & cobbles
   let mossPatch = smoothstep(0.38, 0.72, n2(bq * 0.14 + vec2<f32>(17.3, 4.1)) * 0.65 + midN * 0.35);
@@ -406,7 +413,8 @@ fn uwVegSway(baseXZ: vec2<f32>, baseY: f32, heightM: f32, normH: f32, phaseSeed:
 // ---- Semi-transparent Underwater Vegetation Pipeline (depth-tested, no depth write, alpha-blended)
 // Species encoded in in.n.w:
 //   0 = Giant Ribbon Kelp, 1 = Gossamer Sea Lettuce (Ulva), 2 = Feathery Red Algae,
-//   3 = Bushy Rockweed / Sargassum, 4 = Long Seagrass / Eelgrass, 5 = Benthic Sea Moss.
+//   3 = Bushy Rockweed / Sargassum, 4 = Long Seagrass / Eelgrass, 5 = Benthic Sea Moss,
+//   6 = Long Abyssal Ferns (AG-look reimplement: arched rachis + paired pinnae, teal/violet/amber).
 struct UwVegV {
   @builtin(position) clip: vec4<f32>,
   @location(0) world: vec3<f32>,
@@ -508,11 +516,32 @@ struct UwVegV {
     sssTint = vec3<f32>(0.42, 1.16, 0.4);
     alb = mix(alb * 0.82, alb * vec3<f32>(1.08, 1.26, 0.7), v * 0.58);
     alb *= 0.92 + 0.12 * rib;
-  } else {
+  } else if (sp == 5) {
     // Benthic sea moss: soft olive tufts, not a solid cushion.
     baseAlpha = 0.36;
     sssTint = vec3<f32>(0.46, 1.12, 0.36);
     alb *= 0.88 + 0.24 * cellN;
+  } else {
+    // Long Abyssal Ferns (AG-inspired): high translucency, teal→violet iridescence, bright tips.
+    baseAlpha = 0.4;
+    let form = fract(seed * 17.13);
+    if (form < 0.38) {
+      // Teal / cyan frond (AG leaf type 2 palette).
+      sssTint = vec3<f32>(0.45, 1.18, 0.95);
+      alb = mix(alb * vec3<f32>(0.85, 1.05, 1.12), alb * vec3<f32>(1.15, 1.2, 1.05), v * 0.55 + edge * 0.25);
+    } else if (form < 0.72) {
+      // Dark violet-blue iridescent (AG leaf type 3).
+      sssTint = vec3<f32>(0.72, 0.55, 1.25);
+      alb = mix(alb * vec3<f32>(0.9, 0.78, 1.2), alb * vec3<f32>(1.15, 0.7, 1.25), v * 0.5);
+      let ir = 0.5 + 0.5 * cos(6.2832 * (vec3<f32>(0.0, 0.33, 0.67) + (1.0 - sat(dot(n, V))) * 1.1 + seed));
+      alb = mix(alb, alb * 0.55 + ir * vec3<f32>(0.18, 0.14, 0.35), (1.0 - sat(dot(n, V))) * 0.55);
+    } else {
+      // Honey-amber rachis / frond (AG leaf type 4).
+      sssTint = vec3<f32>(1.15, 0.95, 0.42);
+      alb = mix(alb * vec3<f32>(1.05, 0.95, 0.55), alb * vec3<f32>(1.25, 1.1, 0.45), v * 0.48);
+    }
+    alb *= 0.9 + 0.14 * vein + 0.1 * rib;
+    baseAlpha *= mix(1.0, 0.72 + 0.28 * sin(v * 22.0 + seed * 9.0), smoothstep(0.2, 0.9, edge));
   }
 
   // Per-instance opacity variability (species + individual + thicker midrib + gossamer edges/tips)
@@ -814,8 +843,10 @@ function makeRichCoral(type, seed, lod) {
   return m;
 }
 
-// ---- 6 Diverse Semi-Transparent Underwater Vegetation Meshes (species encoded in kind/n.w = 0..5).
+// ---- 7 Diverse Semi-Transparent Underwater Vegetation Meshes (species encoded in kind/n.w = 0..6).
 // Vertex layout: uv.x in [-1, 1] across blade width, uv.y in [0, 1] base->tip, sway in [0, 1].
+// Species 6 reimplements the Abyssal Garden long-fern look (MIT Noniv/abyssal-garden idea adapt —
+// arched translucent fronds with paired pinnae; Windward mesh/scatter/FFT ocean path, no AG import).
 function makeUwVegMesh(species, seed, lod) {
   const rnd = seeded(seed * 89 + species * 37 + 13);
   const m = new Mesh();
@@ -916,7 +947,7 @@ function makeUwVegMesh(species, seed, lod) {
       const c1 = [0.2 * g, 0.6 * g, 0.18 * g];
       addRibbon(Math.cos(a) * rOff, -0.03, Math.sin(a) * rOff, a, h, 0.024 + rnd() * 0.018, 0.005, 0.16 + rnd() * 0.30, segs, c0, c1, 0.12, 1.0);
     }
-  } else {
+  } else if (species === 5) {
     // 5: Benthic Sea Moss Tufts (soft translucent olive-emerald swaying turf cushions on boulders/shelves)
     const tufts = lod === 0 ? 12 : lod === 1 ? 8 : 5;
     const segs = lod === 0 ? 4 : 3;
@@ -928,6 +959,61 @@ function makeUwVegMesh(species, seed, lod) {
       const c0 = [0.08 * g, 0.32 * g, 0.09 * g];
       const c1 = [0.24 * g, 0.56 * g, 0.15 * g];
       addRibbon(Math.cos(a) * rOff, -0.02, Math.sin(a) * rOff, a, h, 0.032 + rnd() * 0.024, 0.01, 0.22 + rnd() * 0.26, segs, c0, c1, 0.18, 0.72);
+    }
+  } else {
+    // 6: Long Abyssal Ferns — AG-look reimplement.
+    // Primary silhouette = AG ribbon-leaf clusters (type 2/3/4 palettes, 1–3.5 m curved strips).
+    // Secondary = arched rachis with paired pinnae so close LOD reads as fern, not kelp.
+    // Forms: 0 teal (type-2), 1 violet-iridescent (type-3), 2 honey-amber (type-4).
+    const form = seed % 3;
+    const segs = lod === 0 ? 10 : lod === 1 ? 7 : 5;
+    const g = 0.95 + rnd() * 0.28;
+    const pal = form === 0
+      ? [[0.08 * g, 0.32 * g, 0.26 * g], [0.18 * g, 0.52 * g, 0.38 * g]]
+      : form === 1
+        ? [[0.06 * g, 0.08 * g, 0.14 * g], [0.16 * g, 0.1 * g, 0.28 * g]]
+        : [[0.36 * g, 0.22 * g, 0.05 * g], [0.55 * g, 0.38 * g, 0.08 * g]];
+    // AG-style long ribbon fronds (ground cluster look) — wide, wavy, translucent.
+    const ribbons = lod === 0 ? 10 : lod === 1 ? 7 : 4;
+    for (let i = 0; i < ribbons; i++) {
+      const a = (i / ribbons) * 6.2832 + (rnd() - 0.5) * 0.55;
+      const r = Math.sqrt(rnd()) * 0.22;
+      const h = (form === 1 ? 1.4 : 1.8) + rnd() * (form === 1 ? 1.6 : 2.2);
+      const w0 = (form === 1 ? 0.1 : 0.14) + rnd() * 0.12;
+      addRibbon(
+        Math.cos(a) * r, -0.03, Math.sin(a) * r, a, h,
+        w0, w0 * 0.12, 0.2 + rnd() * 0.45, segs, pal[0], pal[1], 0.32 + rnd() * 0.18, 1.15
+      );
+    }
+    // Fern crown: fewer tall rachises with paired pinnae (readable at near LOD).
+    const fronds = lod === 0 ? 5 : lod === 1 ? 3 : 2;
+    const H = 2.4 + rnd() * 2.2;
+    for (let f = 0; f < fronds; f++) {
+      const a = (f / fronds) * 6.2832 + rnd() * 0.4;
+      const len = H * (0.7 + rnd() * 0.35);
+      const curl = 0.18 + rnd() * 0.28;
+      const dx = Math.cos(a), dz = Math.sin(a);
+      const sx = -dz, sz = dx;
+      addRibbon(dx * 0.05, -0.03, dz * 0.05, a, len, 0.04, 0.01, curl, segs, pal[0], pal[1], 0.1, 1.05);
+      if (lod > 1) continue;
+      const pins = lod === 0 ? 8 : 5;
+      for (let p = 1; p < pins; p++) {
+        const t = p / pins;
+        const bell = Math.sin(t * Math.PI);
+        const px = dx * (0.08 + t * len * 0.55);
+        const pz = dz * (0.08 + t * len * 0.55);
+        const py = -0.02 + t * len * 0.82 - t * t * len * 0.18;
+        const pinLen = (0.18 + bell * 0.55) * (0.8 + rnd() * 0.4);
+        const pinW0 = 0.035 + bell * 0.04;
+        for (let side = -1; side <= 1; side += 2) {
+          addRibbon(
+            px + sx * side * 0.03, py, pz + sz * side * 0.03,
+            a + side * (1.05 + rnd() * 0.4),
+            pinLen, pinW0, 0.008, 0.1 + rnd() * 0.2, lod === 0 ? 5 : 3,
+            pal[0], pal[1], 0.2, 0.9 + t * 0.2
+          );
+        }
+      }
     }
   }
   return m;
@@ -960,10 +1046,11 @@ function plantUnderwaterWorld(world, scatter, uwVegScatter, reef, q) {
     scatter.proto([0, 1, 2].map((l) => makeRichCoral(tp, 211 + tp * 23 + v * 9, l)), 1.3, [18, 42, 76], [14, 30, 52])
   ));
 
-  // 2) Register translucent underwater vegetation prototypes in `uwVegScatter` (6 species x 2 variants)
-  const vProtos = [0, 1, 2, 3, 4, 5].map((sp) => [0, 1].map((v) => {
-    const maxR = sp === 0 ? 54 : sp === 4 ? 46 : sp === 3 ? 44 : 38;
-    return uwVegScatter.proto([0, 1, 2].map((l) => makeUwVegMesh(sp, 307 + sp * 29 + v * 11, l)), sp === 0 ? 3.0 : 1.4, [16, 32, maxR], [12, 24, maxR * 0.7]);
+  // 2) Register translucent underwater vegetation prototypes in `uwVegScatter` (7 species x 2 variants)
+  const vProtos = [0, 1, 2, 3, 4, 5, 6].map((sp) => [0, 1].map((v) => {
+    const maxR = sp === 0 ? 54 : sp === 6 ? 52 : sp === 4 ? 46 : sp === 3 ? 44 : 38;
+    const proxR = sp === 0 || sp === 6 ? 3.0 : 1.4;
+    return uwVegScatter.proto([0, 1, 2].map((l) => makeUwVegMesh(sp, 307 + sp * 29 + v * 11, l)), proxR, [16, 32, maxR], [12, 24, maxR * 0.7]);
   }));
 
   const pick = (arr) => arr[(rnd() * arr.length) | 0];
@@ -1008,12 +1095,16 @@ function plantUnderwaterWorld(world, scatter, uwVegScatter, reef, q) {
       const a = rnd() * 6.2832, d = 0.45 + rnd() * (rich ? 3.2 : 2.2);
       const x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d, b = bedAt(x, z);
       if (b > -0.52 || b < -15) continue;
-      // Pick rocky/reef translucent species based on depth
+      // Pick rocky/reef translucent species based on depth (incl. long abyssal ferns).
       const rSp = rnd();
-      const sp = (b < -2.4 && rSp < 0.24) ? 0 : (rSp < 0.44 ? 1 : rSp < 0.68 ? 2 : rSp < 0.86 ? 3 : 5);
+      const sp = (b < -2.2 && rSp < 0.2) ? 0
+        : (b < -1.6 && rSp < 0.42) ? 6
+        : (rSp < 0.55 ? 1 : rSp < 0.72 ? 2 : rSp < 0.88 ? 3 : 5);
       const maxH = Math.max(0.35, -b - 0.32);
-      const baseSc = sp === 0 ? Math.min(1.05, maxH / 3.4) * (0.72 + rnd() * 0.45) : (0.78 + rnd() * 0.65);
-      const stiff = sp === 0 ? 0.78 : sp === 1 ? 0.55 : sp === 2 ? 0.65 : sp === 3 ? 0.85 : 0.95;
+      const baseSc = sp === 0 || sp === 6
+        ? Math.min(sp === 6 ? 1.12 : 1.05, maxH / (sp === 6 ? 3.8 : 3.4)) * (0.72 + rnd() * 0.45)
+        : (0.78 + rnd() * 0.65);
+      const stiff = sp === 0 ? 0.78 : sp === 6 ? 0.58 : sp === 1 ? 0.55 : sp === 2 ? 0.65 : sp === 3 ? 0.85 : 0.95;
       uwVegScatter.add(pick(vProtos[sp]), x, b - 0.02, z, rnd() * 6.2832, baseSc, tintVar(1.0, 1.0, 0.98), 0.85 + rnd() * 0.38, stiff, rnd());
     }
   };
@@ -1093,10 +1184,57 @@ function plantUnderwaterWorld(world, scatter, uwVegScatter, reef, q) {
       const avail = Math.max(0.9, -kb - 0.35);
       const sc = Math.min(1.18, avail / 3.3) * (0.72 + rnd() * 0.48);
       uwVegScatter.add(pick(vProtos[0]), kx, kb - 0.04, kz, rnd() * 6.2832, sc, tintVar(0.96, 1.0, 0.94), 0.85 + rnd() * 0.35, 0.68 + rnd() * 0.22, rnd());
-      // Understory rockweed / red algae / sea lettuce beneath the kelp canopy
-      if (rnd() < 0.7) {
-        const sp = rnd() < 0.42 ? 3 : rnd() < 0.72 ? 2 : 1;
-        uwVegScatter.add(pick(vProtos[sp]), kx + (rnd() - 0.5) * 1.1, kb - 0.02, kz + (rnd() - 0.5) * 1.1, rnd() * 6.2832, 0.75 + rnd() * 0.62, tintVar(1.0, 1.0, 0.98), 0.8 + rnd() * 0.4, sp === 1 ? 0.52 : 0.74, rnd());
+      // Understory: long ferns take the AG shelf look; rockweed / red / lettuce fill gaps.
+      if (rnd() < 0.78) {
+        const sp = rnd() < 0.48 ? 6 : rnd() < 0.7 ? 3 : rnd() < 0.88 ? 2 : 1;
+        const maxH = Math.max(0.5, -kb - 0.3);
+        const scU = sp === 6
+          ? Math.min(1.08, maxH / 3.6) * (0.7 + rnd() * 0.45)
+          : (0.75 + rnd() * 0.62);
+        uwVegScatter.add(pick(vProtos[sp]), kx + (rnd() - 0.5) * 1.1, kb - 0.02, kz + (rnd() - 0.5) * 1.1, rnd() * 6.2832, scU, tintVar(1.0, 1.0, 0.98), 0.8 + rnd() * 0.4, sp === 6 ? 0.55 : sp === 1 ? 0.52 : 0.74, rnd());
+      }
+    }
+  }
+
+  // 1b) Long Abyssal Fern groves — AG-style dense frond stands on mid shelves & basin lips.
+  // Seeded near outer-reef camera (shot 6 ~235,-4.5,20) so Places stills show the look.
+  const fernAnchors = [
+    [228, 12], [238, 18], [242, 28], [222, 8], [248, 6],
+    [-48, -72], [8, -78], [62, -30], [-28, 88], [18, 70],
+    [160, -40], [190, 40], [280, -160], [300, -180]
+  ];
+  const nFernGroves = Math.round(42 * Math.min(f, 1.25));
+  for (let g = 0; g < nFernGroves; g++) {
+    let gx, gz;
+    if (g < fernAnchors.length) {
+      const a = fernAnchors[g];
+      gx = a[0] + (rnd() - 0.5) * 14;
+      gz = a[1] + (rnd() - 0.5) * 14;
+    } else if (g < extraAnchors.length + fernAnchors.length && rnd() < 0.5) {
+      const a = extraAnchors[(g - fernAnchors.length) % Math.max(1, extraAnchors.length)];
+      const ang = rnd() * 6.2832, d = 2.2 + rnd() * 7.5;
+      gx = a[0] + Math.cos(ang) * d; gz = a[2] + Math.sin(ang) * d;
+    } else {
+      const ang = rnd() * 6.2832, rad = 120 + rnd() * 140;
+      gx = Math.cos(ang) * rad; gz = Math.sin(ang) * rad;
+    }
+    if (!uwClearOfWrecks(gx, gz)) continue;
+    const gb = bedAt(gx, gz);
+    if (gb > -1.5 || gb < -11.5) continue;
+    if (gx < -112 && gb > -1.8) continue;
+    const stalks = 9 + ((rnd() * 8) | 0);
+    for (let k = 0; k < stalks; k++) {
+      const ka = rnd() * 6.2832, kd = Math.sqrt(rnd()) * 3.8;
+      const kx = gx + Math.cos(ka) * kd, kz = gz + Math.sin(ka) * kd, kb = bedAt(kx, kz);
+      if (kb > -1.35 || kb < -12) continue;
+      const avail = Math.max(0.9, -kb - 0.32);
+      // Keep tips submerged: scale from available water column, but prefer fuller AG height.
+      const sc = Math.min(1.35, avail / 3.2) * (0.85 + rnd() * 0.45);
+      uwVegScatter.add(pick(vProtos[6]), kx, kb - 0.03, kz, rnd() * 6.2832, sc, tintVar(1.02, 1.05, 1.04), 0.92 + rnd() * 0.28, 0.48 + rnd() * 0.22, rnd());
+      // Companion ground-cluster ferns at the feet (AG dense carpet without cloning AG types 5/7).
+      if (rnd() < 0.72) {
+        const sc2 = sc * (0.55 + rnd() * 0.4);
+        uwVegScatter.add(pick(vProtos[6]), kx + (rnd() - 0.5) * 1.2, kb - 0.02, kz + (rnd() - 0.5) * 1.2, rnd() * 6.2832, sc2, tintVar(1.0, 1.02, 1.0), 0.85 + rnd() * 0.3, 0.48, rnd());
       }
     }
   }

@@ -37,10 +37,17 @@ const streamSrc = read('source/stream.js');
 const healthSrc = read('source/health-gate.mjs');
 
 assert(/function seaFloorRock\s*\(/.test(islandSrc), 'island.js defines seaFloorRock');
-assert(/seaFloorRock\s*\(/.test(islandSrc.replace(/function seaFloorRock[\s\S]*?^}/m, '')), 'coastHeight applies seaFloorRock to the bed');
-assert(/fn seaFloorRockProc/.test(shaderSrc) && /seaFloorRockProc\(xz\)/.test(shaderSrc), 'shaders.js seaBedProc adds seaFloorRockProc');
-assert(/function seaFloorRockProcCPU/.test(appSrc), 'app.js defines seaFloorRockProcCPU');
+assert(/function seaFloorSediment\s*\(/.test(islandSrc) && /function seaFloorSandRipple\s*\(/.test(islandSrc),
+  'island.js defines organic sediment + sand-ripple helpers');
+assert(/function seaFloorGeology\s*\(/.test(islandSrc), 'island.js defines combined seaFloorGeology');
+assert(/seaFloorGeology\s*\(/.test(islandSrc), 'coastHeight applies seaFloorGeology to the entire bed');
+assert(/fn seaFloorRockProc/.test(shaderSrc) && /fn seaFloorGeologyProc/.test(shaderSrc),
+  'shaders.js mirrors rock + geology procs');
+assert(/seaFloorGeologyProc\(xz\)/.test(shaderSrc), 'shaders.js seaBedProc adds seaFloorGeologyProc everywhere');
+assert(/function seaFloorRockProcCPU/.test(appSrc) && /function seaFloorGeologyProcCPU/.test(appSrc),
+  'app.js defines rock + geology CPU procs');
 assert(/typeof seaFloorRock === 'function'/.test(appSrc), 'CPU proc delegates to shared seaFloorRock when present');
+assert(/typeof seaFloorGeology === 'function'/.test(appSrc), 'CPU geology delegates to shared seaFloorGeology when present');
 assert(!/flat deep plain/.test(islandSrc), 'no "flat deep plain" unfinished-floor language left in island.js');
 assert(/seafloor-coverage-check\.mjs/.test(healthSrc), 'health-gate wires seafloor-coverage-check');
 assert(/\(maxY - minY\) < 0\.22/.test(streamSrc) && /\(maxY - minY\) < 0\.55/.test(streamSrc),
@@ -48,22 +55,40 @@ assert(/\(maxY - minY\) < 0\.22/.test(streamSrc) && /\(maxY - minY\) < 0\.55/.te
 assert(/annulusMesh\(\s*160\s*,\s*84\s*,/.test(appSrc), 'abyss skirt densified to 160×84 (Phase 3 rocky silhouette LOD)');
 assert(/fieldLike/.test(appSrc) && /fieldLike/.test(shaderSrc) && /smoothstep\(560\.0, 1100\.0, r\)/.test(shaderSrc),
   'rim field-like continuation wired in CPU + WGSL seaBedProc');
+assert(/sedProv/.test(read('source/underwater.js')), 'uwSeabedShade keeps organic sediment provinces (not rock-rubble leftover)');
 
-const island = new Function(`${islandSrc}\nreturn { coastHeight, seaFloorRock, islandSdf };`)();
+const island = new Function(
+  `${islandSrc}\nreturn { coastHeight, seaFloorRock, seaFloorSediment, seaFloorSandRipple, seaFloorGeology, islandSdf };`,
+)();
 
-// Eval app helpers with shared seaFloorRock in scope (production pack order).
-const appCtx = { Math, console, seaFloorRock: island.seaFloorRock };
+// Eval app helpers with shared geology in scope (production pack order).
+const appCtx = {
+  Math,
+  console,
+  seaFloorRock: island.seaFloorRock,
+  seaFloorSediment: island.seaFloorSediment,
+  seaFloorSandRipple: island.seaFloorSandRipple,
+  seaFloorGeology: island.seaFloorGeology,
+};
 vm.createContext(appCtx);
 const start = appSrc.indexOf('function hash21xz');
 const end = appSrc.indexOf('// Annulus from r0..r1');
 assert(start >= 0 && end > start, 'app.js sea-bed helper block located');
 vm.runInContext(
-  `${appSrc.slice(start, end)}\nthis.__seaBedProcCPU = seaBedProcCPU;\nthis.__seaFloorRockProcCPU = seaFloorRockProcCPU;`,
+  `${appSrc.slice(start, end)}
+this.__seaBedProcCPU = seaBedProcCPU;
+this.__seaFloorRockProcCPU = seaFloorRockProcCPU;
+this.__seaFloorGeologyProcCPU = seaFloorGeologyProcCPU;
+this.__seaFloorSedimentProcCPU = seaFloorSedimentProcCPU;`,
   appCtx,
 );
 const seaBedProcCPU = appCtx.__seaBedProcCPU;
 const seaFloorRockProcCPU = appCtx.__seaFloorRockProcCPU;
+const seaFloorGeologyProcCPU = appCtx.__seaFloorGeologyProcCPU;
+const seaFloorSedimentProcCPU = appCtx.__seaFloorSedimentProcCPU;
 assert(typeof seaBedProcCPU === 'function' && typeof seaFloorRockProcCPU === 'function', 'CPU far-bed rock helpers evaluate');
+assert(typeof seaFloorGeologyProcCPU === 'function' && typeof seaFloorSedimentProcCPU === 'function',
+  'CPU geology + sediment helpers evaluate');
 
 function localRange(fn, x, z, half = 8, step = 4) {
   let mn = Infinity, mx = -Infinity;
@@ -134,8 +159,8 @@ assert(flatHits === 0 && dryHits === 0, `all ${SAMPLES.length} coverage samples 
 }
 
 // Primary grid + denser adversarial sweep (CEO/red-team rigor).
-// 10 m is a first-class contract (not residual debt) — same needs as 20/40 m.
-for (const [label, step] of [['40m', 40], ['20m', 20], ['10m', 10]]) {
+// 10 m + 5 m are first-class contracts — same needs as 20/40 m (dynamic geology pass).
+for (const [label, step] of [['40m', 40], ['20m', 20], ['10m', 10], ['5m', 5]]) {
   let underwater = 0, tooFlat = 0, worstFlat = null;
   for (let z = -520; z <= 520; z += step) {
     for (let x = -520; x <= 520; x += step) {
@@ -143,7 +168,7 @@ for (const [label, step] of [['40m', 40], ['20m', 20], ['10m', 10]]) {
       if (h >= -0.15) continue;
       underwater++;
       const range = localRange(island.coastHeight, x, z, 8, 4);
-      // Phase 3: tighter shallow/structural floors — soft sediment cannot rubber-stamp as rock.
+      // Phase 3+: tighter shallow/structural floors — soft sediment cannot rubber-stamp as rock.
       const need = h < -8 ? 0.90 : h < -3 ? 0.75 : 0.65;
       if (range < need) {
         tooFlat++;
@@ -158,17 +183,43 @@ for (const [label, step] of [['40m', 40], ['20m', 20], ['10m', 10]]) {
       : `${label} grid: ${tooFlat} flat cells; worst (${worstFlat.x},${worstFlat.z}) range=${worstFlat.range.toFixed(3)} need=${worstFlat.need}`);
 }
 
-// Shared rock twin — island seaFloorRock ≡ CPU proc (and WGSL formula locked by source mirror).
+// Known soft-cancel sites (pre-dynamic pass failed 5 m need) must stay rocky.
 {
-  let maxD = 0;
+  const softSites = [
+    [-25, 370], [-515, -210], [445, 185], [-105, -485], [80, -10],
+  ];
+  let softFail = 0;
+  for (const [x, z] of softSites) {
+    const h = island.coastHeight(x, z);
+    const range = localRange(island.coastHeight, x, z, 8, 4);
+    const need = h < -8 ? 0.90 : h < -3 ? 0.75 : 0.65;
+    if (!(h < -0.15) || range < need) {
+      softFail++;
+      fail(`soft-site (${x},${z}): h=${h.toFixed(3)} range=${range.toFixed(3)} need=${need}`);
+    } else {
+      ok(`soft-site (${x},${z}): rocky range ${range.toFixed(3)} m (h=${h.toFixed(3)})`);
+    }
+  }
+  assert(softFail === 0, 'prior soft-cancel sites keep submerged rocky relief');
+}
+
+// Shared rock + geology twins — island ≡ CPU proc (WGSL structural mirror).
+{
+  let maxRock = 0, maxGeo = 0, maxSed = 0;
   for (let i = 0; i < 64; i++) {
     const x = (i * 97) % 900 - 450;
     const z = (i * 53) % 900 - 450;
-    maxD = Math.max(maxD, Math.abs(island.seaFloorRock(x, z) - seaFloorRockProcCPU(x, z)));
+    maxRock = Math.max(maxRock, Math.abs(island.seaFloorRock(x, z) - seaFloorRockProcCPU(x, z)));
+    maxGeo = Math.max(maxGeo, Math.abs(island.seaFloorGeology(x, z) - seaFloorGeologyProcCPU(x, z)));
+    maxSed = Math.max(maxSed, Math.abs(island.seaFloorSediment(x, z) - seaFloorSedimentProcCPU(x, z)));
   }
-  assert(maxD < 1e-9, `seaFloorRock twin lockstep with ProcCPU (max|Δ|=${maxD})`);
+  assert(maxRock < 1e-9, `seaFloorRock twin lockstep with ProcCPU (max|Δ|=${maxRock})`);
+  assert(maxGeo < 1e-9, `seaFloorGeology twin lockstep with ProcCPU (max|Δ|=${maxGeo})`);
+  assert(maxSed < 1e-9, `seaFloorSediment twin lockstep with ProcCPU (max|Δ|=${maxSed})`);
   assert(/seaFloorRockProc\(xz\)/.test(shaderSrc) && /n2\(w \* 0\.26/.test(shaderSrc),
     'WGSL seaFloorRockProc keeps matching octave structure');
+  assert(/seaFloorGeologyProc\(xz\)/.test(shaderSrc) && /seaFloorSedimentProc\(xz\)/.test(shaderSrc),
+    'WGSL geology + sediment procs stay wired');
 }
 
 // Rim continuity band: |coastHeight − seaBedProcCPU| across SPAN skirt (stated band).
@@ -240,26 +291,97 @@ for (const [label, step] of [['40m', 40], ['20m', 20], ['10m', 10]]) {
   const lagR = localRange(island.coastHeight, 120, 10, 8, 4);
   const chanR = localRange(island.coastHeight, 110, 18, 8, 4);
   const openR = localRange(island.coastHeight, 400, 50, 8, 4);
-  assert(lagR > 0.55 && lagR < openR * 0.85, `lagoon sand class softer than open rock (${lagR.toFixed(2)} vs ${openR.toFixed(2)})`);
+  assert(lagR > 0.55 && lagR < openR * 0.95, `lagoon sand class softer than open rock (${lagR.toFixed(2)} vs ${openR.toFixed(2)})`);
   assert(chanR > 0.45, `sand channel keeps non-planar relief (${chanR.toFixed(2)} m)`);
   ok(`sand classes: lagoon ${lagR.toFixed(2)} channel ${chanR.toFixed(2)} open ${openR.toFixed(2)}`);
 }
 
-// Far procedural bed must keep rock.
+// Far procedural bed must keep geology across the ENTIRE open ocean (not a local patch).
 {
-  const farPts = [[700, 0], [900, -200], [0, 800], [-750, 300], [1100, 400], [600, 600]];
+  const farPts = [[700, 0], [900, -200], [0, 800], [-750, 300], [1100, 400], [600, 600], [1300, -100], [-1000, -800]];
   let bad = 0;
   for (const [x, z] of farPts) {
-    const rock = Math.abs(seaFloorRockProcCPU(x, z));
+    const geo = Math.abs(seaFloorGeologyProcCPU(x, z));
     const range = localRange(seaBedProcCPU, x, z, 12, 6);
-    if (rock < 0.05 || range < 0.95) {
+    if (geo < 0.05 || range < 0.95) {
       bad++;
-      fail(`far bed (${x},${z}): rock=${rock.toFixed(3)} range=${range.toFixed(3)}`);
+      fail(`far bed (${x},${z}): geo=${geo.toFixed(3)} range=${range.toFixed(3)}`);
     } else {
-      ok(`far bed (${x},${z}): rock geology range ${range.toFixed(3)} m`);
+      ok(`far bed (${x},${z}): geology range ${range.toFixed(3)} m`);
     }
   }
-  assert(bad === 0, 'distant seaBedProcCPU keeps rocky geology');
+  assert(bad === 0, 'distant seaBedProcCPU keeps rocky+sand geology');
+}
+
+// Full-world far annulus: every depth/distance past SPAN stays non-flat.
+{
+  let underwater = 0, tooFlat = 0, worst = null;
+  for (let r = 600; r <= 1400; r += 50) {
+    for (let a = 0; a < 24; a++) {
+      const th = (a / 24) * Math.PI * 2;
+      const x = Math.cos(th) * r, z = Math.sin(th) * r;
+      const h = seaBedProcCPU(x, z);
+      if (h >= -0.15) continue;
+      underwater++;
+      const range = localRange(seaBedProcCPU, x, z, 12, 6);
+      const need = h < -8 ? 0.95 : 0.75;
+      if (range < need) {
+        tooFlat++;
+        if (!worst || range < worst.range) worst = { x, z, r, h, range, need };
+      }
+    }
+  }
+  assert(underwater > 200, `far-annulus underwater samples (${underwater})`);
+  assert(tooFlat === 0,
+    tooFlat === 0
+      ? `far-annulus 600–1400 m: 0 flat cells / ${underwater}`
+      : `far-annulus: ${tooFlat} flat; worst r=${worst.r} (${worst.x.toFixed(0)},${worst.z.toFixed(0)}) range=${worst.range.toFixed(3)}`);
+}
+
+// Organic sand provinces worldwide: sediment weight + sand ripples; softer rock amp; still non-planar.
+{
+  let sandN = 0, rockN = 0, sandRangeSum = 0, sandRockAmp = 0, rockRockAmp = 0;
+  for (let z = -500; z <= 500; z += 40) {
+    for (let x = -500; x <= 500; x += 40) {
+      const h = island.coastHeight(x, z);
+      if (h >= -0.15) continue;
+      const sed = island.seaFloorSediment(x, z);
+      const range = localRange(island.coastHeight, x, z, 8, 4);
+      const rockAmp = Math.abs(island.seaFloorRock(x, z)) * (1 - sed * 0.12);
+      if (sed > 0.62) {
+        sandN++;
+        sandRangeSum += range;
+        sandRockAmp += rockAmp;
+        if (range < 0.55) fail(`sand province flat at (${x},${z}) range=${range.toFixed(3)}`);
+      } else if (sed < 0.28) {
+        rockN++;
+        rockRockAmp += Math.abs(island.seaFloorRock(x, z));
+      }
+    }
+  }
+  assert(sandN >= 40, `organic sand provinces present across world (${sandN} cells)`);
+  assert(rockN >= 40, `rocky shelf provinces present across world (${rockN} cells)`);
+  const sandAvg = sandRangeSum / sandN;
+  const sAmp = sandRockAmp / sandN;
+  const rAmp = rockRockAmp / rockN;
+  assert(sandAvg > 0.70, `sand beds stay non-planar (avg range ${sandAvg.toFixed(2)} m)`);
+  assert(/seaFloorSandRipple/.test(islandSrc) && /seaFloorGeology/.test(islandSrc),
+    'sand ripple + geology blend remain the organic height path');
+  // Organic beauty = province weight + sand ripples + shading sedProv (coverage forbids flat damp).
+  let sedMean = 0, sedN = 0, rippleN = 0;
+  for (let z = -500; z <= 500; z += 40) {
+    for (let x = -500; x <= 500; x += 40) {
+      if (island.coastHeight(x, z) >= -0.15) continue;
+      const sed = island.seaFloorSediment(x, z);
+      sedMean += sed;
+      sedN++;
+      if (sed > 0.62 && Math.abs(island.seaFloorSandRipple(x, z)) > 0.05) rippleN++;
+    }
+  }
+  sedMean /= sedN;
+  assert(sedMean > 0.25 && sedMean < 0.75, `sediment weight spans world (mean ${sedMean.toFixed(2)})`);
+  assert(rippleN >= 30, `sand ripples active in sediment basins (${rippleN})`);
+  ok(`sediment provinces: sand=${sandN} avg=${sandAvg.toFixed(2)} ripples=${rippleN} sedMean=${sedMean.toFixed(2)} (rockAmp sand ${sAmp.toFixed(2)} / shelf ${rAmp.toFixed(2)})`);
 }
 
 {

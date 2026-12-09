@@ -1233,9 +1233,9 @@ function makeTree(seed, lod) {
     // detail: the coarser mesh keeps the skyline and every fourth spray, leaves bigger.
     // Open habits (frangipani / pandanus) thin sprays; emergents keep denser pads.
     const lr = seeded(sd * 53 + i * 131 + 7);
-    const densK = form === 4 ? 0.78 : form === 5 ? 0.85 : form === 1 ? 1.05 : 1.2;
-    // Hostile RETURN: denser crown sprays so BB-02 reads canopy mass, not stamp pads.
-    const nSpray = Math.max(22, Math.min(64, Math.round(1400 * size * size * densK)));
+    const densK = form === 4 ? 0.9 : form === 5 ? 0.95 : form === 1 ? 1.2 : 1.4;
+    // Hostile image RETURN: crowns must read mass at first glance, not stamp pads.
+    const nSpray = Math.max(28, Math.min(72, Math.round(1800 * size * size * densK)));
     const big = lod ? 2.05 : 1;
     const leafW = form === 2 ? 0.36 : form === 4 ? 0.22 : form === 5 ? 0.2 : 0.28;
     const leafLenK = form === 2 ? 1.15 : form === 1 ? 0.9 : form === 5 ? 0.82 : 1;
@@ -1628,8 +1628,8 @@ Scatter.prototype.collect = function (out, at, vp, ex, ey, ez, reach, coarser, i
               // Sticky LOD with hysteresis so walking the band does not flicker identity.
               let hold = this.lodHold[i];
               if (hold < 0 || hold > last) hold = lodWant;
-              // Wider sticky band: approach/retreat must not flip crown density mid-dolly.
-              const hyst = 28 + stagger * 16;
+              // Sticky band: keep fine LOD across mid/near travel (hostile collapseSuspect).
+              const hyst = 40 + stagger * 20;
               if (lodWant > hold) {
                 const cH = cuts[Math.min(hold, cuts.length - 1)] * near + bias + airBias;
                 if (dist > cH + hyst) hold = lodWant;
@@ -1646,7 +1646,7 @@ Scatter.prototype.collect = function (out, at, vp, ex, ey, ez, reach, coarser, i
                 // Long cross-fade: both LODs draw while the finer share falls with distance.
                 // Band scales with the cut so high-quality crowns ease out, never snap.
                 // Stagger shifts the band so a grove dissolves as a cluster, not a ring.
-                const band = Math.min(Math.max(c * 0.7, 36), 120) * (1.0 + 0.18 * stagger);
+                const band = Math.min(Math.max(c * 0.85, 48), 150) * (1.0 + 0.18 * stagger);
                 const t = (dist - (c - band * 0.12 * stagger)) / band;
                 if (vp && t < 1 && this.fade !== false) {
                   // Smoothstep so the midpoint is soft, not a linear half-ghost.
