@@ -1,0 +1,102 @@
+{
+  "schemaVersion": 1,
+  "note": "Measured sizes the gate diffs against. A normal build does not rewrite this file. node source/budget-gate.mjs --write-baseline does, and that commit should say what grew.",
+  "pageRaw": 614533,
+  "pageGzip": 225388,
+  "pageBrotli": 191341,
+  "criticalRaw": 553591,
+  "criticalGzip": 204788,
+  "deferredRaw": 57227,
+  "files": {
+    "app.js": {
+      "role": "critical",
+      "raw": 292627,
+      "packed": 185713
+    },
+    "shaders.js": {
+      "role": "critical",
+      "raw": 141412,
+      "packed": 107298
+    },
+    "fish.js": {
+      "role": "critical",
+      "raw": 90796,
+      "packed": 59683
+    },
+    "astro-data.js": {
+      "role": "critical",
+      "raw": 40899,
+      "packed": 40401
+    },
+    "insects.js": {
+      "role": "critical",
+      "raw": 53248,
+      "packed": 34529
+    },
+    "sky.js": {
+      "role": "critical",
+      "raw": 55925,
+      "packed": 31038
+    },
+    "birds.js": {
+      "role": "critical",
+      "raw": 31196,
+      "packed": 22140
+    },
+    "deep-sea.js": {
+      "role": "deferred",
+      "raw": 25686,
+      "packed": 18997
+    },
+    "shore.js": {
+      "role": "critical",
+      "raw": 23904,
+      "packed": 17978
+    },
+    "env.js": {
+      "role": "critical",
+      "raw": 29298,
+      "packed": 16353
+    },
+    "stream.js": {
+      "role": "deferred",
+      "raw": 21917,
+      "packed": 15114
+    },
+    "astro.js": {
+      "role": "critical",
+      "raw": 18630,
+      "packed": 13157
+    },
+    "score.js": {
+      "role": "deferred",
+      "raw": 14141,
+      "packed": 10040
+    },
+    "ocean.js": {
+      "role": "critical",
+      "raw": 12093,
+      "packed": 8106
+    },
+    "island.js": {
+      "role": "critical",
+      "raw": 13140,
+      "packed": 7345
+    },
+    "places-data.js": {
+      "role": "deferred",
+      "raw": 10664,
+      "packed": 7164
+    },
+    "bench.js": {
+      "role": "deferred",
+      "raw": 9208,
+      "packed": 5912
+    },
+    "gpu.js": {
+      "role": "critical",
+      "raw": 2758,
+      "packed": 1414
+    }
+  }
+}

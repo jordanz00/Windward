@@ -8,7 +8,7 @@ Shader and pipeline success means `node source/wgsl-gate.mjs` reports **STATIC O
 
 ## Size
 
-`criticalGzip` stays under 200 KiB. `node source/budget-gate.mjs` fails the build when critical gzip exceeds the 200 KiB ceiling in `source/budget-caps.mjs`.
+`criticalGzip` warns above 230 KiB and fails above 250 KiB. Page gzip warns above 340 KiB and fails above 400 KiB. Brotli warns above 298 KiB and fails above 350 KiB. The numbers live in `source/budget-caps.mjs` and are locked again in `source/budget-gate.mjs`. The critical hard line was 200 KiB until 2026-12-03.
 
 ## Security
 

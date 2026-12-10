@@ -60,7 +60,7 @@ const FISH_SPECIES = [
     tail: [0.2, 0.08, 0.9], dorsal: [0.4, 0.7, 0.02, 3], anal: [0.5, 0.72, 0.015, 3], pect: [0.2, 0.0, 0.35, 1.1], eye: [0.1, 0.04, 0.022, 0.2],
     fin: [[0.32, 0.28, 0.22], [0.55, 0.48, 0.35]],
     role: 5, cruise: 0.55, burst: 1.6, turn: 1.8, sep: 1.6, clear: 0.45, top_: 0.7, shy: 3.2, wander: 0.18, idle: 0.85, coh: 0.9, ali: 0.7, wag: 0.35, scull: 0.4, prey: 0 },
-  { name: 'reef blacktip', len: [1.1, 1.45], sb: 0.78, top: [0.12, 0.4, 0.65], bot: [0.1, 0.42, 0.7], wid: [0.07, 0.35, 0.65], ped: 0.025,
+  { name: 'reef blacktip', len: [1.3, 1.7], sb: 0.78, top: [0.12, 0.4, 0.65], bot: [0.1, 0.42, 0.7], wid: [0.07, 0.35, 0.65], ped: 0.025,
     tail: [0.9, 0.38, 0], dorsal: [0.28, 0.55, 0.16, 2], anal: [0.52, 0.72, 0.06, 2], pect: [0.24, -0.04, 0.32, 0.35], eye: [0.07, 0.04, 0.02, 0.05],
     fin: [[0.18, 0.2, 0.22], [0.08, 0.08, 0.1]],
     role: 4, cruise: 0.85, burst: 3.2, turn: 1.3, sep: 1.8, clear: 0.5, top_: 0.65, shy: 4.0, wander: 0.1, idle: 0.75, coh: 0.5, ali: 0.4, wag: 0.7, scull: 0.15, prey: 0 },
@@ -724,10 +724,11 @@ function plantReef(world, scatter, q) {
   const grass = [1, 2, 3, 4].map((s) => scatter.proto([makeSeagrass(s, 0), makeSeagrass(s, 1)], 0.5, [8]));
   const flow = [1, 2, 3, 5].map((s) => scatter.proto([makeFlowingWeed(s, 0), makeFlowingWeed(s, 1)], 0.7, [12, 28]));
   const seaVine = [2, 6, 9, 14].map((s) => scatter.proto([makeSeaVine(s, 0), makeSeaVine(s, 1)], 0.95, [14, 32]));
-  const kelpN = Math.max(8, Math.round((q.reef || 40) * 1.15));
+  const kelpN = Math.max(12, Math.round((q.reef || 40) * 2.05));
   const kelp = [1, 2, 3, 4, 5].map((s) => scatter.proto([makeKelp(s, 0), makeKelp(s, 1)], 1.25, [18, 40]));
   const wreckA = scatter.proto([makeWreck(1, 0), makeWreck(1, 1)], 3.2, [40, 90]);
   const wreckB = scatter.proto([makeWreck(7, 0), makeWreck(7, 1)], 3.4, [42, 95]);
+  const wreckG = scatter.proto([makeWreck(3, 0), makeWreck(3, 1)], 4.2, [160, 340]);
   const heads = [], blocks = [], sand = [], bubbles = [], wrecks = [];
   const reefBudget = Math.round(q.reef * 1.15);
   for (let i = 0; i < 11000 && heads.length < reefBudget; i++) {
@@ -810,10 +811,10 @@ function plantReef(world, scatter, q) {
   // Kelp forest on rocky shelves (current-driven sway via mesh sway weights).
   let kelps = 0;
   for (let i = 0; i < kelpN * 22 && kelps < kelpN; i++) {
-    const x = -180 + rnd() * 220, z = -40 + rnd() * 240;
+    const x = -180 + rnd() * 540, z = -280 + rnd() * 520;
     const bed = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
     const bio = reefBiome(x, z, bed);
-    if (bio.kelp < 0.14 || bed > -1.6 || bed < -7.5 || sl > 0.55) continue;
+    if ((bio.kelp < 0.14 && bio.deep < 0.2 && bio.abyss < 0.12) || bed > -1.6 || bed < -24 || sl > 0.62) continue;
     let near = false;
     for (const h of heads) if (Math.hypot(h.x - x, h.z - z) < h.r + 1.0) { near = true; break; }
     if (near) continue;
@@ -826,7 +827,7 @@ function plantReef(world, scatter, q) {
       const a = rnd() * 6.28, d = 0.45 + rnd() * 1.1;
       const x2 = x + Math.cos(a) * d, z2 = z + Math.sin(a) * d;
       const b2 = fieldSample(world, x2, z2);
-      if (b2 < -1.7 && b2 > -7.2 && fieldSlope(world, x2, z2) < 0.55) {
+      if (b2 < -1.7 && b2 > -24 && fieldSlope(world, x2, z2) < 0.62) {
         const sc2 = sc * (0.55 + rnd() * 0.45);
         scatter.add(kelp[(rnd() * kelp.length) | 0], x2, b2, z2, rnd() * 6.28, sc2, [0.85 + rnd() * 0.2, 1, 0.8 + rnd() * 0.15], 1);
         blocks.push(x2, b2 + 0.6 * sc2, z2, 0.15 * sc2);
@@ -860,11 +861,13 @@ function plantReef(world, scatter, q) {
   }
   // Flowing seaweed ribbons in lagoon / reef shallows (current sway).
   let flows = 0;
-  const flowBudget = Math.max(28, Math.round((q.seagrass || 1000) * 0.34));
+  const flowBudget = Math.max(36, Math.round((q.seagrass || 1000) * 0.52));
   for (let i = 0; i < flowBudget * 16 && flows < flowBudget; i++) {
-    const x = 25 + rnd() * 200, z = (rnd() - 0.5) * 210;
+    const deepF = rnd() < 0.42;
+    const x = deepF ? 180 + rnd() * 190 : 25 + rnd() * 200;
+    const z = deepF ? -240 + rnd() * 300 : (rnd() - 0.5) * 210;
     const bed = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
-    if (bed > -0.7 || bed < -4.2 || sl > 0.4) continue;
+    if (bed > (deepF ? -5.5 : -0.7) || bed < (deepF ? -24 : -4.2) || sl > (deepF ? 0.62 : 0.4)) continue;
     if (fieldDamp(world, x, z) > 0.6) continue;
     const patch = vnoise(x * 0.05 + 4.2, z * 0.05);
     if (patch < 0.32) continue;
@@ -877,7 +880,7 @@ function plantReef(world, scatter, q) {
       const a = rnd() * 6.28, d = 0.3 + rnd() * 0.7;
       const x2 = x + Math.cos(a) * d, z2 = z + Math.sin(a) * d;
       const b2 = fieldSample(world, x2, z2);
-      if (b2 < -0.75 && b2 > -4.0) {
+      if (b2 < (deepF ? -5.5 : -0.75) && b2 > (deepF ? -24 : -4.0)) {
         scatter.add(flow[(rnd() * flow.length) | 0], x2, b2, z2, rnd() * 6.28, sc * (0.55 + rnd() * 0.4), [0.85, 1, 0.85], 1);
         flows++;
       }
@@ -888,35 +891,39 @@ function plantReef(world, scatter, q) {
   const placeWreck = (proto, wx, wz, yaw, scale) => {
     const bed = fieldSample(world, wx, wz);
     if (bed > -1.0) return;
+    const big = scale > 4;
     const wy = Math.min(bed + 0.35, -1.2);
-    scatter.add(proto, wx, wy - 0.55, wz, yaw, scale, [0.95, 0.9, 0.85], 1);
-    blocks.push(wx, wy + 0.4, wz, 1.8 * scale);
-    wrecks.push({ x: wx, y: wy, z: wz, r: 2.4 * scale });
+    // A giant hull sinks into the bed. The small wrecks stay on the shelf as they were.
+    const y0 = big ? bed - 0.16 * scale : wy - 0.55;
+    scatter.add(proto, wx, y0, wz, yaw, scale, big ? [0.62, 0.78, 0.55] : [0.95, 0.9, 0.85], big ? 0.58 : 1);
+    blocks.push(wx, big ? y0 + 3 : wy + 0.4, wz, big ? 7 : 1.8 * scale);
+    wrecks.push({ x: wx, y: big ? y0 + 0.35 * scale : wy, z: wz, r: 2.4 * scale });
     bubbles.push(wx - 0.6, wy + 0.2, wz, wx + 0.8, wy + 0.5, wz + 0.4, wx, wy + 1.0, wz - 0.3);
-    for (let k = 0; k < 9; k++) {
-      const a = rnd() * 6.28, d = 0.5 + rnd() * 1.9;
+    const nGrow = big ? 26 : 9;
+    for (let k = 0; k < nGrow; k++) {
+      const a = rnd() * 6.28, d = big ? rnd() * scale * 1.25 : 0.5 + rnd() * 1.9;
       const px = wx + Math.cos(a) * d, pz = wz + Math.sin(a) * d;
       const pb = fieldSample(world, px, pz);
       if (pb > -0.8) continue;
-      const sc = 0.4 + rnd() * 0.6;
-      const which = rnd() < 0.55 ? fans[(rnd() * 2) | 0] : whip[(rnd() * 3) | 0];
-      scatter.add(which, px, pb, pz, rnd() * 6.28, sc, [0.75 + rnd() * 0.3, 0.7 + rnd() * 0.25, 0.65 + rnd() * 0.25], 0.85 + rnd() * 0.25);
+      const sc = 0.45 + rnd() * (big ? 1.1 : 0.55);
+      const which = big && (k & 1) ? flow[(k + 1) % flow.length] : rnd() < 0.55 ? fans[(rnd() * 2) | 0] : whip[(rnd() * 3) | 0];
+      scatter.add(which, px, pb, pz, rnd() * 6.28, sc, [0.7 + rnd() * 0.3, 0.85 + rnd() * 0.25, 0.6 + rnd() * 0.25], 0.85 + rnd() * 0.3);
       blocks.push(px, pb + 0.15 * sc, pz, 0.2 * sc);
     }
-    for (let k = 0; k < 2; k++) {
-      const a = rnd() * 6.28, d = 1.2 + rnd() * 1.4;
+    for (let k = 0; k < (big ? 18 : 2); k++) {
+      const a = rnd() * 6.28, d = big ? 2 + rnd() * scale * 1.1 : 1.2 + rnd() * 1.4;
       const px = wx + Math.cos(a) * d, pz = wz + Math.sin(a) * d;
       const pb = fieldSample(world, px, pz);
-      if (pb < -1.4 && pb > -8) scatter.add(kelp[(rnd() * 4) | 0], px, pb, pz, rnd() * 6.28, 0.8 + rnd() * 0.35, [0.85, 1, 0.85], 1);
+      if (pb < -1.4 && pb > -32) scatter.add(kelp[(rnd() * kelp.length) | 0], px, pb, pz, rnd() * 6.28, (big ? 1.1 : 0.8) + rnd() * 0.45, [0.75, 1, 0.7], 1);
     }
   };
   placeWreck(wreckA, 232, -45, 0.35, 1.15);
   placeWreck(wreckB, 240, 10, 1.1, 1.05);
-  // Huge deep-basin wreck. Own mesh and own rng — does not move the shelf hulls or this sequence.
-  if (globalThis.__wwAncientWreck) globalThis.__wwAncientWreck({ scatter: scatter, world: world, blocks: blocks, bubbles: bubbles, wrecks: wrecks, kelp: kelp, fans: fans, whip: whip, seaVine: seaVine, anem: anem });
+  // Ancient hulk in the east trench. Placed last so wrecks[0] stays the shelf sixgill route.
+  placeWreck(wreckG, 286, -52, 0.7, 15);
   // Abyss soft coral on deep seamounts / basin floor — sparse whip and fans, no garden coral.
   let abyssN = 0;
-  const abyssBudget = Math.max(6, Math.round((q.reef || 40) * 0.35));
+  const abyssBudget = Math.max(8, Math.round((q.reef || 40) * 0.6));
   for (let i = 0; i < abyssBudget * 40 && abyssN < abyssBudget; i++) {
     const x = 240 + rnd() * 140, z = -280 + rnd() * 200;
     const bed = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
@@ -924,7 +931,7 @@ function plantReef(world, scatter, q) {
     if (bio.abyss < 0.2 || bed > -11 || bed < -22 || sl > 0.65) continue;
     let near = false;
     for (const h of heads) if (Math.hypot(h.x - x, h.z - z) < 6) { near = true; break; }
-    for (const w of wrecks) if (Math.hypot(w.x - x, w.z - z) < (w.ancient ? 26 : 5)) { near = true; break; }
+    for (const w of wrecks) if (Math.hypot(w.x - x, w.z - z) < 5) { near = true; break; }
     if (near) continue;
     const sc = 0.55 + rnd() * 0.7;
     const tint = [0.45 + rnd() * 0.25, 0.55 + rnd() * 0.3, 0.7 + rnd() * 0.25];
@@ -1115,12 +1122,6 @@ function FishLife(world, reef, q, stacks) {
   // Chromis / grazers colonising each wreck habitat.
   if (reef.wrecks) {
     for (const w of reef.wrecks) {
-      if (w.ancient) {
-        school(0, 20 + rnd() * 14, [w.x, w.y, w.z], 4.2, null, 0);
-        school(4, 2, [w.x + 4, w.y - 2.4, w.z - 1], 2.6, null, 0);
-        school(2, 3, [w.x - 6, w.y - 1.2, w.z + 2], 2.2, null, 0);
-        continue;
-      }
       school(0, (14 + rnd() * 16) * Math.min(f + 0.2, 1.3), [w.x, Math.min(w.y + 0.9, -0.6), w.z], 1.4, null, 0);
       school(2, 2, [w.x + 1.2, Math.min(w.y + 0.6, -0.55), w.z], 0.6, null, 0);
       // Extra soft-school around the deeper wreck.
@@ -1143,21 +1144,29 @@ function FishLife(world, reef, q, stacks) {
   }
   if (globalThis.__wwSRT) globalThis.__wwSRT({ S: S, school: school, tour: tour, heads: heads, rnd: rnd, f: f });
   if (typeof spawnExtraMarineLife === 'function') spawnExtraMarineLife({ S: S, school: school, tour: tour, heads: heads, rnd: rnd, f: f }, world, reef, q);
-  // Spinner dolphins: open-shelf pods that travel near the surface and breach.
-  // Registered here (catalog tail) after deferred marine packs have claimed 12+.
-  {
-    const dsp = registerDolphinSpecies();
-    this.dolphinSp = dsp;
-    if (dsp >= 0) {
-      for (let i = 0; i < Math.round(1.2 + f); i++) {
-        const rad = 310 + i * 36 + rnd() * 18;
-        const pts = ring(rad, 9, 5.5, -1.35);
-        const deep = pts.filter((p) => bedAt(p[0], p[2]) < -4.5);
-        if (deep.length > 3) school(dsp, 3 + ((rnd() * 3) | 0), deep[0], 3.4, deep, 0);
+  // A spinner pod in open water. wildlife-core is on the page, so the breach step can run.
+  const dolphinSp = registerDolphinSpecies();
+  this.dolphinSp = dolphinSp;
+  if (dolphinSp >= 0) {
+    const basin = [[280, -0.7, -150], [310, -0.68, -175], [255, -0.72, -165], [300, -0.66, -125], [335, -0.7, -155], [265, -0.74, -135]];
+    const route = [];
+    for (let i = 0; i < basin.length; i++) {
+      const p = basin[i];
+      if (bedAt(p[0], p[2]) > -6) continue;
+      if (route.length && !open(route[route.length - 1], p, 5)) continue;
+      route.push(p);
+    }
+    if (route.length < 3) {
+      for (let i = 0; i < 10 && route.length < 4; i++) {
+        const a = rnd() * 6.2832, rad = 180 + rnd() * 80;
+        const p = [Math.cos(a) * rad, -0.7, Math.sin(a) * rad];
+        if (bedAt(p[0], p[2]) > -6) continue;
+        if (route.length && !open(route[route.length - 1], p, 5)) continue;
+        route.push(p);
       }
     }
+    if (route.length) school(dolphinSp, 6 + Math.round(rnd() * 2), route[0], 7, route.length > 2 ? route : null, 0);
   }
-  if (this.dolphinSp == null) this.dolphinSp = -1;
   // The rocky side: chromis and a few grazers around the submerged stacks.
   for (let i = 0; i + 3 < stacks.length; i += 4) {
     const x = stacks[i], y = stacks[i + 1], z = stacks[i + 2], r = stacks[i + 3];
@@ -1191,7 +1200,7 @@ function FishLife(world, reef, q, stacks) {
       this.amp[i] = 0.05;
       this.timer[i] = rnd() * 4;
       // Stagger first breach so a pod does not leap in lockstep.
-      if (sp.breach) this.timer[i] = 2.5 + rnd() * 9;
+      if (sp.breach) this.timer[i] = i === s.first ? 1.1 : 2.5 + rnd() * 9;
       this.breach[i] = 0;
     }
   }
@@ -1261,18 +1270,10 @@ FishLife.prototype.update = function (dt, time, ex, ey, ez) {
       s.face += Math.sin(time * 0.05 + s.id) * 0.02 * dt;
     }
     s.cx += mx; s.cy += my; s.cz += mz;
-    // Rocky seafloor clearance for free-swimming schools only. Anemones / gobies keep seats;
-    // shallow homes stay under the −0.5 cap; hy is never ratcheted (wwSchoolBedCy).
-    {
-      const bed = fieldSample(this.world, s.cx, s.cz);
-      const ahead = fieldSample(this.world, s.cx + Math.cos(s.face || 0) * 1.2, s.cz + Math.sin(s.face || 0) * 1.2);
-      s.cy = wwSchoolBedCy(s.cy, bed, ahead, sp.clear, s.r, sp.role, s.hy);
-    }
     // A blow lays the surface schools down, the way it lays the seagrass. Anemones and gobies stay.
-    const windSpeed = envSimHooks().speed;
-    if (windSpeed > 9 && sp.role !== 1 && sp.role !== 3 && s.cy > -1.6) s.cy -= (windSpeed - 9) * 0.018 * dt;
+    if (env.speed > 9 && sp.role !== 1 && sp.role !== 3 && s.cy > -1.6) s.cy -= (env.speed - 9) * 0.018 * dt;
     const dc = Math.hypot(s.cx - ex, s.cz - ez);
-    const level = wwSimBand(dc, 24 + s.r, 52 + s.r);
+    const level = dc < 24 + s.r ? 0 : dc < 52 + s.r ? 1 : 2;
     if (level === 2) {
       s.lx += mx; s.ly += my; s.lz += mz;
       s.level = 2;
@@ -1285,11 +1286,10 @@ FishLife.prototype.update = function (dt, time, ex, ey, ez) {
     s.level = level;
     let step = dt;
     if (level === 1) {
-      const scale = wwSimScale(this.frame, s.id, level);
-      if (!scale) continue;
-      step = dt * scale;
+      if ((this.frame + s.id) % 3) continue;
+      step = dt * 3;
     }
-    s.wind = envSimWindAt(s.cx, s.cz);
+    s.wind = envWindAt(s.cx, s.cz);
     // The heading the school shares, for its fish to line up with.
     let ax = 0, az = 0;
     for (let i = s.first; i < s.first + s.n; i++) { ax += this.vx[i]; az += this.vz[i]; }
@@ -1432,7 +1432,7 @@ FishLife.prototype.stepFish = function (i, s, sp, dt, time, level, ex, ey, ez) {
   if (nh > sp.cruise * 0.3) yawT = Math.atan2(uz, ux);
   else if (sp.role === 0) yawT = s.face + (sd - 0.5) * 1.1;
   let turn = yawT - this.yaw[i];
-  turn = wwWrapAngle(turn);
+  turn -= Math.round(turn / 6.2832) * 6.2832;
   const lim = sp.turn * dt;
   const stepA = Math.max(-lim, Math.min(lim, turn * Math.min(1, dt * 7)));
   this.yaw[i] += stepA;
@@ -1457,26 +1457,31 @@ FishLife.prototype.stepDolphin = function (i, s, sp, dt, time, level, ex, ey, ez
   let br = this.breach[i];
 
   if (br === 2) {
-    const st = { x: x, y: y, z: z, vx: ux, vy: uy, vz: uz };
+    const surf = dolphinSurface(x, z, time);
+    const st = { x: x, y: y - surf, z: z, vx: ux, vy: uy, vz: uz };
     const hit = wwBreachBallistic(st, dt, 9.8);
-    x = st.x; y = st.y; z = st.z; ux = st.vx; uy = st.vy; uz = st.vz;
-    if (hit.crossedUp) this.splashAt(x, z, 0.42 + L * 0.12, 1.05 + L * 0.35);
-    if (hit.crossedDown || (y < -0.35 && uy < 0)) {
-      this.splashAt(x, z, 0.62 + L * 0.18, 1.45 + L * 0.45);
+    x = st.x; y = st.y + surf; z = st.z; ux = st.vx; uy = st.vy; uz = st.vz;
+    if (hit.crossedUp) this.splashAt(x, z, 0.55 + L * 0.16, 1.2 + L * 0.4);
+    if (hit.crossedDown || (y < surf - 0.35 && uy < 0)) {
+      this.splashAt(x, z, 0.85 + L * 0.22, 1.7 + L * 0.5);
       this.breach[i] = 0;
       this.timer[i] = 5.5 + 9 * ((sd * 11.3 + i * 0.17) % 1);
       uy *= 0.4;
-      if (y > -0.2) y = -0.25;
+      if (y > surf - 0.2) y = surf - 0.25;
     }
     // Cap absurd hang time if the launch was too steep.
-    if (y > wwBreachPeak(sp.burst * 0.95, 9.8) + 0.8) uy = Math.min(uy, 0);
+    if (y > surf + wwBreachPeak(sp.burst * 0.95, 9.8) + 0.8) uy = Math.min(uy, 0);
     const nh = Math.hypot(ux, uz);
     this.yaw[i] = Math.atan2(uz, ux);
     this.pitch[i] = Math.max(-1.15, Math.min(1.25, Math.atan2(uy, nh + 0.08)));
     this.bend[i] *= Math.exp(-dt * 3);
     this.phase[i] = (this.phase[i] + 6.2832 * 4.2 * dt) % 6283.2;
     this.amp[i] = 0.11;
-    this.fin[i] = 0.2;
+    // Spinner: a long-axis roll through the leap. fin holds the angle; the shader rolls skin 95.
+    const turns = 0.55 + sd * 1.7;
+    const airT = Math.max(0.65, 2 * (4.0 + 2.4 * sd) / 9.8);
+    const dir = sd > 0.42 ? 1 : -1;
+    this.fin[i] += dir * turns * 6.2832 / airT * dt;
     this.px[i] = x; this.py[i] = y; this.pz[i] = z;
     this.vx[i] = ux; this.vy[i] = uy; this.vz[i] = uz;
     return;
@@ -1515,9 +1520,10 @@ FishLife.prototype.stepDolphin = function (i, s, sp, dt, time, level, ex, ey, ez
 
   const bedH = fieldSample(world, x, z), bedA = fieldSample(world, x + hx * 1.4, z + hz * 1.4);
   const floor = Math.max(bedH, bedA) + sp.clear + L * 0.4;
+  const surf = dolphinSurface(x, z, time);
   if (y < floor) ay += (floor - y) * 14;
   // Soft surface ceiling while swimming; climb mode may pierce it.
-  if (br !== 1 && y > -0.2) ay -= (y + 0.2) * 12;
+  if (br !== 1 && y > surf - 0.35) ay -= (y - (surf - 0.35)) * 12;
 
   this.timer[i] -= dt;
   if (br === 0 && this.timer[i] < 0 && level < 2 && y > -2.6 && bedH < -4.0) {
@@ -1531,12 +1537,13 @@ FishLife.prototype.stepDolphin = function (i, s, sp, dt, time, level, ex, ey, ez
     const boost = sp.burst * (0.78 + 0.12 * sd);
     ux = hx * boost; uz = hz * boost;
     this.pitch[i] = Math.min(1.15, this.pitch[i] + 2.8 * dt);
-    if (y > -0.12 || this.timer[i] < 0) {
+    if (y > surf - 0.05 || this.timer[i] < 0) {
       this.breach[i] = 2;
       const launch = 4.0 + 2.4 * sd;
       uy = Math.max(launch, uy * 0.35 + launch * 0.65);
       ux = hx * sp.burst * 0.72; uz = hz * sp.burst * 0.72;
-      this.splashAt(x, z, 0.48 + L * 0.14, 1.15 + L * 0.4);
+      this.splashAt(x, z, 0.6 + L * 0.16, 1.35 + L * 0.45);
+      this.fin[i] = 0;
       this.timer[i] = 0;
     }
   }
@@ -1553,8 +1560,9 @@ FishLife.prototype.stepDolphin = function (i, s, sp, dt, time, level, ex, ey, ez
   if (ns > sp.burst) { ux *= sp.burst / ns; uy *= sp.burst / ns; uz *= sp.burst / ns; }
   x += ux * dt; y += uy * dt; z += uz * dt;
   const bedN = fieldSample(world, x, z);
+  const surfN = dolphinSurface(x, z, time);
   if (y < bedN + sp.clear * 0.7) { y = bedN + sp.clear * 0.7; if (uy < 0) uy = 0; }
-  if (br === 0 && y > -0.08) { y = -0.08; if (uy > 0) uy = 0; }
+  if (br === 0 && y > surfN - 0.12) { y = surfN - 0.12; if (uy > 0) uy = 0; }
 
   this.px[i] = x; this.py[i] = y; this.pz[i] = z;
   this.vx[i] = ux; this.vy[i] = uy; this.vz[i] = uz;
@@ -1573,8 +1581,13 @@ FishLife.prototype.stepDolphin = function (i, s, sp, dt, time, level, ex, ey, ez
   const beat = Math.max(1.2, Math.min(9, ns / (0.55 * L)));
   this.phase[i] = (this.phase[i] + 6.2832 * beat * dt) % 6283.2;
   this.amp[i] += ((0.045 + 0.07 * Math.min(1, ns / (sp.cruise * 1.3))) * sp.wag - this.amp[i]) * Math.min(1, dt * 6);
-  this.fin[i] += (0.15 - this.fin[i]) * k5;
+  this.fin[i] *= Math.exp(-dt * 3.5);
 };
+
+// A short traveling swell so the leap meets the water that is actually there, not a flat plane.
+function dolphinSurface(x, z, time) {
+  return Math.sin(x * 0.085 + time * 0.82) * 0.22 + Math.sin(z * 0.055 - time * 0.51 + x * 0.02) * 0.12;
+}
 
 // A goby rests on the sand, propped on its fins, and moves in short darts.
 FishLife.prototype.stepBottom = function (i, s, sp, dt, time, ex, ey, ez) {
@@ -1596,23 +1609,21 @@ FishLife.prototype.stepBottom = function (i, s, sp, dt, time, ex, ey, ez) {
   const drag = Math.exp(-dt * 5);
   ux *= drag; uz *= drag;
   const nx = x + ux * dt, nz = z + uz * dt, nb = fieldSample(world, nx, nz);
-  if (nb < -0.3 && nb > (sp.benthic ? -14 : -4)) { x = nx; z = nz; } else { ux = 0; uz = 0; }
+  if (nb < -0.3 && nb > -4) { x = nx; z = nz; } else { ux = 0; uz = 0; }
   const bed = fieldSample(world, x, z);
-  this.px[i] = x; this.pz[i] = z; this.py[i] = bed + (sp.benthic ? 0.008 : L * 0.075);
+  this.px[i] = x; this.pz[i] = z; this.py[i] = bed + L * 0.075;
   this.vx[i] = ux; this.vz[i] = uz;
   const ns = Math.hypot(ux, uz);
   if (ns > 0.04) {
-    // Crabs scuttle sideways (perpendicular to travel direction); gobies face forward.
-    const moveYaw = Math.atan2(uz, ux) + (sp.benthic === 1 ? 1.5708 : 0);
-    let turn = moveYaw - this.yaw[i];
-    turn = wwWrapAngle(turn);
+    let turn = Math.atan2(uz, ux) - this.yaw[i];
+    turn -= Math.round(turn / 6.2832) * 6.2832;
     this.yaw[i] += turn * Math.min(1, dt * 14);
   }
-  this.pitch[i] += ((sp.benthic || ns > 0.05 ? 0 : 0.14) - this.pitch[i]) * Math.min(1, dt * 5);
+  this.pitch[i] += ((ns > 0.05 ? 0 : 0.14) - this.pitch[i]) * Math.min(1, dt * 5);
   this.phase[i] += 6.2832 * Math.max(1.5, ns / (0.5 * L)) * dt * (ns > 0.03 ? 1 : 0.15);
-  this.amp[i] += ((sp.benthic ? 0.0 : (ns > 0.05 ? 0.1 : 0.012)) - this.amp[i]) * Math.min(1, dt * 8);
+  this.amp[i] += ((ns > 0.05 ? 0.1 : 0.012) - this.amp[i]) * Math.min(1, dt * 8);
   this.bend[i] *= Math.exp(-dt * 4);
-  this.fin[i] = sp.benthic === 1 ? Math.min(1, ns * 4 + 0.15) : 0.25;
+  this.fin[i] = 0.25;
 };
 
 // Cull, pick a level of detail and group by mesh, like the plants. Returns the draws.
@@ -1626,28 +1637,38 @@ FishLife.prototype.collect = function (out, vp, ex, ey, ez, reach, ranges) {
     for (let i = s.first; i < s.first + s.n; i++) {
       const x = this.px[i], y = this.py[i], z = this.pz[i], L = this.len[i];
       const dist = Math.hypot(x - ex, y - ey, z - ez);
-      // Airborne / near-surface breaches stay visible from farther above the water.
-      const lim = cetacean && (y > -1.2 || this.breach[i] > 0) ? reach * 2.4 : reach;
-      if (dist > lim || L < dist * 0.0012) continue;
-      if (!wwInFrustum(vp, x, y, z, L * 2, L)) continue;
+      if (dist > reach || L < dist * 0.0012) continue;
+      const cw = vp[3] * x + vp[7] * y + vp[11] * z + vp[15];
+      const cx = vp[0] * x + vp[4] * y + vp[8] * z + vp[12];
+      const cv = vp[1] * x + vp[5] * y + vp[9] * z + vp[13];
+      if (cw < -L || Math.abs(cx) > cw + L * 2 || Math.abs(cv) > cw + L * 2) continue;
       const shape = FISH_SHAPE_SLOT[s.sp];
       const slot = shape * 3 + (L > dist * 0.045 ? 0 : L > dist * 0.011 ? 1 : 2);
       slotOf[i] = slot;
       counts[slot]++;
     }
   }
-  const draws = wwBuildDraws(counts, starts, ranges, this._draws || (this._draws = []), counts.length);
+  let run = 0;
+  const draws = this._draws || (this._draws = []);
+  draws.length = 0;
+  for (let k = 0; k < counts.length; k++) {
+    starts[k] = run;
+    if (counts[k]) { const g = ranges[k]; draws.push(g.first, g.count, g.base, run, counts[k]); }
+    run += counts[k];
+  }
   for (const s of this.schools) {
     if (s.level === 2) continue;
     for (let i = s.first; i < s.first + s.n; i++) {
       const k = slotOf[i];
       if (k < 0) continue;
       const t = starts[k]++ * 12;
+      const skin = FISH_SPECIES[s.sp].skinId;
       out[t] = this.px[i]; out[t + 1] = this.py[i]; out[t + 2] = this.pz[i]; out[t + 3] = this.yaw[i];
       out[t + 4] = this.len[i]; out[t + 5] = this.pitch[i]; out[t + 6] = this.phase[i]; out[t + 7] = this.amp[i];
-      out[t + 8] = this.bend[i]; out[t + 9] = FISH_SPECIES[s.sp].skinId != null ? FISH_SPECIES[s.sp].skinId : s.sp; out[t + 10] = this.seed[i]; out[t + 11] = this.fin[i];
+      out[t + 8] = this.bend[i]; out[t + 9] = skin != null ? skin : s.sp; out[t + 10] = this.seed[i]; out[t + 11] = this.fin[i];
     }
   }
+  draws.end = run;
   return draws;
 };
 
@@ -1703,17 +1724,19 @@ fn fishPlace(in: MeshIn) -> FishAt {
   var n = in.n.xyz;
   let s = 0.5 - p.x;
   let seed = in.i2.z;
-  // Paired fins scull, each fish to its own time.
+  let spId0 = i32(in.i2.y + 0.5);
+  // Paired fins scull, each fish to its own time. A dolphin's fin channel is its leap roll.
+  let finK = select(in.i2.w, 0.2, spId0 == 95);
   if (in.c.w > 0.0) {
     let ft = F.time * (4.0 + 5.0 * fract(seed * 7.3)) + seed * 40.0;
-    let open = in.c.w * (0.035 + 0.05 * in.i2.w * (0.6 + 0.4 * sin(ft)));
+    let open = in.c.w * (0.035 + 0.05 * finK * (0.6 + 0.4 * sin(ft)));
     p.z += sign(p.z) * open;
-    p.y += in.c.w * 0.03 * in.i2.w * cos(ft);
-    p.x += in.c.w * 0.02 * in.i2.w * sin(ft);
+    p.y += in.c.w * 0.03 * finK * cos(ft);
+    p.x += in.c.w * 0.02 * finK * sin(ft);
   }
   // A wave runs from the head to the tail, growing as it goes. Benthic creatures keep solid shells.
   // Dolphins (skin 95) beat the fluke in the vertical plane instead of a lateral fish wag.
-  let spId = i32(in.i2.y + 0.5);
+  let spId = spId0;
   if (spId >= 92 && spId <= 94) {
     // Subtle crab leg gait / urchin spine wave without fish-tail wagging
     let gait = sin(F.time * 7.0 + seed * 31.0 + p.x * 16.0) * in.c.w * 0.045 * (0.3 + in.i2.w);
@@ -1728,6 +1751,16 @@ fn fishPlace(in: MeshIn) -> FishAt {
     let slope = amp * 1.6 * s * sin(ang) + env * k * cos(ang);
     p.y += lift;
     n = normalize(vec3<f32>(n.x + slope * n.y, n.y, n.z));
+    let sr = sin(in.i2.w);
+    let cr = cos(in.i2.w);
+    let y1 = p.y * cr - p.z * sr;
+    let z1 = p.y * sr + p.z * cr;
+    p.y = y1;
+    p.z = z1;
+    let ny = n.y * cr - n.z * sr;
+    let nz = n.y * sr + n.z * cr;
+    n.y = ny;
+    n.z = nz;
   } else {
     let amp = in.i1.w;
     let k = select(5.6, 4.2, spId >= 16 && spId < 90);
@@ -1769,10 +1802,10 @@ fn fishPlace(in: MeshIn) -> FishAt {
 // Colour of the flank at u along the body (0 snout, 1 tail stalk) and v up it (-1 belly, 1 back).
 // rgb, and in a how much of a mirror the scales are.
 fn fishSkin(sp0: i32, u: f32, v: f32, seed: f32) -> vec4<f32> {
-  // Paint ids 90+ stay literal. Reef twins 12–15 and families 21–89 remap onto critical skins;
-  // deep sharks 16–20 keep their own mesh-linked palette (blacktip / 10).
+  // Reef twins remap. Sharks 16-20 keep this branch's ids, not one shared palette.
+  // Ids 90 and above stay literal so the colours below still apply.
   let twin = sp0 >= 12 && sp0 < 90 && (sp0 < 16 || sp0 > 20);
-  let sp = select(select(sp0, 10, sp0 >= 16 && sp0 <= 20), array<i32, 8>(3, 0, 2, 7, 1, 4, 3, 6)[(sp0 + 4) % 8], twin);
+  let sp = select(sp0, array<i32, 8>(3, 0, 2, 7, 1, 4, 3, 6)[(sp0 + 4) % 8], twin);
   let back = smoothstep(0.1, 0.95, v);
   let belly = smoothstep(-0.1, -0.9, v);
   var c = vec3<f32>(0.5);
@@ -1977,10 +2010,7 @@ fn fishSkin(sp0: i32, u: f32, v: f32, seed: f32) -> vec4<f32> {
   var tint = mix(vec3<f32>(1.0), vec3<f32>(0.8, 0.92, 0.94), ukF);
   let sun = F.sunCol * lit * absorb * tint;
   let nl = dot(n, F.sunDir);
-  let causRGB = caustic(in.world, length(F.camPos - in.world) * 0.0012);
-  if (F.uwDebug > 0.5 && F.uwDebug < 1.5) { return vec4<f32>(causRGB * (0.4 + 0.6 * lit), 1.0); }
-  if (F.uwDebug > 2.5 && F.uwDebug < 3.5) { return vec4<f32>(absorb * exp(-dist * vec3<f32>(0.11, 0.02, 0.012)), 1.0); }
-  let ripple = causRGB * (2.4 * smoothstep(-0.3, 0.5, n.y));
+  let ripple = caustic(in.world, length(F.camPos - in.world) * 0.0012).y * 2.2 * smoothstep(-0.3, 0.5, n.y);
   let hemi = n.y * 0.5 + 0.5;
   let above = in.world.y - sampleField(in.world.xz).x;
   let amb = (F.amb.rgb * 0.7 * mix(0.3, 1.0, hemi)

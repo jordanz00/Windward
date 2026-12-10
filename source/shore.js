@@ -1114,6 +1114,58 @@ struct SprayV {
   let col = clamp(litCol / (vec3<f32>(1.0) + litCol * 0.45), vec3<f32>(0.0), vec3<f32>(1.0));
   return vec4<f32>(col, core * in.alpha);
 }
+
+// The body of the fluid stays on the one water mesh. These are the particles a
+// single height cannot hold: the lip, the bore, and the wash that is leaving the surface.
+@vertex fn vsBreak(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> SprayV {
+  var quad = array<vec2<f32>, 6>(
+    vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(-1.0, 1.0),
+    vec2<f32>(-1.0, 1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0)
+  );
+  let c = quad[vi];
+  let pf = parts[ii].posFoam;
+  let vf = parts[ii].velFlag;
+  var o: SprayV;
+  o.uv = c;
+  let spd = length(vf.xyz);
+  // Only the lip, the bore, and what is leaving the surface. The body stays the mesh.
+  let live = vf.w > 0.12 && (pf.w > 0.32 || spd > 1.6 || vf.y > 0.65);
+  if (!live || F.under > 0.82) {
+    o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    o.alpha = 0.0;
+    o.dist = 0.0;
+    return o;
+  }
+  let wxz = S.origin + S.along * pf.x + S.sea * pf.z;
+  let world = vec3<f32>(wxz.x, pf.y, wxz.y);
+  let d = dot(world - F.camPos, F.fwd);
+  if (d < 0.6 || d > 160.0) {
+    o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    o.alpha = 0.0;
+    o.dist = 0.0;
+    return o;
+  }
+  let rad = min(0.03 + pf.w * 0.045 + spd * 0.008, d * 0.009);
+  let wp = world + F.right * (c.x * rad) + F.upv * (c.y * rad * 0.72);
+  o.clip = F.viewProj * vec4<f32>(wp, 1.0);
+  o.alpha = (0.28 + 0.55 * clamp(pf.w, 0.0, 1.0)) * smoothstep(150.0, 18.0, d) * clamp(vf.w, 0.0, 1.0);
+  o.dist = d;
+  return o;
+}
+
+@fragment fn fsBreak(in: SprayV) -> @location(0) vec4<f32> {
+  let r2 = dot(in.uv, in.uv);
+  if (r2 > 1.0 || in.alpha < 0.02) { discard; }
+  let pxScene = vec2<i32>(clamp(in.clip.xy, vec2<f32>(0.0), F.res - 1.0));
+  let scZ = textureLoad(sceneDepth, pxScene, 0);
+  if (in.clip.z >= scZ) { discard; }
+  let core = exp(-r2 * 3.2) * (1.0 - r2);
+  let water = vec3<f32>(0.55, 0.72, 0.68);
+  let foam = vec3<f32>(0.96, 0.98, 0.97);
+  let sunLift = clamp(F.sunDir.y * 1.4 + 0.4, 0.3, 1.2);
+  let col = mix(water, foam, clamp(in.alpha, 0.0, 1.0)) * sunLift;
+  return vec4<f32>(col, core * in.alpha);
+}
 `;
 }
 
@@ -1425,47 +1477,33 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
       { binding: 3, visibility: FS, texture: { sampleType: 'depth', multisampled: msaa > 1 } }
     ]
   });
+  // The screen-space sheet (vsSplat / fsFluidShade) is a second surface and is not built.
+  // Breaking particles and the solver's thrown droplets draw in the same pass as the water.
+  let splatPipe = null, thickPipe = null, sprayPipe = null, breakPipe = null, partBG = null;
+  if (geoLayout) {
   const ssfrPL = device.createPipelineLayout({ bindGroupLayouts: [geoLayout, ssfrLayout] });
-  const splatPipe = device.createRenderPipeline({
+  const dropTarget = {
+    format: swapFmt,
+    blend: {
+      color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+      alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' }
+    }
+  };
+  breakPipe = device.createRenderPipeline({
     layout: ssfrPL,
-    vertex: { module: ssfrMod, entryPoint: 'vsSplat' },
-    fragment: { module: ssfrMod, entryPoint: 'fsSplat', targets: [{ format: 'r32float' }, { format: 'rgba16float' }] },
-    primitive: { topology: 'triangle-list', cullMode: 'none' },
-    depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' }
-  });
-  const thickPipe = device.createRenderPipeline({
-    layout: ssfrPL,
-    vertex: { module: ssfrMod, entryPoint: 'vsThick' },
-    fragment: {
-      module: ssfrMod,
-      entryPoint: 'fsThick',
-      targets: [{
-        format: 'rgba16float',
-        blend: {
-          color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
-          alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }
-        }
-      }]
-    },
-    primitive: { topology: 'triangle-list', cullMode: 'none' }
-  });
-  const sprayPipe = device.createRenderPipeline({
-    layout: ssfrPL,
-    vertex: { module: ssfrMod, entryPoint: 'vsSpray' },
-    fragment: {
-      module: ssfrMod,
-      entryPoint: 'fsSpray',
-      targets: [{
-        format: swapFmt,
-        blend: {
-          color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-          alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' }
-        }
-      }]
-    },
+    vertex: { module: ssfrMod, entryPoint: 'vsBreak' },
+    fragment: { module: ssfrMod, entryPoint: 'fsBreak', targets: [dropTarget] },
     primitive: { topology: 'triangle-list', cullMode: 'none' },
     depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'always' }
   });
+  sprayPipe = device.createRenderPipeline({
+    layout: ssfrPL,
+    vertex: { module: ssfrMod, entryPoint: 'vsSpray' },
+    fragment: { module: ssfrMod, entryPoint: 'fsSpray', targets: [dropTarget] },
+    primitive: { topology: 'triangle-list', cullMode: 'none' },
+    depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'always' }
+  });
+  }
 
   let ssfrW = 2, ssfrH = 2;
   let ssfrDepthTex = null, ssfrDepthView = null;
@@ -1606,22 +1644,24 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     fuF[28] = oldSeaX; fuF[29] = oldSeaZ; fuF[30] = 0; fuF[31] = 0;
     device.queue.writeBuffer(fluidUBuf, 0, fuBuf);
 
-    const isPosDbg = debugMode === 2;
-    suF[0] = originX; suF[1] = originZ; suF[2] = lu; suF[3] = lv;
-    suF[4] = alongX; suF[5] = alongZ; suF[6] = seaX; suF[7] = seaZ;
-    suF[8] = isPosDbg ? 0.06 : preset.pRad; suF[9] = ssfrW; suF[10] = ssfrH; suF[11] = isPosDbg ? 0 : preset.blurRad;
-    device.queue.writeBuffer(splatUBuf, 0, suF);
-
-    const r1 = isPosDbg ? 0 : preset.blurRad;
-    const r2 = isPosDbg ? 0 : Math.max(3, preset.blurRad - 2);
-    bH1[0] = 1; bH1[1] = 0; bH1[2] = r1; bH1[3] = ssfrW; bH1[4] = ssfrH; bH1[5] = 2;
-    bV1[0] = 0; bV1[1] = 1; bV1[2] = r1; bV1[3] = ssfrW; bV1[4] = ssfrH; bV1[5] = 2;
-    bH2[0] = 1; bH2[1] = 0; bH2[2] = r2; bH2[3] = ssfrW; bH2[4] = ssfrH; bH2[5] = 1;
-    bV2[0] = 0; bV2[1] = 1; bV2[2] = r2; bV2[3] = ssfrW; bV2[4] = ssfrH; bV2[5] = 1;
-    device.queue.writeBuffer(blurUBufH1, 0, bH1);
-    device.queue.writeBuffer(blurUBufV1, 0, bV1);
-    device.queue.writeBuffer(blurUBufH2, 0, bH2);
-    device.queue.writeBuffer(blurUBufV2, 0, bV2);
+    // Splat and blur uniforms feed the screen-space sheet. This page does not draw it.
+    if (geoLayout) {
+      const isPosDbg = debugMode === 2;
+      suF[0] = originX; suF[1] = originZ; suF[2] = lu; suF[3] = lv;
+      suF[4] = alongX; suF[5] = alongZ; suF[6] = seaX; suF[7] = seaZ;
+      suF[8] = isPosDbg ? 0.06 : preset.pRad; suF[9] = ssfrW; suF[10] = ssfrH; suF[11] = isPosDbg ? 0 : preset.blurRad;
+      device.queue.writeBuffer(splatUBuf, 0, suF);
+      const r1 = isPosDbg ? 0 : preset.blurRad;
+      const r2 = isPosDbg ? 0 : Math.max(3, preset.blurRad - 2);
+      bH1[0] = 1; bH1[1] = 0; bH1[2] = r1; bH1[3] = ssfrW; bH1[4] = ssfrH; bH1[5] = 2;
+      bV1[0] = 0; bV1[1] = 1; bV1[2] = r1; bV1[3] = ssfrW; bV1[4] = ssfrH; bV1[5] = 2;
+      bH2[0] = 1; bH2[1] = 0; bH2[2] = r2; bH2[3] = ssfrW; bH2[4] = ssfrH; bH2[5] = 1;
+      bV2[0] = 0; bV2[1] = 1; bV2[2] = r2; bV2[3] = ssfrW; bV2[4] = ssfrH; bV2[5] = 1;
+      device.queue.writeBuffer(blurUBufH1, 0, bH1);
+      device.queue.writeBuffer(blurUBufV1, 0, bV1);
+      device.queue.writeBuffer(blurUBufH2, 0, bH2);
+      device.queue.writeBuffer(blurUBufV2, 0, bV2);
+    }
 
     shF[0] = originX; shF[1] = originZ; shF[2] = dx; shF[3] = nx;
     shF[4] = alongX; shF[5] = alongZ; shF[6] = seaX; shF[7] = seaZ;
@@ -1780,6 +1820,36 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     pass.draw(6, preset.spray);
   }
 
+  function setDepth(sceneDepthView) {
+    if (!geoLayout || !sceneDepthView) return;
+    partBG = device.createBindGroup({
+      layout: ssfrLayout,
+      entries: [
+        { binding: 0, resource: { buffer: splatUBuf } },
+        { binding: 1, resource: { buffer: partBuf } },
+        { binding: 2, resource: { buffer: sprayBuf } },
+        { binding: 3, resource: sceneDepthView }
+      ]
+    });
+  }
+
+  // Lip, bore, and thrown droplets. The free surface itself is the water mesh.
+  function drawFluid(pass, geoBG) {
+    if (!partBG || !breakPipe || preset.particles === 0 || debugMode === 3) return 0;
+    pass.setPipeline(breakPipe);
+    pass.setBindGroup(0, geoBG);
+    pass.setBindGroup(1, partBG);
+    // A spread of the solver's particles. The rest still move the mesh and the spray.
+    pass.draw(6, Math.min(preset.particles, 8192));
+    if (sprayPipe && preset.spray > 0) {
+      pass.setPipeline(sprayPipe);
+      pass.setBindGroup(0, geoBG);
+      pass.setBindGroup(1, partBG);
+      pass.draw(6, preset.spray);
+    }
+    return preset.particles;
+  }
+
   function setQuality(level) {
     const next = FLUID_PRESETS[level];
     if (!next) return false;
@@ -1860,6 +1930,8 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     resize: allocateSSFR,
     encodeSSFR: encodeSSFR,
     drawSpray: drawSpray,
+    setDepth: setDepth,
+    drawFluid: drawFluid,
     setQuality: setQuality,
     getStats: getStats,
     dumpParticles: dumpParticles,

@@ -1,0 +1,35 @@
+{
+  "name": "windward",
+  "private": true,
+  "description": "Windward product + Windward OS (company tooling under tools/company-os)",
+  "scripts": {
+    "company:validate": "npm --prefix tools/company-os run company:validate",
+    "company:daily": "npm --prefix tools/company-os run company:daily",
+    "company:verify": "npm --prefix tools/company-os run company:verify",
+    "company:improve": "npm --prefix tools/company-os run company:improve",
+    "company:evaluate": "npm --prefix tools/company-os run company:evaluate",
+    "company:improve:product": "npm --prefix tools/company-os run company:improve:product",
+    "company:improve:engineering": "npm --prefix tools/company-os run company:improve:engineering",
+    "company:improve:agents": "npm --prefix tools/company-os run company:improve:agents",
+    "company:improve:meta": "npm --prefix tools/company-os run company:improve:meta",
+    "company:improve:report": "npm --prefix tools/company-os run company:improve:report",
+    "company:improve:validate": "npm --prefix tools/company-os run company:improve:validate",
+    "company:test": "npm --prefix tools/company-os test",
+    "aei:validate": "npm --prefix tools/aei run aei:validate",
+    "aei:inventory": "npm --prefix tools/aei run aei:inventory",
+    "aei:baseline": "npm --prefix tools/aei run aei:baseline",
+    "aei:foundation": "npm --prefix tools/aei run aei:foundation",
+    "aei:cycle": "npm --prefix tools/aei run aei:cycle",
+    "aei:test": "npm --prefix tools/aei test",
+    "aei:dashboard": "npm --prefix tools/aei run aei:dashboard",
+    "product:spray": "node --test source/spray-lod.test.mjs",
+    "product:budget": "node source/budget-gate.mjs",
+    "product:pack": "node source/pack-gate.mjs",
+    "security:gate": "node source/security-gate.mjs",
+    "agent:check": "node tools/agent/check.mjs",
+    "agent:status": "node tools/agent/status.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

@@ -183,7 +183,7 @@ const BUGS = [
   { id: 'ant', site: 'litter', n: 96, len: 0.007, reach: 6, tints: [[0.22, 0.07, 0.03], [0.05, 0.04, 0.035]] },
   { id: 'firefly', site: 'shade', n: 80, len: 0.012, reach: 24, tints: [[1, 1, 1]] }
 ];
-globalThis.__wwAB = (e) => wwRegisterSpecies(BUGS, e);
+globalThis.__wwAB = (e) => { if (typeof wwRegisterSpecies === 'function') wwRegisterSpecies(BUGS, e); };
 
 const BUG_STEER_OPT = {
   slowDist: 0.8, slowSlope: 3.2, fastSlope: 5.5,

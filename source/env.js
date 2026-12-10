@@ -331,6 +331,21 @@ function boltStep(dt, cx, cz, fx, fz) {
   for (let i = bolt.due.length - 1; i >= 0; i--) if ((bolt.due[i][0] -= dt) <= 0) { heard = bolt.due[i][1]; bolt.due.splice(i, 1); }
   return heard;
 }
+// Fetch-limited sea. Same 90 km fetch and peak as the FFT, so the ear and the
+// trains share one period. Height is the Holthuijsen fetch-limited Hs.
+const SEA_G = 9.81, SEA_FETCH = 90000;
+function seaFill(u, o) {
+  const uu = u < 0.4 ? 0.4 : u;
+  const wp = 22 * Math.pow(SEA_G * SEA_G / (uu * SEA_FETCH), 1 / 3);
+  const xh = SEA_G * SEA_FETCH / (uu * uu);
+  o.hs = Math.min(6.5, 0.0016 * (uu * uu / SEA_G) * Math.sqrt(xh));
+  o.tp = Math.min(16, Math.max(3.2, 6.28318530718 / wp));
+  o.steep = o.hs * 0.5 * wp * wp / SEA_G;
+  return o;
+}
+const SEA_REF = seaFill(4.5, {});
+env.seaState = seaFill(4.5, {});
+function envCommitSea() { seaFill(env.speed, env.seaState); }
 function envStep(dt, time, placeCover, placeHaze, seaDir, seaAmp) {
   // A space ease owns the hour and the weather row until it arrives, and a held space
   // keeps them there. Otherwise the clock and the slow weather chase run as before.
@@ -395,6 +410,8 @@ function envStep(dt, time, placeCover, placeHaze, seaDir, seaAmp) {
   // Live sea scale: trades set the base; thunderstorms / heavy rain push swell + breakers up.
   const stormSea = Math.min(1, env.cover * (0.35 + 0.65 * v[1]));
   env.sea = (0.72 + 0.28 * (env.speed / 4.5)) * (1 + 0.75 * stormSea);
+  // Hs, period, steepness and whitecaps for this wind. Light, foam, surf and the score read it.
+  envCommitSea();
   // Cloud rides faster air than the ground feels. Gust cells travel slower than the wind in them.
   envSky(dt, placeCover);
   env.gustOff[0] += env.wx0 * env.speed * 0.6 * dt; env.gustOff[1] += env.wz0 * env.speed * 0.6 * dt;

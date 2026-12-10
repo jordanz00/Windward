@@ -96,7 +96,7 @@ Capture helpers (`?tod=`, `?wx=`, `?shot=`, `?space=`, and related flags) are do
 
 ## How it is built
 
-`source/` is the readable copy. `node source/build.mjs` writes `index.html` and reports sizes. The shipped page strips comments and spare whitespace but keeps names so runtime errors still map to source. `node source/build.mjs --dev` packs the page without that strip.
+`source/` is the readable copy. `node source/build.mjs` writes `index.html` and reports sizes. The shipped page strips comments and spare whitespace but keeps names so runtime errors still map to source. `node source/build.mjs --dev` packs the page without that strip. `node source/pack-gate.mjs` checks that the packer still produces runnable JavaScript and that `index.html` was packed by that same code.
 
 | File | Role |
 |---|---|
@@ -109,10 +109,10 @@ Capture helpers (`?tod=`, `?wx=`, `?shot=`, `?space=`, and related flags) are do
 | `source/fish.js` | Reef, coral, seagrass, fish |
 | `source/env.js` | Shared hour, sun/moon, weather, wind |
 | `source/insects.js` | Insects and flowering shrubs |
-| `source/world-gen.js` | Plant meshes, forest mask, instance scatter |
-| `source/audio.js` | Procedural surf, wind, wildlife, and weather voices |
-| `source/app.js` | WebGPU app, camera, placement, and the frame |
-| `source/bench.js` | Repeatable fly-through benchmark |
+| `source/birds.js` | Flocks, wing shader, shore and forest birds |
+| `source/app.js` | WebGPU app, camera, vegetation, audio |
+| `source/bench.js` | Repeatable fly-through benchmark (deferred, not in the critical gzip) |
+| `source/pack.mjs` | Comment-and-whitespace packer used by the build |
 | `source/ui.css` | Overlay UI |
 | `source/build.mjs` | Packs the files above into `index.html` |
 
@@ -121,7 +121,7 @@ Nothing is allocated per frame on purpose: uniforms, instance lists, and scratch
 
 ## Size
 
-Kilobytes are 1024 bytes. `node source/build.mjs` prints current figures; roughly:
+Kilobytes below are 1024 bytes. The gate compares raw bytes, so a line that prints `200.0 KB` can still be a different byte count than the ceiling.
 
 | | |
 |---|---|
@@ -132,7 +132,7 @@ Kilobytes are 1024 bytes. `node source/build.mjs` prints current figures; roughl
 | brotli | ~214 KB |
 | critical gzip (css+js) | ~226 KB |
 
-Size ceilings (currently 1024 KB each for gzip, brotli, and critical gzip, raised by the owner for the new ocean) are enforced by `node source/budget-gate.mjs`. Deep-sea/sharks load deferred inside the same HTML file. The page fetches nothing after load: no images, models, audio, fonts, or external scripts. README images under `media/` are for GitHub only.
+The hard ceiling is 1024 KiB for page gzip, page brotli, and critical gzip. Critical gzip at 250 KiB is a target that still passes. `node source/budget-gate.mjs` enforces that. Deep-sea/sharks load deferred inside the same HTML file. The page fetches nothing after load: no images, models, audio, fonts, or external scripts. README images under `media/` are for GitHub only.
 
 ## Performance
 

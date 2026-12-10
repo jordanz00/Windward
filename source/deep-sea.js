@@ -21,26 +21,26 @@
         tail: [0.74, 0.3, 0], dorsal: [0.3, 0.74, 0.036, 0], anal: [0.54, 0.74, 0.03, 0], pect: [0.25, -0.02, 0.15, 0.35], eye: [0.07, 0.03, 0.023, 0.05],
         fin: [[0.15, 0.55, 0.55], [0.08, 0.22, 0.28]],
         role: 2, cruise: 0.28, burst: 1.2, turn: 5, sep: 0.12, clear: 0.08, top_: 0.35, shy: 1.1, wander: 0.4, idle: 0.25, coh: 0.7, ali: 0.35, wag: 1.15, scull: 0.9, prey: 1, shapeOf: 7 },
-      { name: 'bluntnose sixgill', len: [1.85, 2.45], sb: 0.82, top: [0.125, 0.36, 0.55], bot: [0.11, 0.4, 0.6], wid: [0.085, 0.34, 0.55], ped: 0.028,
+      { name: 'bluntnose sixgill', len: [3.6, 4.8], sb: 0.82, top: [0.125, 0.36, 0.55], bot: [0.11, 0.4, 0.6], wid: [0.085, 0.34, 0.55], ped: 0.028,
         tail: [0.48, 0.4, 0.2], dorsal: [0.48, 0.78, 0.07, 0], anal: [0.58, 0.8, 0.045, 0], pect: [0.2, -0.04, 0.26, 0.42], eye: [0.075, 0.015, 0.016, -0.2],
         fin: [[0.16, 0.14, 0.12], [0.06, 0.05, 0.05]],
-        role: 4, cruise: 0.42, burst: 1.35, turn: 0.95, sep: 2.8, clear: 0.75, top_: 1.45, shy: 5.5, wander: 0.07, idle: 0.88, coh: 0.25, ali: 0.15, wag: 1.05, scull: 0.1, prey: 0, coarse: 1 },
-      { name: 'bigeye sixgill', len: [1.35, 1.85], sb: 0.82, top: [0.12, 0.36, 0.55], bot: [0.105, 0.4, 0.6], wid: [0.08, 0.34, 0.55], ped: 0.026,
+        role: 4, cruise: 0.55, burst: 1.6, turn: 0.7, sep: 4.2, clear: 1.1, top_: 7.2, shy: 8.0, wander: 0.05, idle: 0.88, coh: 0.25, ali: 0.15, wag: 0.85, scull: 0.1, prey: 0, coarse: 1 },
+      { name: 'bigeye sixgill', len: [1.45, 1.8], sb: 0.82, top: [0.12, 0.36, 0.55], bot: [0.105, 0.4, 0.6], wid: [0.08, 0.34, 0.55], ped: 0.026,
         tail: [0.48, 0.38, 0.2], dorsal: [0.48, 0.78, 0.065, 0], anal: [0.58, 0.8, 0.04, 0], pect: [0.2, -0.04, 0.24, 0.4], eye: [0.08, 0.03, 0.024, 0.05],
         fin: [[0.14, 0.13, 0.12], [0.05, 0.05, 0.05]],
-        role: 4, cruise: 0.48, burst: 1.5, turn: 1.1, sep: 2.4, clear: 0.65, top_: 1.35, shy: 4.8, wander: 0.09, idle: 0.85, coh: 0.3, ali: 0.2, wag: 1.0, scull: 0.12, prey: 0, coarse: 1, shapeOf: 16 },
-      { name: 'greenland shark', len: [2.2, 2.9], sb: 0.84, top: [0.14, 0.4, 0.5], bot: [0.12, 0.42, 0.55], wid: [0.1, 0.38, 0.5], ped: 0.032,
+        role: 4, cruise: 0.5, burst: 1.5, turn: 0.95, sep: 2.2, clear: 0.8, top_: 6.5, shy: 6.0, wander: 0.07, idle: 0.85, coh: 0.3, ali: 0.2, wag: 0.9, scull: 0.12, prey: 0, coarse: 1, shapeOf: 16 },
+      { name: 'greenland shark', len: [4.0, 5.4], sb: 0.84, top: [0.14, 0.4, 0.5], bot: [0.12, 0.42, 0.55], wid: [0.1, 0.38, 0.5], ped: 0.032,
         tail: [0.35, 0.36, 0.35], dorsal: [0.4, 0.7, 0.055, 3], anal: [0.55, 0.74, 0.035, 3], pect: [0.22, -0.03, 0.22, 0.5], eye: [0.07, 0.025, 0.014, -0.1],
         fin: [[0.22, 0.2, 0.16], [0.1, 0.09, 0.07]],
-        role: 4, cruise: 0.28, burst: 0.85, turn: 0.7, sep: 3.5, clear: 0.85, top_: 6.2, shy: 6.5, wander: 0.04, idle: 0.92, coh: 0.15, ali: 0.1, wag: 0.75, scull: 0.08, prey: 0, coarse: 1, shapeOf: 16 },
-      { name: 'cookiecutter shark', len: [0.28, 0.42], sb: 0.78, top: [0.1, 0.4, 0.7], bot: [0.095, 0.42, 0.75], wid: [0.07, 0.38, 0.7], ped: 0.028,
+        role: 4, cruise: 0.32, burst: 0.9, turn: 0.55, sep: 5.0, clear: 1.3, top_: 8.0, shy: 9.0, wander: 0.03, idle: 0.92, coh: 0.15, ali: 0.1, wag: 0.65, scull: 0.08, prey: 0, coarse: 1, shapeOf: 16 },
+      { name: 'cookiecutter shark', len: [0.4, 0.54], sb: 0.78, top: [0.1, 0.4, 0.7], bot: [0.095, 0.42, 0.75], wid: [0.07, 0.38, 0.7], ped: 0.028,
         tail: [0.55, 0.28, 0.15], dorsal: [0.35, 0.65, 0.04, 3], anal: [0.5, 0.7, 0.03, 3], pect: [0.24, -0.02, 0.14, 0.35], eye: [0.09, 0.02, 0.02, 0.0],
         fin: [[0.28, 0.22, 0.18], [0.12, 0.08, 0.06]],
-        role: 5, cruise: 0.35, burst: 1.6, turn: 2.8, sep: 0.55, clear: 0.45, top_: 2.8, shy: 2.4, wander: 0.22, idle: 0.7, coh: 0.85, ali: 0.75, wag: 1.2, scull: 0.25, prey: 0, coarse: 1 },
-      { name: 'great white', len: [3.8, 4.6], sb: 0.78, top: [0.12, 0.4, 0.65], bot: [0.1, 0.42, 0.7], wid: [0.08, 0.36, 0.6], ped: 0.025,
-        tail: [0.85, 0.4, 0], dorsal: [0.28, 0.55, 0.16, 2], anal: [0.52, 0.72, 0.06, 2], pect: [0.24, -0.04, 0.32, 0.35], eye: [0.07, 0.04, 0.02, 0.05],
-        fin: [[0.72, 0.74, 0.76], [0.16, 0.17, 0.18]],
-        role: 4, cruise: 0.9, burst: 3.2, turn: 0.75, sep: 5, clear: 0.85, top_: 1.05, shy: 7.5, wander: 0.05, idle: 0.82, coh: 0.3, ali: 0.15, wag: 0.55, scull: 0.1, prey: 0, shapeOf: 10 },
+        role: 5, cruise: 0.35, burst: 1.6, turn: 2.8, sep: 0.7, clear: 0.5, top_: 8.0, shy: 3.0, wander: 0.18, idle: 0.7, coh: 0.85, ali: 0.75, wag: 1.2, scull: 0.25, prey: 0, coarse: 1 },
+      { name: 'portuguese dogfish', len: [0.9, 1.22], sb: 0.8, top: [0.11, 0.38, 0.6], bot: [0.1, 0.4, 0.65], wid: [0.075, 0.36, 0.6], ped: 0.025,
+        tail: [0.7, 0.32, 0.1], dorsal: [0.3, 0.55, 0.09, 2], anal: [0.52, 0.72, 0.04, 2], pect: [0.23, -0.03, 0.2, 0.38], eye: [0.075, 0.035, 0.018, 0.05],
+        fin: [[0.2, 0.18, 0.16], [0.08, 0.07, 0.06]],
+        role: 4, cruise: 0.4, burst: 1.4, turn: 1.3, sep: 1.8, clear: 0.55, top_: 6.8, shy: 4.5, wander: 0.08, idle: 0.8, coh: 0.45, ali: 0.35, wag: 0.9, scull: 0.18, prey: 0, coarse: 1, shapeOf: 10 },
       // Tropical colour families 21–30. shapeOf reuses a critical mesh; fishSkin paints the body.
       { name: 'lagoon chromis', len: [0.07, 0.1], sb: 0.72, top: [0.15, 0.42, 0.8], bot: [0.15, 0.45, 0.85], wid: [0.06, 0.38, 0.7], ped: 0.036,
         tail: [0.6, 0.4, 0], dorsal: [0.24, 0.7, 0.085, 3], anal: [0.47, 0.7, 0.075, 0], pect: [0.27, -0.03, 0.17, 0.5], eye: [0.085, 0.035, 0.026, 0.1],
@@ -87,7 +87,7 @@
 
   if (typeof g.__wwABS === 'function') {
     g.__wwABS([
-      { id: 'tropicbird', role: 0, n: 8, len: 0.55, reach: 200, cruise: 10, burst: 15, flap: 3.6, glide: 0.68,
+      { id: 'tropicbird', role: 0, n: 16, len: 0.55, reach: 200, cruise: 10, burst: 15, flap: 3.6, glide: 0.68,
         sep: 5, coh: 0.35, ali: 0.7, alt: [45, 110], habitat: 'sea',
         body: [0.92, 0.93, 0.94], belly: [0.96, 0.96, 0.95], tip: [0.08, 0.08, 0.1], beak: [0.75, 0.35, 0.08],
         span: 1.15, fork: 0.7, neck: 0.1 },
@@ -103,11 +103,11 @@
         sep: 1.2, coh: 0.45, ali: 0.25, alt: [3, 14], habitat: 'forest',
         body: [0.55, 0.52, 0.48], belly: [0.78, 0.76, 0.72], tip: [0.35, 0.32, 0.28], beak: [0.35, 0.28, 0.18],
         span: 0.42, fork: 0.05, neck: 0.06 },
-      { id: 'noddy', role: 0, n: 14, len: 0.4, reach: 180, cruise: 9.5, burst: 14, flap: 4.2, glide: 0.5,
+      { id: 'noddy', role: 0, n: 26, len: 0.4, reach: 180, cruise: 9.5, burst: 14, flap: 4.2, glide: 0.5,
         sep: 3.2, coh: 0.7, ali: 0.8, alt: [12, 48], habitat: 'sea',
         body: [0.12, 0.1, 0.09], belly: [0.22, 0.18, 0.14], tip: [0.05, 0.05, 0.05], beak: [0.15, 0.12, 0.1],
         span: 0.85, fork: 0.2, neck: 0.06 },
-      { id: 'whittern', role: 1, n: 16, len: 0.32, reach: 130, cruise: 11, burst: 17, flap: 8.2, glide: 0.28,
+      { id: 'whittern', role: 1, n: 30, len: 0.32, reach: 130, cruise: 11, burst: 17, flap: 8.2, glide: 0.28,
         sep: 2, coh: 0.95, ali: 1, alt: [5, 26], habitat: 'coast',
         body: [0.94, 0.95, 0.96], belly: [0.98, 0.98, 0.97], tip: [0.15, 0.15, 0.16], beak: [0.15, 0.15, 0.16],
         span: 0.78, fork: 0.35, neck: 0.06, cap: 1 },
@@ -118,7 +118,19 @@
       { id: 'plover', role: 2, n: 12, len: 0.22, reach: 50, cruise: 8, burst: 13, flap: 9.5, glide: 0.12,
         sep: 0.8, coh: 0.65, ali: 0.35, alt: [0.05, 0.25], habitat: 'beach',
         body: [0.55, 0.42, 0.16], belly: [0.9, 0.86, 0.7], tip: [0.2, 0.16, 0.08], beak: [0.15, 0.12, 0.08],
-        span: 0.58, fork: 0.04, neck: 0.05, legs: 1 }
+        span: 0.58, fork: 0.04, neck: 0.05, legs: 1 },
+      { id: 'shearwater', role: 0, n: 24, len: 0.48, reach: 210, cruise: 12, burst: 16, flap: 3.1, glide: 0.84,
+        sep: 3.2, coh: 0.85, ali: 0.95, alt: [3, 16], habitat: 'sea',
+        body: [0.22, 0.2, 0.18], belly: [0.84, 0.82, 0.76], tip: [0.08, 0.08, 0.08], beak: [0.35, 0.28, 0.18],
+        span: 1.05, fork: 0.12, neck: 0.05 },
+      { id: 'booby', role: 1, n: 18, len: 0.78, reach: 170, cruise: 12, burst: 18, flap: 3.6, glide: 0.62,
+        sep: 4, coh: 0.7, ali: 0.8, alt: [6, 32], habitat: 'coast',
+        body: [0.93, 0.94, 0.9], belly: [0.97, 0.97, 0.95], tip: [0.1, 0.12, 0.16], beak: [0.75, 0.8, 0.2],
+        span: 1.2, fork: 0.1, neck: 0.12 },
+      { id: 'swift', role: 6, n: 28, len: 0.16, reach: 110, cruise: 14, burst: 20, flap: 12, glide: 0.38,
+        sep: 1.1, coh: 1.15, ali: 1.1, alt: [16, 64], habitat: 'air',
+        body: [0.14, 0.14, 0.16], belly: [0.32, 0.3, 0.28], tip: [0.06, 0.06, 0.08], beak: [0.08, 0.08, 0.08],
+        span: 0.58, fork: 0.48, neck: 0.02, hunt: 1 }
     ]);
   }
   if (typeof g.__wwBM === 'function') g.__wwBM(function (BUGS) {
@@ -225,35 +237,73 @@
   };
 
   g.__wwSeedDeepSharks = function (ctx) {
-    const S = ctx.S, school = ctx.school, bedAt = ctx.bedAt, open = ctx.open;
-    // One animal per sector, in the top of the deep water. A swimmer's eye reaches
-    // about -5.6 m, so these routes stay near -3.3 to -4.4 m over a deep bed.
-    // Species top_ is what lets them sit there; the old 4–6 m ceiling pinned them
-    // under a dive. Cookiecutter schools and the bed-hugging dogfish are not placed.
-    const lane = function (pts, need) {
-      const out = [];
-      for (let i = 0; i < pts.length; i++) {
-        const p = [pts[i][0], pts[i][1], pts[i][2]], b = bedAt(p[0], p[2]);
-        if (b > -need) continue;
-        if (out.length && !open(out[out.length - 1], p, need)) continue;
-        out.push(p);
+    const S = ctx.S, school = ctx.school, bedAt = ctx.bedAt, open = ctx.open, rnd = ctx.rnd, f = ctx.f, reef = ctx.reef;
+    // Y stays in deep water: at least `need` metres down, and a couple of metres off the bed.
+    const deepLane = function (anchors, need) {
+      const pts = [];
+      for (let i = 0; i < anchors.length; i++) {
+        const a = anchors[i], b = bedAt(a[0], a[2]);
+        if (b > -(need + 3)) continue;
+        const y = Math.min(Math.min(a[1], -need), b + 2.4);
+        if (y > -need + 0.4) continue;
+        pts.push([a[0], y, a[2]]);
       }
-      if (out.length < 3 || !open(out[out.length - 1], out[0], need)) return null;
-      return out;
+      return pts;
     };
-    const hang = function (sp, pts) {
-      if (!pts) return;
-      school(sp, 1, pts[0], 3.2, pts, 0);
+    const park = function (x, z, need) {
+      const b = bedAt(x, z);
+      if (b > -(need + 3)) return null;
+      const y = Math.min(-need, b + 2.4);
+      return [[x, y, z], [x + 18, Math.min(y - 0.3, b + 2.2), z - 16], [x - 14, y, z + 12]];
     };
-    // Signature bluntnose — SE basin midwater. ?shark=basin frames this one.
-    hang(16, lane([[300, -3.8, -175], [268, -4.2, -198], [310, -3.9, -188], [342, -4.0, -168], [285, -3.5, -152]], 8));
-    // Second sixgill east of the shelf hulls, in open deep water. ?shark=wreck.
-    const east = lane([[286, -3.3, -8], [318, -3.8, 22], [348, -4.2, -18], [322, -4.0, -72], [292, -3.5, -58]], 8);
-    if (east) { hang(16, east); S[S.length - 1].wreck = true; }
-    // Bigeye, northern offshore.
-    hang(17, lane([[-170, -3.4, 175], [-110, -3.6, 230], [-20, -3.7, 265], [90, -3.8, 250], [40, -3.5, 275], [-80, -3.6, 255]], 6.5));
-    // Great white, west and south deep. One.
-    hang(20, lane([[-220, -3.8, -40], [-210, -4.0, -120], [-160, -4.2, -190], [-40, -4.0, -245], [90, -3.8, -250], [20, -4.2, -270], [-120, -4.0, -250]], 8.5));
+    // Signature bluntnose sixgill — SE basin, always present. Adult length, deep water only.
+    {
+      let pts = deepLane([[300, -9.5, -155], [275, -10.2, -175], [255, -9.0, -140], [285, -11.0, -190], [320, -9.6, -165], [290, -9.2, -130]], 8.5);
+      if (pts.length < 2) pts = park(290, -160, 8.5) || [];
+      if (pts.length > 1) school(16, 1, pts[0], 4.5, pts, 0);
+    }
+    {
+      const pts = deepLane([[260, -8.5, -145], [240, -9.2, -170], [285, -8.8, -185], [310, -9.4, -150], [270, -8.6, -125]], 8);
+      if (pts.length > 2) school(17, 1, pts[0], 2.2, pts, 0);
+    }
+    {
+      let pts = deepLane([[330, -12.0, -180], [300, -13.0, -210], [270, -11.5, -195], [350, -12.4, -160]], 10);
+      if (pts.length < 2) pts = park(320, -190, 10) || [];
+      if (pts.length > 1) school(18, 1, pts[0], 5.2, pts, 0);
+    }
+    for (let i = 0; i < Math.round(1 + 0.8 * f); i++) {
+      const pts = [];
+      for (let j = 0; j < 6; j++) {
+        const p = [240 + rnd() * 120, -10 - rnd() * 4, -200 + rnd() * 140], b = bedAt(p[0], p[2]);
+        if (b > -12) continue;
+        p[1] = Math.min(p[1], -9);
+        p[1] = Math.max(p[1], b + 1.6);
+        if (!pts.length || open(pts[pts.length - 1], p, 2.5)) pts.push(p);
+      }
+      if (pts.length > 2) school(19, 3 + ((rnd() * 4) | 0), pts[0], 1.6, pts, 0);
+    }
+    for (let i = 0; i < Math.round(1 + 0.7 * f); i++) {
+      const pts = [];
+      for (let j = 0; j < 6; j++) {
+        const p = [200 + rnd() * 140, -8.5 - rnd() * 4, -80 + rnd() * 200], b = bedAt(p[0], p[2]);
+        if (b > -11) continue;
+        p[1] = Math.min(-7.5, b + 2.0);
+        if (!pts.length || open(pts[pts.length - 1], p, 2.0)) pts.push(p);
+      }
+      if (pts.length > 2) school(20, 1 + ((rnd() * 2) | 0), pts[0], 1.8, pts, 0);
+    }
+    // The wreck sits in deep water. The sixgill patrols around it and does not climb into the shallows.
+    if (reef.wrecks && reef.wrecks.length) {
+      const w = reef.wrecks[0];
+      const route = [
+        [w.x + 42, -10.4, w.z - 18], [w.x + 28, -9.6, w.z - 12], [w.x + 16, -9.2, w.z + 4],
+        [w.x + 22, -9.8, w.z + 16], [w.x + 40, -10.6, w.z + 8]
+      ].map(function (p) {
+        const b = bedAt(p[0], p[2]);
+        return [p[0], Math.min(Math.max(p[1], b + 2.2), -8.0), p[2]];
+      }).filter(function (p) { return bedAt(p[0], p[2]) < -10; });
+      if (route.length > 2) school(16, 1, route[0], 4.2, route, 5);
+    }
   };
 
   function DeepSeaLife(world, reef, q) {

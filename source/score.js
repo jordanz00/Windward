@@ -1,6 +1,8 @@
 // Beneath the Blue. An original ambient score at 78 BPM.
-// The phrases and the two harmonic cycles are written out. The synthesizer
-// only performs them. Nothing here quotes another piece.
+// The phrases and the two harmonic cycles are written out. A quiet chord-tone
+// voice is generated from the chord already playing. The room, the filter and
+// how much of the melody speaks follow the hour, the weather and the water.
+// Nothing here quotes another piece.
 
 const SCORE_BPM = 78;
 const SCORE_BEAT = 60 / SCORE_BPM;
@@ -131,6 +133,7 @@ function createScore(ac, destination) {
   comp.connect(destination);
 
   let want = 0;
+  let climate = { night: 0, storm: 0, under: 0, sea: 0, cover: 0 };
   let eighth = 0;
   let formIndex = 0;
   let sectionStart = 0;
@@ -170,12 +173,14 @@ function createScore(ac, destination) {
     lfo.connect(lfoAmt);
     const nodes = [lfo, lfoAmt];
     const span = SCORE_EIGHTH * 16;
+    const cut = Math.max(320, 980 * (1 - 0.48 * climate.storm) * (1 - 0.22 * climate.night) * (1 - 0.38 * climate.under));
+    const peak = 0.07 * (1 - 0.28 * climate.storm);
     chord.pad.forEach((midi, i) => {
       const freq = scoreHz(midi);
-      const g = envGain(t, 1.15, Math.max(0.2, span - 1.3), 2.6, 0.07);
+      const g = envGain(t, 1.15, Math.max(0.2, span - 1.3), 2.6, peak);
       const filter = ac.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.frequency.value = 980;
+      filter.frequency.value = cut;
       filter.Q.value = 0.5;
       const pan = ac.createStereoPanner();
       pan.pan.value = [-0.45, -0.15, 0.18, 0.48][i] || 0;
@@ -355,7 +360,18 @@ function createScore(ac, destination) {
     }
     if (sec.arp && inChord === 14 && (Math.floor(local / 16) % 2) === 0) playBubble(chord.pad[2], t);
     const notes = melodyAt(sec.melody, local);
-    for (let i = 0; i < notes.length; i++) playBell(notes[i].n, t, notes[i].v, notes[i].d);
+    const air = (1 - 0.8 * climate.storm) * (1 - 0.5 * climate.under) * (0.78 + 0.22 * (1 - climate.night));
+    for (let i = 0; i < notes.length; i++) playBell(notes[i].n, t, notes[i].v * air, notes[i].d);
+    // Generated voice: a chord tone in a gap, never a new harmony.
+    if (!notes.length && climate.storm < 0.45 && (inChord === 4 || inChord === 12)) {
+      const h = Math.imul(e * 131 + cycle * 17 + inChord, 2246822519) >>> 0;
+      const gate = climate.under > 0.45 ? 2 : 3;
+      if ((h % gate) === 0) {
+        const tone = chord.pad[h % chord.pad.length];
+        const vel = 0.16 * (1 - climate.sea * 0.35) * (0.7 + 0.3 * (1 - climate.night));
+        playBell(tone, t, vel, 6);
+      }
+    }
   }
 
   function pump(until) {
@@ -380,6 +396,15 @@ function createScore(ac, destination) {
     pump(seconds);
   }
 
+  function setClimate(sunY, rain, wind, under, hs) {
+    const t = sunY == null ? 0.5 : sunY;
+    climate.night = t < -0.12 ? 1 : t > 0.08 ? 0 : (0.08 - t) / 0.2;
+    climate.storm = Math.min(1, (rain || 0) * 0.85 + (wind >= 13.9 ? 0.55 : 0));
+    climate.under = under || 0;
+    climate.sea = Math.min(1, (hs || 0) / 2.2);
+    send.gain.value = 0.22 * (1 + 0.85 * climate.under + 0.3 * climate.night) * (1 - 0.4 * climate.storm);
+  }
+
   function setAudible(on, vol) {
     const next = on ? 0.78 * vol : 0;
     if (Math.abs(next - want) < 0.004) return;
@@ -400,5 +425,5 @@ function createScore(ac, destination) {
     timer = 0;
   }
 
-  return { start: start, renderSpan: renderSpan, setAudible: setAudible, stop: stop, bus: bus };
+  return { start: start, renderSpan: renderSpan, setAudible: setAudible, setClimate: setClimate, stop: stop, bus: bus };
 }
