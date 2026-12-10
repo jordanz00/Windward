@@ -6,6 +6,7 @@ import vm from 'vm';
 
 const fish = readFileSync(new URL('./fish.js', import.meta.url), 'utf8');
 const app = readFileSync(new URL('./app.js', import.meta.url), 'utf8');
+const shaders = readFileSync(new URL('./shaders.js', import.meta.url), 'utf8');
 let failed = 0;
 function check(name, cond, detail) {
   if (cond) console.log('ok  ' + name);
@@ -19,13 +20,14 @@ check('digit 9 calls the snap', app.includes("e.code === 'Digit9'") && app.inclu
 const fn = app.slice(app.indexOf('function goDolphins'), app.indexOf('function goSpot'));
 check('snap is one frame', fn.includes('trip = null') && fn.includes('snapCamFeel()') && !fn.includes('goPlace') && !fn.includes('animate'));
 check('scenic fly only with spacecam', fn.includes("setFlyMode(qstr.has('spacecam'))"));
-check('pod is schooled', fish.includes('school(dolphinSp,'));
+check('pod is schooled', fish.includes('school(dsp,') || fish.includes('school(dolphinSp,'));
 check('leap stays on wwBreachBallistic', fish.includes('wwBreachBallistic(st, dt, 9.8)'));
 check('contact is offset by the surface', fish.includes('y: y - surf') && fish.includes('y = st.y + surf'));
 check('species spin uses the fin channel', fish.includes('turns * 6.2832 / airT'));
 check('shader rolls skin 95', fish.includes('spId == 95') && fish.includes('sin(in.i2.w)'));
-check('shore particles still draw', app.includes('shoreSim.drawFluid(pass, geoNow)'));
+check('the folded particle sheet is gone', app.includes('drawFluid') === false && shaders.includes('foldShore') === false);
 check('no second water sheet', app.includes('encodeSSFR') === false);
+check('stable shore still draws spray', app.includes('shoreSim.drawSpray(pass, geoNow)'));
 
 const ctx = { Math, Number, console };
 vm.createContext(ctx);

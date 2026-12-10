@@ -5,9 +5,9 @@ const PRESETS = {
   // so a retina laptop does not open above the frame the M1-class window can hold.
   // Forest understory budgets raised so BB-02/03 read dense floor + mid-layer (Crytek P0 RETURN).
   // Hostile image RETURN: BB stills must read unmistakable canopy + living floor at q=low.
-  low:  { name: 'low',  hres: 384, span: 560, terrain: 240, textent: 548, water: 200, shore: 320, breaker: [64, 8],  grass: 7200, weed: 720, palms: 120, broad: 220, forest: 1300, rocks: 40, vines: 420, moss: 780, stacks: 6,  birds: 6,  fish: 0.6, reef: 26, seagrass: 760,  shadow: 4, clouds: 1, sky: [1536, 384, 16, 256], drops: 5000, spray: 2352, refl: 1, scale: 0.85, dpr: 1,    maxPx: 1100000 },
-  med:  { name: 'med',  hres: 512, span: 560, terrain: 210, textent: 552, water: 248, shore: 384, breaker: [96, 10], grass: 9999, weed: 1600, palms: 180, broad: 260, forest: 2000, rocks: 70, vines: 600, moss: 1100, stacks: 9,  birds: 9,  fish: 1,   reef: 40, seagrass: 1720, shadow: 6, clouds: 2, sky: [2048, 512, 16, 384], drops: 9000, spray: 4704, refl: 1, scale: 0.9,  dpr: 1.1,  maxPx: 1500000 },
-  high: { name: 'high', hres: 640, span: 560, terrain: 300, textent: 556, water: 288, shore: 448, breaker: [128, 12], grass: 9999, weed: 2400, palms: 240, broad: 320, forest: 2800, rocks: 100, vines: 800, moss: 1500, stacks: 12, birds: 14, fish: 1.5, reef: 56, seagrass: 2800, shadow: 10, clouds: 3, sky: [2560, 640, 32, 512], drops: 14000, spray: 7056, refl: 1, scale: 1,   dpr: 1.25, maxPx: 2073600 }
+  low:  { name: 'low',  hres: 384, span: 560, terrain: 240, textent: 548, water: 200, shore: 320, breaker: [64, 8],  grass: 7200, weed: 720, palms: 120, broad: 220, forest: 1300, rocks: 40, vines: 420, moss: 780, stacks: 6,  birds: 6,  fish: 0.6, reef: 26, seagrass: 760,  shadow: 4, clouds: 1, sky: [1536, 384, 16, 256], drops: 5000, refl: 1, scale: 0.85, dpr: 1,    maxPx: 1100000 },
+  med:  { name: 'med',  hres: 512, span: 560, terrain: 210, textent: 552, water: 248, shore: 384, breaker: [96, 10], grass: 9999, weed: 1600, palms: 180, broad: 260, forest: 2000, rocks: 70, vines: 600, moss: 1100, stacks: 9,  birds: 9,  fish: 1,   reef: 40, seagrass: 1720, shadow: 6, clouds: 2, sky: [2048, 512, 16, 384], drops: 9000, refl: 1, scale: 0.9,  dpr: 1.1,  maxPx: 1500000 },
+  high: { name: 'high', hres: 640, span: 560, terrain: 300, textent: 556, water: 288, shore: 448, breaker: [128, 12], grass: 9999, weed: 2400, palms: 240, broad: 320, forest: 2800, rocks: 100, vines: 800, moss: 1500, stacks: 12, birds: 14, fish: 1.5, reef: 56, seagrass: 2800, shadow: 10, clouds: 3, sky: [2560, 640, 32, 512], drops: 14000, refl: 1, scale: 1,   dpr: 1.25, maxPx: 2073600 }
 };
 
 const WAVES = [
@@ -31,7 +31,6 @@ const SUN = (function () {
 })();
 
 const qstr = new URLSearchParams(location.search);
-const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Capture aid: ?no=water,shore,drops,air leaves those draws out, to see which one owns a fault.
 const NO = {};
 (qstr.get('no') || '').split(',').forEach((k) => { NO[k] = 1; });
@@ -62,6 +61,11 @@ const hintEl = $('hint');
 const statsEl = $('stats');
 const failEl = $('fail');
 const menuBtn = $('menubtn');
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function coarseOnly() {
+  return matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches;
+}
 
 function setStatus(text, t) {
   if (statusEl) statusEl.textContent = text;
@@ -188,1367 +192,6 @@ function lookYP(dx, dy, dz) {
   return [Math.atan2(dx, -dz), Math.atan2(dy, horiz)];
 }
 
-// Vertex kinds. The shader lights each one differently.
-const SOLID = 0, BARK = 1, LEAF = 2, CROWN = 3, ROCK = 4, WOOD = 9;
-function addPlantContactDisk(m, radius, col) {
-  const n = 8, cy = 0.005, r = radius || 0.18;
-  const c = col || [0.07, 0.06, 0.04];
-  const c0 = m.v(0, cy, 0, 0, 1, 0, c[0], c[1], c[2], 0, SOLID, 0, 0);
-  const rim = [];
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2;
-    rim.push(m.v(Math.cos(a) * r, cy, Math.sin(a) * r, 0, 1, 0, c[0] * 0.75, c[1] * 0.75, c[2] * 0.75, 0, SOLID, 0, 0));
-  }
-  for (let i = 0; i < n; i++) m.tri(c0, rim[i], rim[(i + 1) % n]);
-}
-function Mesh() { this.pos = []; this.nrm = []; this.col = []; this.sway = []; this.kind = []; this.uv = []; this.idx = []; }
-Mesh.prototype.v = function (x, y, z, nx, ny, nz, r, g, b, s, kind, u, v) {
-  const i = this.pos.length / 3;
-  this.pos.push(x, y, z); this.nrm.push(nx, ny, nz); this.col.push(r, g, b); this.sway.push(s || 0);
-  this.kind.push(kind === LEAF ? LEAF + (this.part || 0) : kind || 0); this.uv.push(u || 0, v || 0);
-  return i;
-};
-// Starts a leaf. Every vertex of one leaf carries the same number of its own, under 0.4, on
-// top of its kind, where everything that reads the kind rounds it away. Between two levels
-// of detail a leaf comes and goes whole by that number (fsMesh).
-Mesh.prototype.leaf = function () { this.leaves = (this.leaves || 0) + 1; this.part = (this.leaves * 0.6180339887 % 1) * 0.4; };
-Mesh.prototype.tri = function (a, b, c) { this.idx.push(a, b, c); };
-function appendMesh(dst, src, x, y, z, rot, sc, tint, sy) {
-  const c = Math.cos(rot), s = Math.sin(rot);
-  const base = dst.pos.length / 3;
-  const squash = sy || 1;
-  const tr = tint ? tint[0] : 1, tg = tint ? tint[1] : 1, tb = tint ? tint[2] : 1;
-  const vc = src.pos.length / 3;
-  for (let i = 0; i < vc; i++) {
-    let px = src.pos[i * 3] * sc, py = src.pos[i * 3 + 1] * sc * squash, pz = src.pos[i * 3 + 2] * sc;
-    const rx = px * c - pz * s, rz = px * s + pz * c;
-    dst.pos.push(rx + x, py + y, rz + z);
-    let nx = src.nrm[i * 3], ny = src.nrm[i * 3 + 1] / squash, nz = src.nrm[i * 3 + 2];
-    const nl = Math.hypot(nx, ny, nz) || 1;
-    nx /= nl; ny /= nl; nz /= nl;
-    dst.nrm.push(nx * c - nz * s, ny, nx * s + nz * c);
-    dst.col.push(src.col[i * 3] * tr, src.col[i * 3 + 1] * tg, src.col[i * 3 + 2] * tb);
-    dst.sway.push(src.sway[i]);
-    dst.kind.push(src.kind[i]); dst.uv.push(src.uv[i * 2], src.uv[i * 2 + 1]);
-  }
-  for (let k = 0; k < src.idx.length; k++) dst.idx.push(src.idx[k] + base);
-}
-
-function icosphere(sub, rad, col) {
-  const t = (1 + Math.sqrt(5)) / 2;
-  let v = [[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]];
-  const norm = (p) => { const L = Math.hypot(p[0], p[1], p[2]); return [p[0] / L, p[1] / L, p[2] / L]; };
-  v = v.map(norm);
-  let f = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]];
-  for (let s = 0; s < sub; s++) {
-    const cache = Object.create(null);
-    const mid = (a, b) => {
-      const k = a < b ? a + '_' + b : b + '_' + a;
-      if (cache[k] != null) return cache[k];
-      const p = norm([(v[a][0] + v[b][0]) * 0.5, (v[a][1] + v[b][1]) * 0.5, (v[a][2] + v[b][2]) * 0.5]);
-      v.push(p); cache[k] = v.length - 1; return v.length - 1;
-    };
-    const nf = [];
-    for (let i = 0; i < f.length; i++) {
-      const A = f[i][0], B = f[i][1], C = f[i][2];
-      const ab = mid(A, B), bc = mid(B, C), ca = mid(C, A);
-      nf.push([A, ab, ca], [B, bc, ab], [C, ca, bc], [ab, bc, ca]);
-    }
-    f = nf;
-  }
-  const m = new Mesh();
-  for (let i = 0; i < v.length; i++) {
-    const p = v[i];
-    const j = (i * 17) % 10 / 10;
-    m.v(p[0] * rad, p[1] * rad, p[2] * rad, p[0], p[1], p[2], col[0] * (0.85 + j * 0.2), col[1] * (0.85 + j * 0.2), col[2] * (0.85 + j * 0.2), 0);
-  }
-  for (let i = 0; i < f.length; i++) m.tri(f[i][0], f[i][1], f[i][2]);
-  return m;
-}
-
-// One tube, swept along a line of points, is every trunk, limb, stem, coral branch and
-// insect leg on the island. at(t, ang, len, p) describes a place on it, t along and ang
-// around, len metres from its foot, on the point p: [radius, r, g, b, sway, kind, u, v].
-// With seam each ring repeats its first vertex, for bark whose pattern has to wrap.
-// Returns the direction it ends in.
-function tube(m, pts, sides, seam, at) {
-  const n = pts.length, ring = sides + (seam ? 1 : 0), base = m.pos.length / 3;
-  let len = 0, tx = 0, ty = 1, tz = 0;
-  for (let i = 0; i < n; i++) {
-    const p = pts[i], a = pts[Math.max(i - 1, 0)], b = pts[Math.min(i + 1, n - 1)];
-    tx = b[0] - a[0]; ty = b[1] - a[1]; tz = b[2] - a[2];
-    const tl = Math.hypot(tx, ty, tz) || 1;
-    tx /= tl; ty /= tl; tz /= tl;
-    // Some direction across the line, then the one square to both.
-    const rx = Math.abs(tz) > 0.9 ? 1 : 0, rz = 1 - rx;
-    let ux = ty * rz, uy = tz * rx - tx * rz, uz = -ty * rx;
-    const ul = Math.hypot(ux, uy, uz) || 1;
-    ux /= ul; uy /= ul; uz /= ul;
-    const vx = ty * uz - tz * uy, vy = tz * ux - tx * uz, vz = tx * uy - ty * ux;
-    if (i) len += Math.hypot(p[0] - a[0], p[1] - a[1], p[2] - a[2]);
-    for (let k = 0; k < ring; k++) {
-      const ang = k / sides * 6.2832, c = Math.cos(ang), sn = Math.sin(ang);
-      const nx = ux * c + vx * sn, ny = uy * c + vy * sn, nz = uz * c + vz * sn;
-      const A = at(i / (n - 1), ang, len, p);
-      m.v(p[0] + nx * A[0], p[1] + ny * A[0], p[2] + nz * A[0], nx, ny, nz, A[1], A[2], A[3], A[4], A[5], A[6], A[7]);
-    }
-    if (i) for (let k = 0; k < sides; k++) {
-      const q = base + (i - 1) * ring + k, r = base + (i - 1) * ring + (k + 1) % ring;
-      m.tri(q, q + ring, r); m.tri(r, q + ring, r + ring);
-    }
-  }
-  return [tx, ty, tz];
-}
-// An upright stem in bark.
-function cylinder(sides, rings, r0, r1, h, col, swayTop) {
-  const m = new Mesh(), pts = [];
-  for (let i = 0; i <= rings; i++) pts.push([0, h * (i / rings), 0]);
-  tube(m, pts, sides + 3, true, (t, ang, len) => [r0 + (r1 - r0) * t, col[0] * 1.3, col[1] * 1.3, col[2] * 1.3, swayTop * t, WOOD, ang / 6.2832, len]);
-  return m;
-}
-
-function seeded(seed) {
-  let s = (seed | 0) || 1;
-  return () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
-}
-
-function addLeaflet(m, ox, oy, oz, dirx, diry, dirz, len, wid, col, sway, twist, segs) {
-  const dl = Math.hypot(dirx, diry, dirz) || 1;
-  dirx /= dl; diry /= dl; dirz /= dl;
-  let sx = -dirz, sz = dirx;
-  const sl = Math.hypot(sx, sz) || 1;
-  sx /= sl; sz /= sl;
-  const tw = twist || 0;
-  const tipC = [col[0] * 1.18, col[1] * 0.92, col[2] * 0.55];
-  m.leaf();
-  if (segs > 2) {
-    // A broad blade: a stalk, then a long oval that arches over under its own weight, folded
-    // along the midrib and a little wavy at the edge. Rows of three vertices, so the fold is real.
-    let px = ox, py = oy, pz = oz, prev = -1;
-    for (let k = 0; k <= segs; k++) {
-      const t = k / segs;
-      const w = wid * Math.pow(Math.sin(Math.PI * Math.pow(t, 0.72)), 0.6) * (1 - 0.2 * t) * (1 + 0.07 * Math.sin(t * 23 + tw * 9));
-      // The blade's own direction here: it starts along dir and bends down.
-      const bend = t * t * (0.55 + Math.abs(tw) * 0.5), ax = dirx, ay = diry - bend, az = dirz, al = Math.hypot(ax, ay, az) || 1;
-      const ux = -ay * dirx / al, uy = Math.hypot(ax, az) / al + 0.2, uz = -ay * dirz / al, ul = Math.hypot(ux, uy, uz) || 1;
-      const c = t > 0.8 ? tipC : col, sw = Math.max(sway||0,0.06)*(0.18+t*t*1.2), fold = w * 0.3;
-      const row = m.v(px, py, pz, ux / ul, uy / ul, uz / ul, c[0] * 1.1, c[1] * 1.1, c[2] * 1.1, sw, LEAF, 0, t);
-      for (const side of [1, -1]) {
-        m.v(px + sx * (w + tw * t * 0.3 * wid) * side, py + fold, pz + sz * (w + tw * t * 0.3 * wid) * side,
-          ux / ul - sx * side * 0.35, uy / ul, uz / ul - sz * side * 0.35, c[0], c[1], c[2], sw, LEAF, side, t);
-      }
-      if (prev >= 0) {
-        m.tri(prev, row, prev + 1); m.tri(prev + 1, row, row + 1);
-        m.tri(prev, prev + 2, row); m.tri(prev + 2, row + 2, row);
-      }
-      prev = row;
-      px += ax / al * len / segs; py += ay / al * len / segs; pz += az / al * len / segs;
-    }
-    return;
-  }
-  const vert = (t, side) => {
-    // Taper, slight fold, midrib bias, and a soft twist along the blade.
-    const w = wid * (1 - Math.pow(t, 1.15) * 0.9) * (0.92 + 0.08 * Math.sin(t * 9));
-    const fold = side * (0.35 + 0.25 * t) * wid * 0.45;
-    const droop = t * t * len * (0.18 + Math.abs(tw) * 0.12);
-    const twistOff = tw * t * t * len * 0.12;
-    const x = ox + dirx * len * t + sx * (w * side + twistOff) + dirx * fold * 0.15;
-    const y = oy + diry * len * t - droop + Math.abs(side) * fold * 0.35;
-    const z = oz + dirz * len * t + sz * (w * side + twistOff) + dirz * fold * 0.15;
-    const c = t > 0.68 ? tipC : col;
-    const nx = dirx * 0.15 + sx * side * 0.35, nz = dirz * 0.15 + sz * side * 0.35;
-    return m.v(x, y, z, nx, 0.85 + 0.1 * (1 - Math.abs(side)), nz, c[0], c[1], c[2], Math.max(sway||0,0.06)*(0.18+t*t*1.2), LEAF, side, t);
-  };
-  const bL = vert(0.0, 1), bR = vert(0.0, -1);
-  const mL = vert(0.38, 1), mR = vert(0.38, -1);
-  const tip = vert(1, 0);
-  m.tri(bL, mL, bR); m.tri(bR, mL, mR);
-  m.tri(mL, tip, mR);
-}
-
-// A coconut palm, in metres, leaning along +x. Level 0 carries every leaflet. The
-// coarser levels keep fewer, wider leaflets on the same trunk and the same fronds,
-// so a palm keeps its shape as it recedes.
-function makePalm(seed, lod) {
-  const rnd = seeded(seed * 9973 + 17);
-  const m = new Mesh();
-  const add = (a, b, k) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
-  const unit = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
-  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-  // Four structural families — genuinely different architecture, not scaled clones.
-  // 0 young upright dense · 1 classic mature · 2 coastal lean · 3 old tall sparse
-  const family = ((seed * 17 + (rnd() * 97) | 0) % 4);
-  const age = family === 0 ? 0.12 + rnd() * 0.22 : family === 3 ? 0.72 + rnd() * 0.28 : 0.28 + rnd() * 0.5;
-  const coastal = family === 2 ? 0.65 + rnd() * 0.35 : family === 1 ? rnd() * 0.35 : rnd() * 0.2;
-  const H = family === 0 ? 4.2 + rnd() * 1.8
-    : family === 2 ? 5.5 + rnd() * 2.8
-    : family === 3 ? 8.5 + rnd() * 3.5
-    : 6.0 + rnd() * 3.2;
-  const lean = family === 2 ? 0.35 + rnd() * 0.55
-    : family === 3 ? 0.08 + rnd() * 0.28
-    : 0.05 + coastal * 0.35 + rnd() * 0.15;
-  const topSway = 0.07 + (1 - age) * 0.045 + (family === 2 ? 0.02 : 0);
-  const trunkFat = (family === 0 ? 0.08 : family === 3 ? 0.12 : 0.095) + age * 0.04 + rnd() * 0.028;
-  const sides = [18, 8, 4][lod], rings = [48, 14, 5][lod];
-  // Trunk: out of the ground at an angle, then curving back up toward the light.
-  let P = [0, -0.2, 0];
-  let last = null;
-  const barkTone = [0.32 + age * 0.1 + family * 0.01, 0.28 + age * 0.06, 0.24 + age * 0.05];
-  // S-curve / lateral wander — stronger on coastal and old families.
-  const bowZ = (rnd() - 0.5) * (family === 2 ? 0.32 : family === 3 ? 0.22 : 0.14);
-  const bowX = (rnd() - 0.5) * (family === 2 ? 0.14 : 0.08);
-  const taper = family === 3 ? 0.038 : 0.028;
-  for (let i = 0; i <= rings; i++) {
-    const t = i / rings, s = t * H;
-    const th = lean * (1 - 0.92 * Math.pow(t, family === 2 ? 0.62 : 0.75));
-    const T = unit([Math.sin(th) + bowX * Math.sin(t * 3.1), Math.cos(th), bowZ * Math.sin(t * 2.7)]);
-    const X0 = unit(cross(T, [0, 0, 1]));
-    const X = Math.hypot(X0[0], X0[1], X0[2]) < 0.2 ? unit(cross(T, [0, 1, 0])) : X0;
-    const Z = unit(cross(X, T));
-    // Oval cross-section + scar bumps along the height.
-    const oval = 0.9 + 0.12 * Math.sin(t * 9.0 + seed);
-    const scar = 1 + (0.04 + age * 0.02) * Math.sin(t * 22.0 + seed * 0.7);
-    const r = (trunkFat - taper * t + 0.16 * Math.exp(-s / 0.45) + 0.055 * smooth01(0.92, 1, t)) * scar;
-    const row = [];
-    for (let k = 0; k <= sides; k++) {
-      const a = k / sides * 6.2832, ca = Math.cos(a) * oval, sa = Math.sin(a);
-      const nx = X[0] * ca + Z[0] * sa, ny = X[1] * ca + Z[1] * sa, nz = X[2] * ca + Z[2] * sa;
-      const shade = 0.92 + 0.1 * Math.sin(a * 3.0 + t * 8.0);
-      row.push(m.v(P[0] + nx * r, P[1] + ny * r, P[2] + nz * r, nx, ny, nz, barkTone[0] * shade, barkTone[1] * shade, barkTone[2] * shade, topSway * t * t, BARK, k / sides, s));
-    }
-    if (last) for (let k = 0; k < sides; k++) { m.tri(last[k], row[k], last[k + 1]); m.tri(last[k + 1], row[k], row[k + 1]); }
-    last = row;
-    if (i < rings) P = add(P, T, H / rings);
-  }
-  const C = P;
-  // Cap geometry so one palm stays under 65535 verts (packed as uint16).
-  const nf = family === 0 ? 22 + ((rnd() * 6) | 0)
-    : family === 3 ? 14 + ((rnd() * 5) | 0)
-    : family === 2 ? 16 + ((rnd() * 6) | 0)
-    : 18 + ((rnd() * 7) | 0);
-  const nd = family === 3 ? 2 + ((rnd() * 3) | 0) : 1 + ((rnd() * 2 + age) | 0);
-  const nseg = [18, 8, 4][lod], lseg = [4, 3, 2][lod];
-  // Whole-crown bias — irregular but coherent attachment around the trunk tip.
-  const crownBias = (rnd() - 0.5) * (family === 2 ? 0.75 : 0.5);
-  const crownGap = family === 0 ? 0.1 + rnd() * 0.12
-    : family === 3 ? 0.24 + rnd() * 0.28
-    : 0.15 + rnd() * 0.22;
-  const frondLen0 = family === 0 ? 3.2 : family === 3 ? 4.2 : 3.7;
-  for (let j = 0; j < nf + nd; j++) {
-    const dead = j >= nf;
-    // 0 has just opened at the top of the crown. 1 is about to fall.
-    const age = dead ? 1.1 : (j + rnd() * 0.7) / nf;
-    // Milder azimuth/elevation jitter — extreme random el0 created spiked / broken silhouettes.
-    const az0 = j * 2.39996 + crownBias + (rnd() - 0.5) * 0.85 + Math.sin(j * 1.7 + seed) * 0.28;
-    // Oldest live fronds drop into a skirt so the palm's outline is a crown, not a fan.
-    const skirt = !dead && age > 0.8 ? (age - 0.8) * 1.55 : 0;
-    const el0 = dead ? -1.2 - rnd() * 0.25
-      : (family === 0 ? 1.1 : 0.98) - Math.pow(age, family === 3 ? 0.98 : 1.08) * (family === 3 ? 2.0 : 1.82)
-        - skirt + (rnd() - 0.5) * 0.28 + crownBias * 0.12;
-    const L = dead ? 2.3 + rnd() * 0.8
-      : frondLen0 + (family === 3 ? 2.1 : 1.85) * Math.sin(Math.min(1, age * 1.15 + 0.1) * Math.PI) + rnd() * 0.5;
-    const droop = dead ? 0.12
-      : Math.min(1.85, (family === 3 ? 1.0 : family === 2 ? 0.95 : 0.8) + age * 1.05 + rnd() * 0.35);
-    const curl = (rnd() - 0.5) * 1.05 + crownBias * 0.35, twist = (rnd() - 0.5) * 2.2 * (0.25 + age);
-    // Restrained tip sway weights — large values tore crowns under wind shaders.
-    const tipSwayAmt = 0.08 + rnd() * 0.1;
-    const widthK = (family === 0 ? 0.017 : 0.014) + rnd() * 0.008;
-    const lenK = 0.78 + rnd() * 0.45, hang0 = rnd() * 0.35 + (family === 3 ? 0.12 : 0);
-    const fr = seeded(seed * 131 + j * 977 + 5);
-    // Rachis rooted at crown — continuous attachment, no floating stubs.
-    const pts = [];
-    let p = [C[0] + Math.cos(az0) * 0.08, C[1] - 0.18 + (1 - Math.min(age, 1)) * 0.28, C[2] + Math.sin(az0) * 0.08];
-    for (let k = 0; k <= nseg; k++) {
-      const t = k / nseg;
-      const e = el0 - droop * Math.pow(t, 1.75), az = az0 + curl * t * t * (0.65 + t), ro = twist * t;
-      const ce = Math.cos(e), se = Math.sin(e), ca = Math.cos(az), sa = Math.sin(az);
-      const T = [ce * ca, se, ce * sa], S0 = [-sa, 0, ca], U0 = [-se * ca, ce, -se * sa];
-      const cr = Math.cos(ro), sr = Math.sin(ro);
-      const S = [S0[0] * cr + U0[0] * sr, S0[1] * cr + U0[1] * sr, S0[2] * cr + U0[2] * sr];
-      const U = [U0[0] * cr - S0[0] * sr, U0[1] * cr - S0[1] * sr, U0[2] * cr - S0[2] * sr];
-      pts.push({ p: p, T: T, S: S, U: U });
-      p = add(p, T, L / nseg);
-    }
-    const rc = dead ? [0.3, 0.22, 0.12] : [0.27 - age * 0.05, 0.3 - age * 0.06, 0.1];
-    const ring = lod === 0 ? [[1, 0], [0, 1], [-1, 0], [0, -1]] : [[1, 0], [-1, 0]];
-    let prev = null;
-    for (let k = 0; k <= nseg; k++) {
-      const q = pts[k], t = k / nseg;
-      const w = 0.006 + 0.032 * (1 - t) + 0.045 * Math.max(0, 1 - t / 0.12), hgt = w * 0.5;
-      const row = ring.map((ab) => {
-        const o = add(add(q.p, q.S, ab[0] * w), q.U, ab[1] * hgt);
-        const n0 = lod === 0 ? add(add([0, 0, 0], q.S, ab[0]), q.U, ab[1]) : q.U;
-        const n = unit(n0);
-        return m.v(o[0], o[1], o[2], n[0], n[1], n[2], rc[0], rc[1], rc[2], topSway + tipSwayAmt * t * t, SOLID);
-      });
-      if (prev) for (let i = 0; i < (ring.length > 2 ? ring.length : 1); i++) {
-        const i1 = (i + 1) % ring.length;
-        m.tri(prev[i], row[i], prev[i1]); m.tri(prev[i1], row[i], row[i1]);
-      }
-      prev = row;
-    }
-    // Leaflet density by LOD — avoid oversized mid/far blades that stretch under wind.
-    const per = Math.max(3, Math.round(L * [13, 4.8, 1.5][lod]));
-    const W = widthK * [1.35, 2.6, 4.2][lod] * (dead ? 0.55 : 1);
-    const lift = dead ? -0.15 : 0.28 - age * 0.45;
-    const hang = dead ? 1.8 : Math.min(1.55, 0.3 + age * 1.25 + hang0);
-    const young = sat(1 - age / 0.3), old = sat((age - 0.72) / 0.28);
-    const hue = ((seed * 17 + j * 13) % 97) / 97;
-    const green = dead ? [0.28, 0.2, 0.1] : [
-      0.065 + young * 0.07 + old * 0.11 + hue * 0.045,
-      0.14 + young * 0.08 + old * 0.02 + (1 - hue) * 0.035,
-      0.035 + young * 0.015 + old * 0.01];
-    for (let side = -1; side <= 1; side += 2) {
-      for (let i = 0; i < per; i++) {
-        if (!dead && fr() < crownGap * (0.4 + age * 0.85)) continue;
-        // Stable spacing along rachis — less random stagger = fewer intersecting blades.
-        const u = (i + 0.4 + (fr() - 0.5) * 0.35 + (side < 0 ? 0.06 : 0)) / per, t = 0.12 + u * 0.88;
-        const f = Math.min(nseg - 1e-4, t * nseg), k0 = f | 0, A = pts[k0];
-        const T = A.T;
-        const len = (dead ? 0.45 : lenK) * Math.pow(Math.sin(Math.PI * (0.06 + 0.92 * Math.pow(u, 0.55))), 0.72)
-          * (1 - 0.3 * u) * (0.82 + fr() * 0.28);
-        if (len < 0.08) continue;
-        const phi = 1.0 - u * 0.5 + (fr() - 0.5) * 0.28 + side * 0.08;
-        const lu = lift + (fr() - 0.5) * 0.28 + (side < 0 ? -0.04 : 0.04);
-        const cp = Math.cos(phi), sp = Math.sin(phi) * side;
-        const d = unit([T[0] * cp + A.S[0] * sp + A.U[0] * lu, T[1] * cp + A.S[1] * sp + A.U[1] * lu, T[2] * cp + A.S[2] * sp + A.U[2] * lu]);
-        const hg = hang * (0.8 + fr() * 0.35);
-        const tone = (0.8 + fr() * 0.35) * (0.5 + 0.5 * smooth01(0.15, 2.2, t * L)) * (1 - 0.22 * Math.min(1, age));
-        // Shared sway weight along this leaflet (shader phases by uv, not by random per vert).
-        const sw0 = topSway + tipSwayAmt * t * t;
-        const B = pts[k0 + 1].p, fk = f - k0;
-        let q = [A.p[0] + (B[0] - A.p[0]) * fk, A.p[1] + (B[1] - A.p[1]) * fk, A.p[2] + (B[2] - A.p[2]) * fk];
-        let pl = -1, pr = -1;
-        // Mild fold shared for the whole leaflet — avoids left/right normal spikes.
-        const fold0 = 0.28 + fr() * 0.12;
-        const twistN = (fr() - 0.5) * 0.1;
-        m.leaf();
-        for (let k = 0; k <= lseg; k++) {
-          const s = k / lseg;
-          const dir = unit([d[0], d[1] - hg * Math.pow(s, 1.25), d[2]]);
-          let n = cross(T, dir);
-          n = Math.hypot(n[0], n[1], n[2]) < 0.05 ? unit(A.U) : unit([n[0] * side, n[1] * side, n[2] * side]);
-          const a = unit(cross(n, dir));
-          const w = W * Math.min(1, 0.45 + s * 3.2) * Math.pow(1 - Math.pow(s, 2.1), 0.85);
-          const brown = old * s * s * 0.7;
-          const cr = (green[0] * (1 - brown) + 0.3 * brown) * tone, cg = (green[1] * (1 - brown) + 0.2 * brown) * tone, cb = (green[2] * (1 - brown) + 0.07 * brown) * tone;
-          const sw = sw0 + 0.04 * s;
-          if (k === lseg) {
-            if (pl < 0 || pr < 0) break;
-            const tip = m.v(q[0], q[1], q[2], n[0], n[1], n[2], cr, cg, cb, sw, LEAF, 0, 1);
-            m.tri(pl, tip, pr);
-          } else {
-            const fold = fold0 + 0.18 * s;
-            const ax = a[0] + n[0] * twistN, ay = a[1] + n[1] * twistN, az = a[2] + n[2] * twistN;
-            const al = Math.hypot(ax, ay, az) || 1;
-            const bx = ax / al, by = ay / al, bz = az / al;
-            const nl = unit([n[0] + bx * fold, n[1] + by * fold, n[2] + bz * fold]);
-            const nr = unit([n[0] - bx * fold, n[1] - by * fold, n[2] - bz * fold]);
-            const l = m.v(q[0] + bx * w, q[1] + by * w, q[2] + bz * w, nl[0], nl[1], nl[2], cr, cg, cb, sw, LEAF, 1, s);
-            const r = m.v(q[0] - bx * w, q[1] - by * w, q[2] - bz * w, nr[0], nr[1], nr[2], cr * 0.92, cg * 0.95, cb, sw, LEAF, -1, s);
-            if (pl >= 0) { m.tri(pl, l, pr); m.tri(pr, l, r); }
-            pl = l; pr = r;
-          }
-          q = add(q, dir, len / lseg);
-        }
-      }
-    }
-  }
-  if (lod < 2) {
-    const nuts = 4 + ((rnd() * 7) | 0);
-    for (let i = 0; i < nuts; i++) {
-      const a = rnd() * 6.283, rr = 0.2 + rnd() * 0.12, from = m.sway.length;
-      const nut = icosphere(1, 0.115 + rnd() * 0.03, rnd() < 0.6 ? [0.2, 0.27, 0.07] : [0.3, 0.24, 0.1]);
-      appendMesh(m, nut, C[0] + Math.cos(a) * rr, C[1] - 0.45 - rnd() * 0.3, C[2] + Math.sin(a) * rr, rnd() * 6, 1, null, 1.25);
-      for (let k = from; k < m.sway.length; k++) m.sway[k] = topSway;
-    }
-  }
-  return m;
-}
-
-// Fallen palm frond litter: a single rachis with a few dry leaflets, for beach / grove floor.
-function makeFallenFrond(seed) {
-  const rnd = seeded(seed * 419 + 9);
-  const m = new Mesh();
-  const L = 1.6 + rnd() * 1.4;
-  const curl = (rnd() - 0.5) * 0.9;
-  const brown = [0.28 + rnd() * 0.1, 0.2 + rnd() * 0.08, 0.08 + rnd() * 0.05];
-  const pts = [];
-  let p = [0, 0.02, 0];
-  const segs = 7;
-  for (let k = 0; k <= segs; k++) {
-    const t = k / segs;
-    const yaw = curl * t * t;
-    const lift = 0.04 * Math.sin(t * Math.PI) - 0.02 * t;
-    const T = [Math.cos(yaw), lift * 4, Math.sin(yaw)];
-    const len = Math.hypot(T[0], T[1], T[2]) || 1;
-    T[0] /= len; T[1] /= len; T[2] /= len;
-    const S = [-T[2], 0, T[0]];
-    pts.push({ p: p.slice(), T, S });
-    p = [p[0] + T[0] * (L / segs), p[1] + T[1] * (L / segs), p[2] + T[2] * (L / segs)];
-  }
-  let prev = null;
-  for (let k = 0; k <= segs; k++) {
-    const q = pts[k], t = k / segs, w = 0.012 * (1 - t * 0.7);
-    const a = m.v(q.p[0] + q.S[0] * w, q.p[1], q.p[2] + q.S[2] * w, 0, 1, 0, brown[0], brown[1], brown[2], 0, SOLID);
-    const b = m.v(q.p[0] - q.S[0] * w, q.p[1], q.p[2] - q.S[2] * w, 0, 1, 0, brown[0], brown[1], brown[2], 0, SOLID);
-    if (prev) { m.tri(prev, a, prev + 1); m.tri(prev + 1, a, b); }
-    prev = a;
-  }
-  const nLeaf = 5 + ((rnd() * 4) | 0);
-  for (let i = 0; i < nLeaf; i++) {
-    const t = 0.15 + rnd() * 0.75, f = t * segs, k0 = Math.min(segs - 1, f | 0);
-    const A = pts[k0], side = rnd() < 0.5 ? -1 : 1;
-    const len = 0.18 + rnd() * 0.35 * (1 - t * 0.5);
-    const col = [brown[0] * (0.85 + rnd() * 0.3), brown[1] * (0.9 + rnd() * 0.25), brown[2]];
-    addLeaflet(m, A.p[0], A.p[1] + 0.01, A.p[2],
-      A.T[0] * 0.2 + A.S[0] * side, -0.15 - rnd() * 0.2, A.T[2] * 0.2 + A.S[2] * side,
-      len, 0.018 + rnd() * 0.012, col, 0.1, (rnd() - 0.5) * 0.6);
-  }
-  return m;
-}
-
-// Fern seed%4.
-function makeFern(seed) {
-  const rnd = seeded(seed || 2);
-  const m = new Mesh(), form = seed % 4;
-  if (form === 1) { for (let i = 0; i < 6; i++) { const a = i * 1.047, c = Math.cos(a), s = Math.sin(a); addLeaflet(m, c * 0.05, 0.02, s * 0.05, c * 0.28, 1, s * 0.28, 0.38, 0.05, [0.06, 0.28, 0.07], 0.5, 0, 4); } addPlantContactDisk(m, 0.18); return m; }
-  const tall = (seed % 5) === 0;
-  const trunkH = tall ? 0.35 + rnd() * 0.55 : 0;
-  if (tall) {
-    const bark = cylinder(6, 5, 0.045, 0.03, trunkH, [0.22, 0.18, 0.12], 0.02);
-    appendMesh(m, bark, 0, 0, 0, rnd() * 3, 1, null, 1);
-  }
-  const n = tall ? 5 + (seed % 3) : 6 + (seed % 4);
-  const baseY = trunkH;
-  for (let i = 0; i < n; i++) {
-    const ang = i / n * Math.PI * 2 + rnd() * 0.7 + Math.sin(i * 1.7) * 0.2;
-    const dx = Math.cos(ang), dz = Math.sin(ang);
-    const sx = -dz, sz = dx;
-    const len = (tall ? 0.55 : 0.38) + rnd() * (tall ? 0.35 : 0.28);
-    const lift = tall ? 0.55 + rnd() * 0.35 : 0.35 + rnd() * 0.4;
-    const droop = 0.55 + rnd() * 0.7;
-    const steps = tall ? 9 : 8;
-    const col = [0.06 + rnd() * 0.05, 0.26 + rnd() * 0.14, 0.06 + rnd() * 0.03];
-    // Rachis as a thin arched stalk.
-    let prev = -1;
-    for (let s = 0; s <= steps; s++) {
-      const t = s / steps;
-      const e = lift - droop * Math.pow(t, 1.6);
-      const x = dx * t * len, z = dz * t * len;
-      const y = baseY + Math.sin(Math.max(0, e)) * len * 0.22 + t * len * Math.sin(e) * 0.35 - t * t * len * 0.08;
-      const rr = 0.008 * (1 - t * 0.7);
-      const a0 = m.v(x + sx * rr, y, z + sz * rr, sx, 0.2, sz, col[0] * 0.7, col[1] * 0.7, col[2] * 0.7, 0.25 + t * 0.4, SOLID);
-      const a1 = m.v(x - sx * rr, y, z - sz * rr, -sx, 0.2, -sz, col[0] * 0.7, col[1] * 0.7, col[2] * 0.7, 0.25 + t * 0.4, SOLID);
-      if (prev >= 0) { m.tri(prev, a0, prev + 1); m.tri(prev + 1, a0, a1); }
-      prev = a0;
-      if (s === 0 || s === steps) continue;
-      // Paired pinnae, longest mid-frond, smaller toward tip and base.
-      const bell = Math.sin(t * Math.PI);
-      const pinLen = (0.05 + bell * (tall ? 0.14 : 0.11)) * (0.75 + rnd() * 0.5);
-      const pinW = 0.008 + bell * 0.01;
-      for (let side = -1; side <= 1; side += 2) {
-        const stagger = (side < 0 ? 0.02 : 0) + (rnd() - 0.5) * 0.03;
-        addLeaflet(m, x + dx * stagger, y, z + dz * stagger,
-          dx * 0.15 + sx * side, 0.05 - t * 0.25, dz * 0.15 + sz * side,
-          pinLen, pinW, col, 0.4 + t * 0.55, (rnd() - 0.5) * 0.4);
-      }
-    }
-  }
-  addPlantContactDisk(m, tall ? 0.3 : 0.22, [0.04, 0.05, 0.03]);
-  return m;
-}
-
-// Small understory tree / juvenile palm-like canopy: short trunk, irregular radial leaves.
-function makeCanopy(seed, lod) {
-  const rnd = seeded(seed || 5);
-  const m = new Mesh();
-  const H = 0.55 + rnd() * 0.45;
-  const trunk = cylinder(7, 7, 0.085 + rnd() * 0.04, 0.035 + rnd() * 0.02, H, [0.28 + rnd() * 0.06, 0.18 + rnd() * 0.05, 0.11], 0.035);
-  appendMesh(m, trunk, 0, 0, 0, rnd() * 3, 1, null, 1);
-  const form = seed % 3;
-  const leaves = form === 0 ? 7 + (seed % 3) : form === 1 ? 10 + (seed % 4) : 6 + (seed % 3);
-  for (let i = 0; i < leaves; i++) {
-    const ang = i * 2.399 + rnd() * 0.55;
-    const reach = (form === 1 ? 0.22 : 0.3) + rnd() * (form === 2 ? 0.4 : 0.28);
-    const wid = form === 2 ? 0.14 + rnd() * 0.06 : 0.08 + rnd() * 0.05;
-    const col = [0.06 + rnd() * 0.06, 0.22 + rnd() * 0.14, 0.04 + rnd() * 0.04];
-    const up = form === 0 ? 0.55 + rnd() * 0.35 : 0.12 + rnd() * 0.4;
-    addLeaflet(m, Math.cos(ang) * 0.05, H - 0.02, Math.sin(ang) * 0.05,
-      Math.cos(ang), up, Math.sin(ang), reach, wid, col, 0.22 + rnd() * 0.12, (rnd() - 0.5) * 0.5, lod ? 0 : 4);
-  }
-  return m;
-}
-
-// Broad-leaf understory: banana-like large blades or multi-fan tropical foliage.
-function makeBroad(seed, lod) {
-  const rnd = seeded(seed || 3);
-  const m = new Mesh();
-  const form = seed % 3;
-  const H = form === 0 ? 0.28 + rnd() * 0.2 : 0.38 + rnd() * 0.28;
-  const trunk = cylinder(7, 5, form === 0 ? 0.05 : 0.07, 0.03, H, [0.28, 0.2, 0.12], 0.025);
-  appendMesh(m, trunk, 0, 0, 0, rnd() * 3, 1, null, 1);
-  if (form === 0) {
-    // Large single blades — banana / heliconia style.
-    const n = 4 + (seed % 3);
-    for (let i = 0; i < n; i++) {
-      const ang = i / n * Math.PI * 2 + rnd() * 0.6;
-      const col = [0.1 + rnd() * 0.05, 0.3 + rnd() * 0.1, 0.07];
-      addLeaflet(m, Math.cos(ang) * 0.04, H * 0.7, Math.sin(ang) * 0.04,
-        Math.cos(ang) * 0.4, 0.75 + rnd() * 0.4, Math.sin(ang) * 0.4,
-        0.42 + rnd() * 0.22, 0.085 + rnd() * 0.04, col, 0.4, (rnd() - 0.5) * 0.35, lod ? 0 : 5);
-    }
-  } else {
-    const fans = 5 + (seed % 4);
-    for (let i = 0; i < fans; i++) {
-      const ang = i / fans * Math.PI * 2 + rnd() * 0.5;
-      const reach = 0.24 + rnd() * 0.26;
-      const x = Math.cos(ang) * reach * 0.35, z = Math.sin(ang) * reach * 0.35;
-      const nLeaf = form === 1 ? 5 : 3 + ((rnd() * 3) | 0);
-      for (let k = 0; k < nLeaf; k++) {
-        const a = ang + (k - (nLeaf - 1) * 0.5) * (0.22 + rnd() * 0.12);
-        const col = [0.08 + rnd() * 0.07, 0.24 + rnd() * 0.14, 0.05 + rnd() * 0.04];
-        addLeaflet(m, x, H * (0.55 + rnd() * 0.3), z, Math.cos(a), 0.25 + rnd() * 0.45, Math.sin(a),
-          0.18 + rnd() * 0.16, 0.035 + rnd() * 0.03, col, 0.3 + rnd() * 0.2, (rnd() - 0.5) * 0.45, lod ? 0 : 3);
-      }
-    }
-  }
-  return m;
-}
-
-function makeShrub(seed) {
-  const rnd = seeded(seed || 9);
-  const m = new Mesh();
-  const dense = seed % 2 === 0;
-  const fans = dense ? 6 + (seed % 4) : 4 + (seed % 3);
-  for (let i = 0; i < fans; i++) {
-    const ang = i / fans * Math.PI * 2 + rnd() * 0.9;
-    const y = 0.01 + rnd() * 0.08;
-    const nLeaf = dense ? 5 : 3 + ((rnd() * 3) | 0);
-    for (let k = 0; k < nLeaf; k++) {
-      const a = ang + (k - (nLeaf - 1) * 0.5) * (0.28 + rnd() * 0.2);
-      const young = rnd() < 0.25;
-      const col = young
-        ? [0.22 + rnd() * 0.1, 0.4 + rnd() * 0.1, 0.1]
-        : [0.12 + rnd() * 0.1, 0.28 + rnd() * 0.12, 0.06 + rnd() * 0.03];
-      addLeaflet(m, Math.cos(ang) * (0.03 + rnd() * 0.04), y, Math.sin(ang) * (0.03 + rnd() * 0.04),
-        Math.cos(a), 0.4 + rnd() * 0.55, Math.sin(a),
-        0.12 + rnd() * 0.14, 0.022 + rnd() * 0.025, col, 0.45 + rnd() * 0.2, (rnd() - 0.5) * 0.5);
-    }
-  }
-  addPlantContactDisk(m, dense ? 0.24 : 0.18, [0.05, 0.05, 0.03]);
-  return m;
-}
-
-// Climbing vine: woody stem spiraling up a host, with dense irregular leaflets.
-function makeClimbingVine(seed) {
-  const rnd = seeded((seed | 0) * 19 + 3);
-  const m = new Mesh();
-  const H = 1.35 + rnd() * 1.6;
-  const turns = 1.4 + rnd() * 1.8;
-  const rad = 0.06 + rnd() * 0.1;
-  const pts = [];
-  const rings = 12;
-  for (let i = 0; i <= rings; i++) {
-    const t = i / rings;
-    const a = t * turns * 6.2832 + rnd() * 0.08;
-    pts.push([Math.cos(a) * rad * (0.55 + 0.55 * t), H * t, Math.sin(a) * rad * (0.55 + 0.55 * t)]);
-  }
-  const bark = [0.2 + rnd() * 0.08, 0.14 + rnd() * 0.05, 0.08 + rnd() * 0.04];
-  tube(m, pts, 5, false, (t, ang, len) => [
-    0.016 * (1 - t * 0.4), bark[0], bark[1], bark[2], 0.15 + t * 0.55, WOOD, ang / 6.2832, len
-  ]);
-  const nLeaf = 14 + ((rnd() * 10) | 0);
-  for (let i = 0; i < nLeaf; i++) {
-    const t = 0.08 + rnd() * 0.88;
-    const a = t * turns * 6.2832;
-    const px = Math.cos(a) * rad * (0.55 + 0.55 * t);
-    const pz = Math.sin(a) * rad * (0.55 + 0.55 * t);
-    const py = H * t;
-    const dead = rnd() < 0.16;
-    const col = dead
-      ? [0.28 + rnd() * 0.1, 0.2 + rnd() * 0.08, 0.08 + rnd() * 0.04]
-      : [0.05 + rnd() * 0.05, 0.24 + rnd() * 0.14, 0.04 + rnd() * 0.03];
-    const side = rnd() < 0.5 ? -1 : 1;
-    addLeaflet(m, px, py, pz,
-      Math.cos(a + side) * 0.7, 0.2 - rnd() * 0.4, Math.sin(a + side) * 0.7,
-      0.11 + rnd() * 0.16, 0.02 + rnd() * 0.018, col, 0.55 + rnd() * 0.35, (rnd() - 0.5) * 0.7);
-  }
-  return m;
-}
-
-// Hanging vine / liana cascade from an anchor height.
-function makeHangingVine(seed) {
-  const rnd = seeded((seed | 0) * 23 + 7);
-  const m = new Mesh();
-  const strands = 3 + ((rnd() * 3) | 0);
-  for (let s = 0; s < strands; s++) {
-    const ox = (rnd() - 0.5) * 0.28, oz = (rnd() - 0.5) * 0.28;
-    const drop = 1.1 + rnd() * 1.6;
-    const sway = (rnd() - 0.5) * 0.45;
-    const pts = [];
-    const rings = 10;
-    for (let i = 0; i <= rings; i++) {
-      const t = i / rings;
-      const curl = Math.sin(t * 4.2 + s) * 0.06 * t;
-      pts.push([ox + sway * t * t + curl, -drop * t, oz + Math.cos(t * 3.1 + s) * 0.045 * t]);
-    }
-    const bark = [0.18 + rnd() * 0.07, 0.13 + rnd() * 0.05, 0.07];
-    tube(m, pts, 4, false, (t, ang, len) => [
-      0.012 * (1 - t * 0.45), bark[0], bark[1], bark[2], 0.4 + t * 0.7, WOOD, ang / 6.2832, len
-    ]);
-    const nLeaf = 8 + ((rnd() * 7) | 0);
-    for (let i = 0; i < nLeaf; i++) {
-      const t = 0.1 + rnd() * 0.85;
-      const px = ox + sway * t * t, py = -drop * t, pz = oz;
-      const dead = rnd() < 0.2;
-      const col = dead
-        ? [0.32 + rnd() * 0.1, 0.22 + rnd() * 0.08, 0.09]
-        : [0.06 + rnd() * 0.05, 0.26 + rnd() * 0.12, 0.05];
-      addLeaflet(m, px, py, pz,
-        (rnd() - 0.5) * 1.2, -0.15 - rnd() * 0.55, (rnd() - 0.5) * 1.2,
-        0.1 + rnd() * 0.14, 0.018 + rnd() * 0.016, col, 0.65 + rnd() * 0.3, (rnd() - 0.5) * 0.8);
-    }
-  }
-  return m;
-}
-
-// Moss pillow / low ground cover — soft irregular mound of fronds.
-function makeMossClump(seed) {
-  const rnd = seeded((seed | 0) * 11 + 5);
-  const m = new Mesh(), form = seed % 4;
-  const tufts = 12 + form * 2 + ((rnd() * 10) | 0);
-  for (let i = 0; i < tufts; i++) {
-    const ang = rnd() * 6.2832;
-    const r = rnd() * (0.16 + form * 0.05);
-    const ox = Math.cos(ang) * r, oz = Math.sin(ang) * r;
-    const dead = rnd() < 0.1;
-    const col = dead
-      ? [0.24 + rnd() * 0.08, 0.22 + rnd() * 0.06, 0.09]
-      : [0.06 + rnd() * 0.06 + form * 0.01, 0.26 + rnd() * 0.14 + form * 0.02, 0.05 + rnd() * 0.05];
-    const nLeaf = 3 + ((rnd() * 3) | 0);
-    for (let k = 0; k < nLeaf; k++) {
-      const a = ang + (k - 1) * 0.4 + rnd() * 0.3;
-      addLeaflet(m, ox, 0.002 + rnd() * 0.02, oz,
-        Math.cos(a) * 0.4, 0.7 + form * 0.12 + rnd() * 0.45, Math.sin(a) * 0.4,
-        0.04 + rnd() * (0.08 + form * 0.02), 0.008 + rnd() * 0.02, col, 0.32 + rnd() * 0.38, (rnd() - 0.5) * 0.5);
-    }
-  }
-  return m;
-}
-
-// Surface root snarl — nature reclaiming bare soil / rock feet.
-function makeRootSnarl(seed) {
-  const rnd = seeded((seed | 0) * 31 + 2);
-  const m = new Mesh();
-  const arms = 3 + ((rnd() * 3) | 0);
-  for (let a = 0; a < arms; a++) {
-    const yaw = a / arms * 6.2832 + rnd() * 0.8;
-    const len = 0.25 + rnd() * 0.45;
-    const pts = [];
-    const steps = 6;
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const bend = Math.sin(t * 2.8 + a) * 0.08;
-      pts.push([
-        Math.cos(yaw) * len * t + Math.cos(yaw + 1.57) * bend,
-        0.01 + Math.sin(t * 3.1) * 0.025 * (1 - t),
-        Math.sin(yaw) * len * t + Math.sin(yaw + 1.57) * bend
-      ]);
-    }
-    const bark = [0.16 + rnd() * 0.06, 0.11 + rnd() * 0.04, 0.07];
-    tube(m, pts, 4, false, (t, ang, len) => [
-      0.014 * (1 - t * 0.65), bark[0], bark[1], bark[2], 0.02, WOOD, ang / 6.2832, len
-    ]);
-  }
-  return m;
-}
-
-function makeRock(seed, lod) {
-  // A boulder is a lump that has lost pieces along planes, and has then had its edges
-  // worn round: the cuts give it faces, the shared normals take the knife edge off them.
-  const src = icosphere(lod ? 2 : 3, 1, [0.4, 0.4, 0.4]);
-  const sd = (seed | 0) || 1;
-  const rnd = seeded(sd * 7 + 3);
-  const planes = [];
-  const count = 9 + (Math.abs(sd) % 5);
-  for (let i = 0; i < count; i++) {
-    const a = rnd() * 6.283, py = rnd() * 1.7 - 0.45;
-    const l = Math.hypot(1, py);
-    planes.push([Math.cos(a) / l, py / l, Math.sin(a) / l, 0.38 + rnd() * 0.48]);
-  }
-  // Stretch axes so rocks are not sphere-derived blobs.
-  const ax = 0.75 + rnd() * 0.55, ay = 0.55 + rnd() * 0.5, az = 0.7 + rnd() * 0.6;
-  const n = src.pos.length / 3;
-  const P = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) {
-    let x = src.pos[i * 3] * ax, y = src.pos[i * 3 + 1] * ay, z = src.pos[i * 3 + 2] * az;
-    const lump = 1 + (vnoise(x * 1.6 + sd, z * 1.6 + y * 1.3) - 0.5) * 0.7;
-    x *= lump; y *= lump; z *= lump;
-    for (let k = 0; k < planes.length; k++) {
-      const pl = planes[k];
-      const d = x * pl[0] + y * pl[1] + z * pl[2] - pl[3];
-      if (d > 0) { x -= pl[0] * d; y -= pl[1] * d; z -= pl[2] * d; }
-    }
-    const fine = (vnoise(x * 6.5 + sd, z * 6.5 + y * 5.1) - 0.5) * 0.09;
-    const chip = (vnoise(x * 14 + sd * 3, z * 14 + y * 11) - 0.55) * 0.05;
-    x += src.nrm[i * 3] * (fine + chip); z += src.nrm[i * 3 + 2] * (fine + chip);
-    y = (y + src.nrm[i * 3 + 1] * (fine + chip)) * (y < 0 ? 0.42 : 0.78);
-    P[i * 3] = x; P[i * 3 + 1] = y; P[i * 3 + 2] = z;
-  }
-  const N = new Float32Array(n * 3);
-  for (let f = 0; f < src.idx.length; f += 3) {
-    const ia = src.idx[f] * 3, ib = src.idx[f + 1] * 3, ic = src.idx[f + 2] * 3;
-    const ux = P[ib] - P[ia], uy = P[ib + 1] - P[ia + 1], uz = P[ib + 2] - P[ia + 2];
-    const wx = P[ic] - P[ia], wy = P[ic + 1] - P[ia + 1], wz = P[ic + 2] - P[ia + 2];
-    const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
-    for (const k of [ia, ib, ic]) { N[k] += nx; N[k + 1] += ny; N[k + 2] += nz; }
-  }
-  const m = new Mesh();
-  for (let i = 0; i < n; i++) {
-    const mx = P[i * 3], my = P[i * 3 + 1], mz = P[i * 3 + 2];
-    const nl = Math.hypot(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]) || 1, ny = N[i * 3 + 1] / nl;
-    // Bedding lines, weathering on top, a dark tide stain at the foot.
-    const strata = 0.84 + 0.16 * Math.sin(my * 11 + vnoise(mx * 2.1 + sd, mz * 2.1) * 5);
-    const patch = 0.8 + 0.4 * vnoise(mx * 3.3 + sd, mz * 3.3 + my * 2.7);
-    const top = ny > 0.55 ? vnoise(mx * 4 + 9, mz * 4) : 0;
-    const foot = 1 - 0.45 * smooth01(0.05, -0.3, my);
-    const k = strata * patch * foot;
-    // Mute chroma — weathered volcanic rock, not painted grey plastic.
-    const lichen = top * (0.5 + 0.5 * vnoise(mx * 7 + 2, mz * 7));
-    const oxide = (1 - top) * smooth01(0.42, 0.78, patch) * 0.28;
-    const salt = smooth01(0.4, -0.08, my) * (0.25 + 0.55 * vnoise(mx * 8 + sd, mz * 8));
-    m.v(mx, my, mz, N[i * 3] / nl, ny, N[i * 3 + 2] / nl,
-      0.27 * k * (1 - top * 0.16) * (1 - lichen * 0.1) * (1 + oxide * 0.9) * (1 - salt * 0.2) + salt * 0.2,
-      0.24 * k * (1 + top * 0.05 + lichen * 0.28) * (1 - oxide * 0.22) + salt * 0.18,
-      0.2 * k * (1 - top * 0.2) * (1 - lichen * 0.06) * (1 - oxide * 0.4) + salt * 0.15, 0, ROCK);
-  }
-  for (let f = 0; f < src.idx.length; f += 3) m.tri(src.idx[f], src.idx[f + 1], src.idx[f + 2]);
-  return m;
-}
-
-// The same clearings in the tree placement and in the ground under the trees.
-// Sines, so the shader can evaluate exactly what this does.
-function forestNoise(x, z) {
-  return Math.sin(x * 0.031 + 1.3) * Math.sin(z * 0.027 + 0.5)
-    + 0.6 * Math.sin((x + z) * 0.053 + 2.1) * Math.sin((x - z) * 0.047 + 0.4)
-    + 0.35 * Math.sin(x * 0.11 + 3.0) * Math.sin(z * 0.13 + 1.0);
-}
-function forestMask(x, z, h, grad) {
-  return smooth01(1.9, 4.4, h) * (1 - smooth01(0.55, 1.0, grad)) * smooth01(-0.62, -0.12, forestNoise(x, z));
-}
-
-// Domain-warped multi-scale density — organic clusters, never a sow grid or noise rings.
-function warpXZ(x, z, amp, freq) {
-  const wx = (vnoise(x * freq + 17.1, z * freq + 3.7) - 0.5) * amp;
-  const wz = (vnoise(x * freq + 9.2, z * freq + 21.4) - 0.5) * amp;
-  return [x + wx, z + wz];
-}
-function clusterField(x, z) {
-  const a = warpXZ(x, z, 14, 0.018);
-  const b = warpXZ(a[0], a[1], 4.5, 0.055);
-  const broad = vnoise(b[0] * 0.011 + 1.1, b[1] * 0.011);
-  const mid = vnoise(b[0] * 0.038 + 4.7, b[1] * 0.038);
-  const fine = vnoise(b[0] * 0.11 + 8.3, b[1] * 0.11);
-  // Soft lobes, not concentric rings: product of warped scales with a low floor.
-  return Math.min(1, broad * 0.48 + mid * 0.34 + fine * 0.22);
-}
-// Ecological preferences: moisture, shade, slope, near-water, canopy cover.
-function ecoPrefs(x, z, h, sl) {
-  const moist = smooth01(0.15, 2.4, h) * (1 - smooth01(0.18, 0.75, sl)) * (0.4 + 0.6 * vnoise(x * 0.021 + 3, z * 0.021));
-  const shade = forestMask(x, z, h, sl);
-  const nearWater = smooth01(2.8, 0.35, h) * smooth01(-0.4, 0.55, h);
-  const beachEdge = smooth01(0.2, 1.1, h) * (1 - smooth01(1.6, 3.2, h));
-  const jungle = clusterField(x, z) * smooth01(0.9, 3.5, h) * (1 - smooth01(0.45, 0.9, sl));
-  return { moist, shade, nearWater, beachEdge, jungle, cluster: clusterField(x, z) };
-}
-
-// A limb: a tapering tube with wood for a surface. flare swells the foot into buttress roots.
-function addLimb(m, pts, r0, r1, sides, col, sway0, sway1, flare) {
-  tube(m, pts, sides, true, (t, ang, len) => [
-    (r0 + (r1 - r0) * t) * (1 + (flare ? flare * Math.pow(1 - t, 5) * (0.5 + Math.max(0, Math.cos(ang * 3 + flare * 40))) : 0)),
-    col[0], col[1], col[2], sway0 + (sway1 - sway0) * t, WOOD, ang / 6.2832, len]);
-}
-
-// One lobed pad of a crown. Closed mesh, no cutouts: the outline is the radius, so a
-// far tree is the same family as the near one and nothing on it can flicker. The belly
-// tucks in and one side hangs, which is what stops the pad reading as a ball.
-function addCrownShell(m, cx, cy, cz, size, flat, yaw, petals, contrast, col, sway0, lod, salt) {
-  const rings = [6, 4, 3][lod];
-  const sides = [14, 10, 8][lod];
-  let prev = null;
-  for (let r = 0; r <= rings; r++) {
-    const t = r / rings;
-    const u = 0.1 + t * 0.88;
-    const yk = -0.46 + u * 1.5;
-    const shoulder = Math.sin(Math.pow(u, 0.58) * Math.PI);
-    const tuck = u < 0.34 ? 0.42 + (u - 0.1) * 1.7 : 1;
-    const row = [];
-    for (let k = 0; k <= sides; k++) {
-      const a = k / sides * 6.2831853;
-      const petal = 1 - contrast + contrast * Math.pow(0.5 + 0.5 * Math.cos(a * petals + yaw), 1.4);
-      const asym = 0.84 + 0.18 * Math.cos(a + yaw * 1.37 + salt);
-      const grit = 0.9 + 0.12 * Math.sin(a * (3 + (salt % 3)) + t * 3.1 + salt);
-      const rad = Math.max(0.01, size * shoulder * tuck * petal * asym * grit);
-      const hang = Math.sin(a + yaw) * size * flat * 0.16 * (1 - t);
-      const px = cx + Math.cos(a) * rad;
-      const py = cy + yk * size * flat + hang;
-      const pz = cz + Math.sin(a) * rad;
-      const ny = -0.35 + u * 1.55;
-      const nx = Math.cos(a), nz = Math.sin(a);
-      const nl = Math.hypot(nx, ny, nz) || 1;
-      const up = Math.max(0, Math.min(1, u));
-      const lightK = (0.58 + 0.5 * up * up);
-      row.push(m.v(px, py, pz, nx / nl, ny / nl, nz / nl,
-        col[0] * lightK, col[1] * lightK, col[2] * lightK,
-        sway0 + up * 0.026, CROWN, a / 6.2831853, t));
-    }
-    if (prev) for (let k = 0; k < sides; k++) {
-      m.tri(prev[k], row[k], prev[k + 1]);
-      m.tri(prev[k + 1], row[k], row[k + 1]);
-    }
-    prev = row;
-  }
-}
-
-// Forest canopy trees with distinct silhouettes: spreading, emergent, rounded, multi-stem,
-// sparse irregular, slender coastal. Leaf masses stay CROWN for the shader leaf cells.
-function makeTree(seed, lod) {
-  const sd = (seed | 0) || 1, rnd = seeded(sd * 13 + 5), m = new Mesh();
-  const form = Math.abs(sd) % 6;
-  // 0 spreading · 1 emergent · 2 dense round · 3 multi-stem · 4 sparse · 5 slender
-  const th = form === 1 ? 0.55 + rnd() * 0.28 : form === 5 ? 0.42 + rnd() * 0.18 : form === 2 ? 0.32 + rnd() * 0.14 : 0.38 + rnd() * 0.22;
-  const lean = form === 5 ? (rnd() - 0.5) * 0.28 : (rnd() - 0.5) * (form === 4 ? 0.2 : 0.12);
-  const bow = (rnd() - 0.5) * (form === 4 ? 0.12 : 0.07);
-  const r0 = form === 5 ? 0.016 + rnd() * 0.008 : form === 1 ? 0.028 + rnd() * 0.012 : 0.022 + rnd() * 0.012;
-  const bark = [0.18 + rnd() * 0.08, 0.14 + rnd() * 0.06, 0.1 + rnd() * 0.04];
-  const at = (t, L) => [(L || lean) * t * t + bow * Math.sin(t * 3.1416), th * t, bow * 0.6 * Math.sin(t * 2.2)];
-  const rings = [7, 4, 2][lod];
-  const buildTrunk = (L, fat, flareK) => {
-    const pts = [];
-    for (let i = 0; i <= rings; i++) pts.push(at(Math.pow(i / rings, 1.55), L));
-    if (lod === 2) pts.push([L || lean, th + 0.2, 0]);
-    addLimb(m, pts, fat, fat * 0.55, [16, 8, 4][lod], bark, 0, 0.012, lod < 2 ? flareK : 0);
-    return pts;
-  };
-  const flare = (form === 1 ? 1.0 : 0.55) + rnd() * 0.85;
-  buildTrunk(lean, r0, flare);
-  if (form === 3) {
-    // Extra stems. The random draws run at every level of detail so the crown above them
-    // does not jump when the far mesh (which skips the stems) takes over.
-    const stems = 1 + ((rnd() * 2) | 0);
-    for (let s = 0; s < stems; s++) {
-      const a = rnd() * 6.28, off = 0.04 + rnd() * 0.05;
-      const rise = [];
-      for (let i = 0; i < 8; i++) rise.push(0.85 + rnd() * 0.1);
-      if (lod < 2) {
-        const L2 = lean + Math.cos(a) * 0.08;
-        const pts = [];
-        for (let i = 0; i <= rings; i++) {
-          const t = Math.pow(i / rings, 1.5);
-          const p = at(t, L2);
-          const lift = rise[Math.min(7, Math.round(t * 7))];
-          pts.push([p[0] + Math.cos(a) * off * (1 - t), p[1] * lift, p[2] + Math.sin(a) * off * (1 - t)]);
-        }
-        addLimb(m, pts, r0 * 0.7, r0 * 0.4, [10, 6, 3][lod], bark, 0, 0.014, flare * 0.6);
-      }
-    }
-  }
-  // flat: pad squash. contrast: depth of the bites in the outline. spread: plan radius.
-  const fam = [
-    { flat: 0.42, petals: 5, contrast: 0.48, spread: 0.36, size: 1.05, lobes: 6, stack: 0.02 },
-    { flat: 0.82, petals: 3, contrast: 0.28, spread: 0.15, size: 0.84, lobes: 5, stack: 0.18 },
-    { flat: 0.58, petals: 4, contrast: 0.22, spread: 0.22, size: 1.0, lobes: 7, stack: 0.04 },
-    { flat: 0.5, petals: 4, contrast: 0.36, spread: 0.3, size: 0.92, lobes: 6, stack: 0.05 },
-    { flat: 0.36, petals: 3, contrast: 0.6, spread: 0.42, size: 0.88, lobes: 5, stack: 0.0 },
-    { flat: 0.7, petals: 3, contrast: 0.34, spread: 0.13, size: 0.7, lobes: 4, stack: 0.12 }
-  ][form];
-  const lobes = fam.lobes + (Math.abs(sd) % 2);
-  const spread = fam.spread * (0.86 + rnd() * 0.28);
-  const hue = rnd();
-  const green = [
-    0.032 + hue * 0.055 + (form === 4 ? 0.025 : 0),
-    0.085 + hue * 0.07 + (form === 2 ? 0.03 : 0),
-    0.018 + (1 - hue) * 0.028
-  ];
-  const dens = form === 2 ? 1.06 : form === 4 ? 0.86 : 1;
-  const tone = [green[0] * dens, green[1] * dens, green[2] * dens];
-  const sway0 = form === 5 ? 0.03 : 0.022;
-  const unit = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
-  const cross = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-  // A blade folded on its midrib. rich adds a drip tip (the leaves that cut the sky).
-  // d points along the blade, up is the face, out is the crown's surface there.
-  const leafAt = (o, d, up, out, len, wid, col, sway, rich, asym) => {
-    const sd = unit(cross(up, d)), nn = unit(cross(d, sd));
-    const ns = unit([nn[0] + out[0] * 0.85, nn[1] + out[1] * 0.85 + 0.28, nn[2] + out[2] * 0.85]);
-    const ix = [];
-    const skew = asym || 0;
-    m.leaf();
-    const layout = rich
-      ? [[0, 0, 0.78], [0.36, 1, 1], [0.36, -1, 1], [0.68, 0.52, 1.05], [0.68, -0.46, 0.94], [1.06, 0.06, 1.08]]
-      : [[0, 0, 0.8], [0.42, 1, 1], [0.42, -1, 1], [1, 0, 1.1]];
-    for (const [t, side, c] of layout) {
-      const sgn = side < 0 ? -1 : side > 0 ? 1 : 0;
-      const mag = Math.abs(side) * (1 + skew * sgn);
-      const across = mag * sgn;
-      const fold = sgn ? mag * wid * 0.28 : -t * len * 0.22;
-      const droop = t * t * len * (rich ? 0.34 : 0.2);
-      ix.push(m.v(
-        o[0] + d[0] * len * t + sd[0] * wid * across + nn[0] * fold,
-        o[1] + d[1] * len * t + sd[1] * wid * across + nn[1] * fold - droop,
-        o[2] + d[2] * len * t + sd[2] * wid * across + nn[2] * fold,
-        ns[0] - sd[0] * sgn * 0.28, ns[1], ns[2] - sd[2] * sgn * 0.28,
-        col[0] * c, col[1] * c, col[2] * c, sway * (0.82 + 0.22 * t), LEAF, Math.abs(side) > 0.75 ? sgn : side * 0.2, Math.min(1, t)));
-    }
-    if (rich) {
-      m.tri(ix[0], ix[1], ix[2]); m.tri(ix[1], ix[3], ix[2]);
-      m.tri(ix[2], ix[3], ix[4]); m.tri(ix[3], ix[5], ix[4]);
-    } else {
-      m.tri(ix[0], ix[3], ix[1]); m.tri(ix[0], ix[2], ix[3]);
-    }
-  };
-  // Far pads are a little larger so they fill the leaves that level no longer draws.
-  const shellK = [0.8, 0.94, 1.04][lod];
-  const dark = [0.82, 0.9, 0.98][lod];
-  const shellCol = [tone[0] * dark, tone[1] * dark, tone[2] * dark];
-  for (let i = 0; i < lobes; i++) {
-    const jA = rnd(), jR = rnd(), jS = rnd(), jY = rnd(), jLimb = rnd(), jTake = rnd();
-    const tier = i === 0 ? 2 : i % 3;
-    const ang = form === 4 ? jA * 6.2832 : i * 2.399 + (jA - 0.5) * (form === 2 ? 0.4 : 0.85);
-    const rr = i === 0 ? spread * (form === 2 ? 0.15 : 0.05) : spread * (0.5 + jR * 0.55);
-    const size = ((i === 0 ? 0.22 : 0.15) * fam.size + jS * 0.05);
-    const cy = th + fam.stack + (i === 0 ? 0.14 : tier * 0.045) + jY * 0.05 + size * 0.15;
-    const cx = Math.cos(ang) * rr + lean, cz = Math.sin(ang) * rr;
-    const flat = fam.flat * (0.92 + jTake * 0.16);
-    // Same draw on every level, so the bough exists in the same place when the mesh changes.
-    const s0 = at(i === 0 ? 1 : 0.58 + jLimb * 0.34);
-    const e = [cx, cy - size * flat * 0.15, cz];
-    // The bough is on every level. Without it the far pads sit off the trunk.
-    if (i === 0 || form !== 2 || jTake > 0.28) {
-      const q = [];
-      const c = [s0[0] + (e[0] - s0[0]) * 0.28, s0[1] + (e[1] - s0[1]) * 0.72, s0[2] + (e[2] - s0[2]) * 0.28];
-      for (let k = 0; k <= 3; k++) {
-        const t = k / 3, a = (1 - t) * (1 - t), b = 2 * t * (1 - t), d = t * t;
-        q.push([s0[0] * a + c[0] * b + e[0] * d, s0[1] * a + c[1] * b + e[1] * d, s0[2] * a + c[2] * b + e[2] * d]);
-      }
-      addLimb(m, q, r0 * (i === 0 ? 0.55 : 0.32), r0 * 0.11, [5, 4, 3][lod], bark, 0.012, 0.03, 0);
-      if (lod === 0) {
-        for (let f = 0; f < 2; f++) {
-          const a2 = ang + (f ? 0.85 : -0.7);
-          const tip = [cx + Math.cos(a2) * size * 0.85, cy + size * flat * 0.05, cz + Math.sin(a2) * size * 0.85];
-          const mid = [(e[0] + tip[0]) * 0.5, Math.max(e[1], tip[1]) + size * 0.08, (e[2] + tip[2]) * 0.5];
-          addLimb(m, [e, mid, tip], r0 * 0.09, r0 * 0.03, 4, bark, 0.02, 0.034, 0);
-        }
-      }
-    }
-    addCrownShell(m, cx, cy, cz, size * shellK, flat, ang + i, fam.petals, fam.contrast, shellCol, sway0, lod, sd + i * 3);
-    // Sprays sit on the pad. The count and the random stream do not depend on level of
-    // detail: the coarser mesh keeps the skyline and every fourth spray, leaves bigger.
-    const lr = seeded(sd * 53 + i * 131 + 7);
-    const nSpray = Math.max(18, Math.min(44, Math.round(980 * size * size)));
-    const big = lod ? 2.05 : 1;
-    for (let k = 0; k < nSpray; k++) {
-      const r0l = lr(), r1l = lr(), r2l = lr(), r3l = lr();
-      const t = 0.32 + ((k + 0.37) / nSpray) * 0.64;
-      const ga = k * 2.39996 + i + (r0l - 0.5) * 0.35;
-      const petal = 1 - fam.contrast + fam.contrast * Math.pow(0.5 + 0.5 * Math.cos(ga * fam.petals + ang), 1.4);
-      const skyline = Math.abs(t - 0.55) < 0.12 || petal > 0.8;
-      const keep = lod === 0 || skyline || (k % 4 === 0);
-      if (lod === 2 || !keep) continue;
-      const u = 0.12 + t * 0.84;
-      const shoulder = Math.sin(Math.pow(u, 0.58) * Math.PI);
-      const rad = size * shellK * shoulder * petal * (0.92 + r1l * 0.12);
-      const yk = -0.46 + u * 1.5;
-      const o = [cx + Math.cos(ga) * rad, cy + yk * size * flat * shellK, cz + Math.sin(ga) * rad];
-      const out = unit([Math.cos(ga), 0.15 + (u - 0.4), Math.sin(ga)]);
-      const upK = Math.max(0, Math.min(1, out[1] * 0.5 + 0.45));
-      const lightK = 0.55 + 0.55 * upK * upK;
-      const sa = unit(cross(out, [0.31, 0.9, 0.29])), sb = cross(out, sa);
-      const nLeaf = 4;
-      for (let q = 0; q < nLeaf; q++) {
-        const a = q / nLeaf * 6.2832 + r0l * 0.8, ca = Math.cos(a), sn = Math.sin(a);
-        const d = unit([
-          sa[0] * ca + sb[0] * sn + out[0] * 0.35,
-          sa[1] * ca + sb[1] * sn + out[1] * 0.2 - 0.28 - r1l * 0.2,
-          sa[2] * ca + sb[2] * sn + out[2] * 0.35
-        ]);
-        const face = unit([out[0] * 0.65, out[1] * 0.5 + 0.8, out[2] * 0.65]);
-        const len = (0.028 + 0.018 * r2l) * big;
-        const young = r3l > 0.88 ? 1 : 0;
-        const col = [
-          tone[0] * lightK * (0.86 + 0.4 * r2l) * (1 + 0.85 * young),
-          tone[1] * lightK * (0.86 + 0.4 * r2l) * (1 + 0.3 * young),
-          tone[2] * lightK * 0.9
-        ];
-        leafAt(
-          [o[0] + d[0] * 0.004, o[1] + d[1] * 0.004, o[2] + d[2] * 0.004],
-          d, face, out, len, len * (0.28 + 0.1 * r0l), col, sway0 + upK * 0.03, false, (r3l - 0.5) * 0.4);
-      }
-    }
-    // Leaves that actually cut the sky: longer, dripping, on the shoulder of each pad.
-    // Level 1 keeps every other one so the outline does not round off as you step back.
-    const rim = seeded(sd * 91 + i * 17 + 3);
-    const nRim = form === 4 ? 6 : 9;
-    for (let u = 0; u < nRim; u++) {
-      const a0 = rim(), a1 = rim(), a2 = rim();
-      if (lod === 2 || (lod === 1 && (u % 2))) continue;
-      const a = ang + u / nRim * 6.2832 + (a0 - 0.5) * 0.4;
-      const petal = 1 - fam.contrast + fam.contrast * Math.pow(0.5 + 0.5 * Math.cos(a * fam.petals + ang), 1.4);
-      const rad = size * shellK * petal * (0.85 + a1 * 0.2);
-      const o = [cx + Math.cos(a) * rad, cy + size * flat * shellK * (0.02 - a2 * 0.08), cz + Math.sin(a) * rad];
-      // Round and emergent crowns stay up. Spreading, sparse and slender let the rim hang.
-      const hang = (form === 1 || form === 2) ? 0.04 : 0.22;
-      const d = unit([Math.cos(a) * 0.7, -hang - a2 * hang, Math.sin(a) * 0.7]);
-      const face = unit([Math.cos(a) * 0.3, 0.85, Math.sin(a) * 0.3]);
-      const len = (0.05 + 0.03 * a1) * (lod ? 1.7 : 1);
-      leafAt(o, d, face, face, len, len * 0.28, [
-        tone[0] * (0.7 + 0.35 * a0), tone[1] * (0.75 + 0.3 * a0), tone[2] * 0.85
-      ], sway0 + 0.02, true, (a2 - 0.5) * 0.5);
-    }
-    // Hung under the pad: what you see looking up into the crown. Near only.
-    if (lod === 0 && i > 0) {
-      const hangN = 4;
-      for (let u = 0; u < hangN; u++) {
-        const a = ang + u * 1.57 + 0.4;
-        const o = [cx + Math.cos(a) * size * 0.28, cy - size * flat * 0.22, cz + Math.sin(a) * size * 0.28];
-        const d = unit([Math.cos(a) * 0.25, -0.92, Math.sin(a) * 0.25]);
-        leafAt(o, d, [0, -1, 0], d, 0.045 + (u % 2) * 0.012, 0.014, [
-          tone[0] * 0.55, tone[1] * 0.62, tone[2] * 0.5
-        ], sway0 * 0.8, true, 0.15);
-      }
-    }
-  }
-  // The model is one unit tall and the tree stands 6 to 19 m. Sway is in metres after this.
-  // Leaves share the pad's weight so a gust moves the crown as one mass; the shader's
-  // own flutter is only the tip.
-  for (let i = 0; i < m.sway.length; i++) m.sway[i] *= 14;
-  return m;
-}
-
-function makeSkiff() {
-  const m = new Mesh();
-  const sec = 7;
-  const rings = [];
-  for (let i = 0; i <= sec; i++) {
-    const t = i / sec;
-    const z = -1.35 + t * 3.05;
-    const bow = t > 0.72 ? (t - 0.72) / 0.28 : 0;
-    const mid = Math.sin(Math.min(t, 0.72) / 0.72 * Math.PI);
-    const beam = (0.18 + 0.42 * mid) * (1 - bow * 0.92);
-    const lift = bow * 0.62;
-    const keel = 0.02 + lift;
-    const gun = 0.36 + lift * 0.25;
-    const wood = [0.45, 0.31, 0.16];
-    const dark = [0.32, 0.22, 0.11];
-    const row = [];
-    row.push(m.v(0, keel, z, 0, -0.4, t - 0.5, dark[0], dark[1], dark[2], 0));
-    row.push(m.v(-beam, keel + 0.06, z, -1, 0.1, 0, wood[0], wood[1], wood[2], 0));
-    row.push(m.v(-beam * 0.9, gun, z, -0.6, 0.5, 0, wood[0] * 1.05, wood[1] * 1.05, wood[2], 0));
-    row.push(m.v(beam * 0.9, gun, z, 0.6, 0.5, 0, wood[0] * 1.05, wood[1] * 1.05, wood[2], 0));
-    row.push(m.v(beam, keel + 0.06, z, 1, 0.1, 0, wood[0], wood[1], wood[2], 0));
-    rings.push(row);
-  }
-  for (let i = 0; i < sec; i++) {
-    for (let k = 0; k < 4; k++) {
-      const a = rings[i][k], b = rings[i][k + 1], c = rings[i + 1][k], d = rings[i + 1][k + 1];
-      m.tri(a, b, c); m.tri(b, d, c);
-    }
-  }
-  // transom
-  const r0 = rings[0];
-  m.tri(r0[0], r0[2], r0[1]); m.tri(r0[0], r0[3], r0[4]); m.tri(r0[0], r0[4], r0[2] > 0 ? r0[3] : r0[3]);
-  // seats
-  function box(x, y, z, sx, sy, sz, col) {
-    const p = [
-      [-1, 0, -1], [1, 0, -1], [1, 0, 1], [-1, 0, 1],
-      [-1, 1, -1], [1, 1, -1], [1, 1, 1], [-1, 1, 1]
-    ];
-    const id = [];
-    for (let i = 0; i < 8; i++) id.push(m.v(x + p[i][0] * sx, y + p[i][1] * sy, z + p[i][2] * sz, 0, 1, 0, col[0], col[1], col[2], 0));
-    const faces = [[0, 1, 2, 3], [4, 7, 6, 5], [0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0]];
-    for (let f = 0; f < faces.length; f++) {
-      const q = faces[f];
-      m.tri(id[q[0]], id[q[1]], id[q[2]]); m.tri(id[q[0]], id[q[2]], id[q[3]]);
-    }
-  }
-  box(0, 0.2, -0.35, 0.28, 0.035, 0.12, [0.38, 0.26, 0.13]);
-  box(0, 0.2, 0.55, 0.24, 0.035, 0.1, [0.38, 0.26, 0.13]);
-  // oars, lying across the gunwale
-  box(0, 0.4, 0.1, 0.85, 0.015, 0.03, [0.55, 0.48, 0.32]);
-  return m;
-}
-
-// Grass tuft.
-function grassGeom() {
-  const pos = [], uv = [], idx = [];
-  for (let a = 0; a < 11; a++) {
-    const ang = a * 2.399 + (a * 0.17) % 1.1;
-    const c = Math.cos(ang), s = Math.sin(ang);
-    const lean = 0.1 + (a % 5) * 0.07 + (a === 2 ? 0.14 : 0);
-    const h = 0.35 + (a % 5) * 0.12 + ((a * 3) % 5) * 0.06;
-    const w0 = 0.022 + (a % 4) * 0.01;
-    const foot = 0.03 + (a % 4) * 0.035;
-    const base = pos.length / 3;
-    for (const [tt, wk] of [[0, 1], [0.5, 0.72], [1, 0.08 + (a % 3) * 0.04]]) {
-      const off = foot + lean * h * tt * tt;
-      for (const side of [-1, 1]) {
-        const px = side * w0 * wk;
-        pos.push(px * c + off * s, h * tt, px * s - off * c);
-        uv.push(side > 0 ? 1 : 0, tt);
-      }
-    }
-    idx.push(base, base + 1, base + 3, base, base + 3, base + 2, base + 2, base + 3, base + 5, base + 2, base + 5, base + 4);
-  }
-  {
-    const R = 0.4, n = 8, cy = 0.003;
-    const center = pos.length / 3;
-    pos.push(0, cy, 0); uv.push(0.5, -1);
-    for (let i = 0; i < n; i++) {
-      const a = (i / n) * Math.PI * 2;
-      pos.push(Math.cos(a) * R, cy, Math.sin(a) * R);
-      uv.push(0.5, -0.15);
-      if (i > 0) idx.push(center, center + i, center + i + 1);
-    }
-    idx.push(center, center + n, center + 1);
-  }
-  return { pos: new Float32Array(pos), uv: new Float32Array(uv), idx: new Uint16Array(idx) };
-}
-function packInterleaved(pos, uv) {
-  const n = pos.length / 3;
-  const o = new Float32Array(n * 6);
-  for (let i = 0; i < n; i++) {
-    o[i * 6] = pos[i * 3]; o[i * 6 + 1] = pos[i * 3 + 1]; o[i * 6 + 2] = pos[i * 3 + 2];
-    o[i * 6 + 4] = uv[i * 2]; o[i * 6 + 5] = uv[i * 2 + 1];
-  }
-  return o;
-}
-// Every prototype mesh in one vertex buffer and one index buffer. A vertex is 32 bytes:
-// the position as three floats, then eight half floats: normal and kind, colour and sway, uv.
-// Indices are 16 bit and count from the start of their own mesh.
-const VBYTES = 32;
-const halfF = new Float32Array(1), halfU = new Uint32Array(halfF.buffer);
-function half(x) {
-  halfF[0] = x;
-  const b = halfU[0], s = (b >>> 16) & 0x8000, e = ((b >>> 23) & 255) - 112, m = b & 0x7fffff;
-  if (e <= 0) return e < -10 ? s : s | ((((m | 0x800000) >> (13 - e)) + 1) >> 1);
-  if (e > 30) return s | 0x7c00;
-  return (s | (e << 10) | (m >> 13)) + ((m >> 12) & 1);
-}
-function packMeshes(list) {
-  let nv = 0, ni = 0;
-  for (const m of list) { nv += m.pos.length / 3; ni += m.idx.length; }
-  const f = new Float32Array(nv * VBYTES / 4), h = new Uint16Array(f.buffer), idx = new Uint16Array(ni);
-  const ranges = [];
-  let v0 = 0, i0 = 0;
-  for (const m of list) {
-    const n = m.pos.length / 3;
-    if (n > 65535) throw new Error('mesh too large for 16-bit indices');
-    for (let i = 0; i < n; i++) {
-      const a = (v0 + i) * 8, b = a * 2 + 6;
-      f[a] = m.pos[i * 3]; f[a + 1] = m.pos[i * 3 + 1]; f[a + 2] = m.pos[i * 3 + 2];
-      h[b] = half(m.nrm[i * 3]); h[b + 1] = half(m.nrm[i * 3 + 1]); h[b + 2] = half(m.nrm[i * 3 + 2]); h[b + 3] = half(m.kind[i]);
-      h[b + 4] = half(m.col[i * 3]); h[b + 5] = half(m.col[i * 3 + 1]); h[b + 6] = half(m.col[i * 3 + 2]); h[b + 7] = half(m.sway[i]);
-      h[b + 8] = half(m.uv[i * 2]); h[b + 9] = half(m.uv[i * 2 + 1]);
-    }
-    idx.set(m.idx, i0);
-    ranges.push({ first: i0, count: m.idx.length, base: v0 });
-    v0 += n; i0 += m.idx.length;
-  }
-  return { vert: f, idx: idx, ranges: ranges };
-}
-
-// Plants and rocks are a few prototype meshes drawn many times. An instance is
-// 12 floats: position and yaw, scale and vertical stretch, tint.
-const ISTRIDE = 12;
-// Spatial cells for plant culling (Abyssal Garden cell-sort idea): skip whole regions
-// outside reach instead of testing every instance every frame. Visibility leash unchanged.
-const SC_OX = -560, SC_OZ = -560, SC_CW = 35, SC_N = 32, SC_CELLS = SC_N * SC_N;
-function Scatter() { this.protos = []; this.data = []; this.kind = []; }
-// lods: meshes from finest to coarsest. cuts: the distance where each one hands over.
-// far: the same for the mirror and the shadow maps, which start a level down; they are
-// given only where the view's cuts are further out than those passes have any use for.
-Scatter.prototype.proto = function (lods, radius, cuts, far) {
-  this.protos.push({ lods: lods, r: radius, cuts: cuts || [], far: far || cuts || [] });
-  return this.protos.length - 1;
-};
-// soft: wind stiffness (i1.w); bias: leaf age/hue bias packed in tint.w (i2.w).
-Scatter.prototype.add = function (id, x, y, z, rot, sc, tint, sy, soft, bias) {
-  const t = tint || [1, 1, 1];
-  this.data.push(x, y, z, rot, sc, sy || 1, 0, soft == null ? 1 : soft, t[0], t[1], t[2], bias == null ? 0.5 : bias);
-  this.kind.push(id);
-};
-Scatter.prototype.finish = function () {
-  const meshes = [];
-  this.slot0 = [];
-  for (const p of this.protos) { this.slot0.push(meshes.length); for (const m of p.lods) meshes.push(m); }
-  this.packed = packMeshes(meshes);
-  this.n = this.kind.length;
-  this.data = new Float32Array(this.data);
-  this.slotOf = new Int16Array(this.n);
-  this.fadeQ = new Uint8Array(this.n);
-  this.counts = new Int32Array(meshes.length);
-  this.starts = new Int32Array(meshes.length);
-  this.cursor = new Int32Array(meshes.length);
-  // Rotating draw lists for per-frame passes only. Long-lived lists (island shadow)
-  // must pass their own array via `into` — never alias the pool.
-  this.drawPool = [[], [], [], []];
-  this.drawPoolI = 0;
-  // Prefix-sum cell index: plant indices sorted by XZ cell (AG world packing).
-  const hist = new Int32Array(SC_CELLS + 1);
-  const d = this.data;
-  for (let i = 0; i < this.n; i++) {
-    const o = i * ISTRIDE;
-    const cx = Math.min(SC_N - 1, Math.max(0, (d[o] - SC_OX) / SC_CW | 0));
-    const cz = Math.min(SC_N - 1, Math.max(0, (d[o + 2] - SC_OZ) / SC_CW | 0));
-    hist[cx + cz * SC_N + 1]++;
-  }
-  for (let c = 1; c <= SC_CELLS; c++) hist[c] += hist[c - 1];
-  const order = new Int32Array(this.n);
-  const put = hist.slice();
-  for (let i = 0; i < this.n; i++) {
-    const o = i * ISTRIDE;
-    const cx = Math.min(SC_N - 1, Math.max(0, (d[o] - SC_OX) / SC_CW | 0));
-    const cz = Math.min(SC_N - 1, Math.max(0, (d[o + 2] - SC_OZ) / SC_CW | 0));
-    order[put[cx + cz * SC_N]++] = i;
-  }
-  this.cellStart = hist;
-  this.cellOrder = order;
-  this.seenGen = new Int32Array(this.n);
-  this.epoch = 1;
-};
-// Cull, pick a level of detail, and group by mesh. Writes instances into out at
-// offset at (in instances) and returns the draws. vp null means no frustum test.
-// into: optional persistent draw list (required for lists kept across frames).
-Scatter.prototype.collect = function (out, at, vp, ex, ey, ez, reach, coarser, into) {
-  const d = this.data, counts = this.counts, starts = this.starts, slotOf = this.slotOf;
-  const order = this.cellOrder, cellStart = this.cellStart, seenGen = this.seenGen;
-  const cap = (out.length / ISTRIDE) | 0;
-  const fadeQ = this.fadeQ;
-  counts.fill(0);
-  // Generation stamp avoids clearing the whole slot array each collect (AG-style).
-  let epoch = this.epoch + 1;
-  if (epoch > 0x7ffffffe) { seenGen.fill(0); epoch = 1; }
-  this.epoch = epoch;
-  // Only walk cells that can intersect the reach sphere (same leash as before).
-  const pad = reach + 240;
-  const x0 = Math.min(SC_N - 1, Math.max(0, ((ex - pad) - SC_OX) / SC_CW | 0));
-  const x1 = Math.min(SC_N - 1, Math.max(0, ((ex + pad) - SC_OX) / SC_CW | 0));
-  const z0 = Math.min(SC_N - 1, Math.max(0, ((ez - pad) - SC_OZ) / SC_CW | 0));
-  const z1 = Math.min(SC_N - 1, Math.max(0, ((ez + pad) - SC_OZ) / SC_CW | 0));
-  for (let cz = z0; cz <= z1; cz++) {
-    for (let cx = x0; cx <= x1; cx++) {
-      const cell = cx + cz * SC_N;
-      // Reject cells whose centre is well outside reach (still include large-plant leash margin).
-      const mx = SC_OX + (cx + 0.5) * SC_CW - ex;
-      const mz = SC_OZ + (cz + 0.5) * SC_CW - ez;
-      if (mx * mx + mz * mz > (pad + SC_CW) * (pad + SC_CW)) continue;
-      const a0 = cellStart[cell], a1 = cellStart[cell + 1];
-      // Far stream rings start one LOD coarser. Distance cuts still run, so a plant
-      // that is close does not lose its fine mesh just because the cell is wide.
-      const cellBias = (this.stream && this.stream.enabled) ? this.stream.vegBias(SC_OX + (cx + 0.5) * SC_CW, SC_OZ + (cz + 0.5) * SC_CW) : 0;
-      for (let k = a0; k < a1; k++) {
-        const i = order[k];
-        const o = i * ISTRIDE, p = this.protos[this.kind[i]];
-        const x = d[o], y = d[o + 1], z = d[o + 2], sc = d[o + 4], r = p.r * sc;
-        const dx = x - ex, dz = z - ez;
-        const reachI = reach + Math.min(220, r * 12);
-        const distXZ = Math.hypot(dx, dz);
-        let slot = -1, q = 0;
-        if (distXZ - r < reachI) {
-          const dy = y - ey;
-          const dist = Math.hypot(distXZ, dy);
-          if (dist - r < reachI) {
-            let ok = vp || !coarser || r > 0.12 || dist < reach * 0.78;
-            if (vp) {
-              const hr = Math.max(r, sc * 0.55);
-              const cy = y + hr * 0.55;
-              const cw = vp[3] * x + vp[7] * cy + vp[11] * z + vp[15];
-              const cxi = vp[0] * x + vp[4] * cy + vp[8] * z + vp[12];
-              const cv = vp[1] * x + vp[5] * cy + vp[9] * z + vp[13];
-              // The mirrored view (coarser) is seen only in moving water: small plants far off are not in it.
-              // In the view itself a plant under a pixel and a half across is left out, whatever the
-              // size of the canvas: drawn, it is a dot that comes and goes as the eye turns.
-              ok = cw > -hr && Math.abs(cxi) < cw + hr * 2.8 && Math.abs(cv) < cw + hr * 2.8 && hr > dist * (coarser ? 0.03 : Math.max(0.0016, (this.pxw || 0) * 1.5));
-            }
-            if (ok) {
-              let lod = coarser + (cellBias > 0 ? cellBias : 0);
-              const bias = Math.min(28, r * 1.8), last = p.lods.length - 1, cuts = coarser ? p.far : p.cuts;
-              // The view's cuts are set for a canvas some 1400 pixels high. On a smaller one a
-              // blade is under a pixel sooner, and the level with wider blades takes over sooner.
-              const near = coarser ? 1 : Math.max(0.4, Math.min(1, 0.0008 / (this.pxw || 0.0008)));
-              // From altitude, keep finer crowns a little longer.
-              const airBias = ey > 35 ? Math.min(55, (ey - 35) * 0.45) : 0;
-              while (lod < cuts.length && lod < last) {
-                const c = cuts[lod] * near + bias + airBias;
-                if (dist <= c) break;
-                // Long cross-fade: both LODs draw while the finer share falls with distance.
-                // Band scales with the cut so high-quality crowns ease out, never snap.
-                const band = Math.min(Math.max(c * 0.55, 22), 72);
-                const t = (dist - c) / band;
-                if (vp && t < 1 && this.fade !== false) {
-                  // Smoothstep so the midpoint is soft, not a linear half-ghost.
-                  const u = t * t * (3 - 2 * t);
-                  q = Math.max(1, Math.min(63, Math.round((1 - u) * 64)));
-                  break;
-                }
-                lod++;
-              }
-              slot = this.slot0[this.kind[i]] + Math.min(lod, last);
-              counts[slot]++;
-              if (q) counts[slot + 1]++;
-            }
-          }
-        }
-        fadeQ[i] = q;
-        slotOf[i] = slot;
-        seenGen[i] = epoch;
-      }
-    }
-  }
-  let run = at;
-  const draws = into || this.drawPool[this.drawPoolI++ & 3];
-  draws.length = 0;
-  for (let s = 0; s < counts.length; s++) {
-    starts[s] = run;
-    const take = Math.min(counts[s], Math.max(0, cap - run));
-    if (take) { const g = this.packed.ranges[s]; draws.push(g.first, g.count, g.base, run, take); }
-    counts[s] = take;
-    run += take;
-  }
-  const cursor = this.cursor;
-  cursor.set(starts);
-  // Manual copy — avoids per-instance TypedArray.subarray allocations (GC spikes).
-  for (let cz = z0; cz <= z1; cz++) {
-    for (let cx = x0; cx <= x1; cx++) {
-      const cell = cx + cz * SC_N;
-      const a0 = cellStart[cell], a1 = cellStart[cell + 1];
-      for (let k = a0; k < a1; k++) {
-        const i = order[k];
-        if (seenGen[i] !== epoch) continue;
-        const s = slotOf[i];
-        if (s < 0) continue;
-        // A plant between two levels goes into both, with the finer one's share packed above
-        // the wind exposure (which is under 2): 1..63 on the finer copy, 64 more on the coarser.
-        const q = fadeQ[i], o = i * ISTRIDE;
-        for (let b = q ? 1 : 0; b >= 0; b--) {
-          const dst = cursor[s + b];
-          if (dst >= starts[s + b] + counts[s + b]) continue;
-          cursor[s + b] = dst + 1;
-          const t = dst * ISTRIDE;
-          out[t] = d[o]; out[t + 1] = d[o + 1]; out[t + 2] = d[o + 2]; out[t + 3] = d[o + 3];
-          out[t + 4] = d[o + 4]; out[t + 5] = d[o + 5]; out[t + 6] = d[o + 6] + (q ? 2 * (q + b * 64) : 0); out[t + 7] = d[o + 7];
-          out[t + 8] = d[o + 8]; out[t + 9] = d[o + 9]; out[t + 10] = d[o + 10]; out[t + 11] = d[o + 11];
-        }
-      }
-    }
-  }
-  draws.end = run;
-  return draws;
-};
-
 function gridMesh(n, heightAt) {
   return rectMesh(n, n, heightAt);
 }
@@ -1564,7 +207,7 @@ function seaK(n) {
   }
   return k;
 }
-// Split every nearshore ring so an edge inside 50 m is at most 0.18 m.
+// Split every nearshore ring so an edge inside 50 m is at most 0.28 m.
 // Rings past that stay on the original disk, so offshore waves keep their grid.
 function seaMesh(n) {
   const k = seaK(n), ek = Math.exp(k);
@@ -1576,12 +219,12 @@ function seaMesh(n) {
     const r1 = rad(Math.min(t1, 0.72));
     if (j > 0 && r1 < 50) {
       const r0 = rad((j - 1) / (n - 1));
-      const parts = Math.max(1, Math.ceil((r1 - r0) / 0.18));
+      const parts = Math.max(1, Math.ceil((r1 - r0) / 0.28));
       for (let s = 1; s < parts; s++) ts.push(tOf(r0 + (r1 - r0) * s / parts));
     }
     ts.push(t1);
   }
-  return rectMesh(n * 4, ts.length, null, ts);
+  return rectMesh(n, ts.length, null, ts);
 }
 // Procedural open-ocean bed (matches shaders.js seaBedProc) for the abyss skirt mesh.
 function hash21xz(x, z) {
@@ -1833,15 +476,11 @@ function hunt(world, rnd, n, score) {
   return best && best.score > -10 ? best : null;
 }
 
-function smooth01(e0, e1, x) {
-  const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
-  return t * t * (3 - 2 * t);
-}
 // Card copy lives in a deferred chunk so the critical pack stays under the ceiling.
 // Direct eval so it can see WEATHER / ENV_OPEN and publish PLACES and SPACES here.
 eval(document.getElementById('ww-deferred-places').textContent);
 // The water the island opens with and keeps.
-const WATER = { amp: 1.05, spd: 0.95, frq: 0.86, dir: 0.08, layers: 7, cx: 0.9, rough: 0.06, refl: 0.92, refr: 1.15, alpha: 1, depthK: 0.55, sun: 1.02, sky: 1.02, sunAng: -0.1, sim: 1, rip: 0.75, ripSpd: 0.95, disturb: 0.85, ripSize: 1.15, deep: [0.008, 0.06, 0.10], shal: [0.04, 0.32, 0.28], mood: [0.55, 0.15, 0.12, 0.95] };
+const WATER = { amp: 1.05, spd: 0.95, frq: 0.86, dir: 0.08, layers: 7, cx: 0.9, rough: 0.09, refl: 0.82, refr: 1.15, alpha: 1, depthK: 0.55, sun: 1.02, sky: 1.02, sunAng: -0.1, sim: 1, rip: 0.75, ripSpd: 0.95, disturb: 0.85, ripSize: 1.15, deep: [0.012, 0.08, 0.11], shal: [0.05, 0.26, 0.24], mood: [0.55, 0.15, 0.12, 0.95] };
 const WP_KEYS = ['amp', 'spd', 'frq', 'dir', 'layers', 'cx', 'rough', 'refl', 'refr', 'alpha', 'depthK', 'sun', 'sky', 'sunAng', 'sim', 'rip', 'ripSpd', 'disturb', 'ripSize'];
 const wp = {
   amp: 1, spd: 1, frq: 1, dir: 0, layers: 8, cx: 1, rough: 0, refl: 1, refr: 1, alpha: 1, depthK: 1,
@@ -1979,11 +618,25 @@ function markPlace(i) {
   // Places strip lists SPACES; highlight every card whose spot matches this place.
   document.querySelectorAll('#places button').forEach((b, n) => {
     const s = SPACES[n];
-    b.classList.toggle('on', !!(s && s.spot === i));
+    const on = !!(s && s.spot === i);
+    b.classList.toggle('on', on);
+    if (on) b.setAttribute('aria-current', 'true');
+    else b.removeAttribute('aria-current');
   });
 }
 function markSpace(i) {
-  document.querySelectorAll('#places button').forEach((b, n) => b.classList.toggle('on', n === i));
+  document.querySelectorAll('#places button').forEach((b, n) => {
+    const on = n === i;
+    b.classList.toggle('on', on);
+    if (on) b.setAttribute('aria-current', 'true');
+    else b.removeAttribute('aria-current');
+  });
+}
+function syncPlacesOpen() {
+  const b = $('placebtn');
+  if (!b) return;
+  b.setAttribute('aria-controls', 'places');
+  b.setAttribute('aria-expanded', document.body.classList.contains('places-open') ? 'true' : 'false');
 }
 function releaseSpace() {
   envCineRelease();
@@ -1994,7 +647,7 @@ function spaceSpec(i) {
   const spec = { hour: s.hour, wx: s.wx, v: s.v, wet: s.wet, dur: s.dur, id: i, astroDay: 0, spaceId: 0 };
   // Moonlit Island keeps its weather row and its ease, and lands on the hour tonight's
   // real moon stands highest, once the island sun is below the twilight.
-  if (i === SPACES.length - 1 && typeof astroMoonlitHour === 'function') {
+  if (i === 6 && typeof astroMoonlitHour === 'function') {
     const pick = astroMoonlitHour();
     spec.hour = pick.hour;
     spec.astroDay = pick.day;
@@ -2004,7 +657,7 @@ function spaceSpec(i) {
 }
 // Apply space i. By default eases hour/weather; snap jumps them. keepEnv leaves weather,
 // clouds, and time of day alone (Places strip + number keys). cam snaps to the composed
-// framing (shots[]) on this frame: position, exposure, and the sky. No fly arc.
+// framing (shots[]) on this frame: position, exposure, and immersion. No fly arc.
 function applySpace(i, opt) {
   const s = SPACES[i];
   if (!s) return;
@@ -2088,7 +741,7 @@ function dropRipple(cx, cy) {
 function bindStudio() {
   const nav = $('places');
   if (!nav) return;
-  // One Places strip: the seven looks. Click snaps the camera; weather/clouds/hour stay put.
+  // One Places strip: the eight looks. Click snaps the camera; weather/clouds/hour stay put.
   SPACES.forEach((p, id) => {
     const b = document.createElement('button');
     b.type = 'button';
@@ -2112,8 +765,11 @@ function bindStudio() {
   $('placebtn').addEventListener('click', () => {
     document.body.classList.remove('hour-open', 'weather-open');
     document.body.classList.toggle('places-open');
+    syncPlacesOpen();
   });
   bindPickMenus();
+  bindDepthHold('sinkbtn', 1);
+  bindDepthHold('risebtn', -1);
   $('walkbtn').addEventListener('click', () => {
     trip = null;
     orbit = false;
@@ -2121,8 +777,9 @@ function bindStudio() {
     mode = 2;
     document.body.classList.add('playing', 'studio');
     document.body.classList.remove('places-open', 'cinema');
+    syncPlacesOpen();
     showModeHint(false);
-    tryLockPointer();
+    if (!coarseOnly()) tryLockPointer();
   });
   const flyBtn = $('flybtn');
   if (flyBtn) flyBtn.addEventListener('click', () => {
@@ -2131,9 +788,10 @@ function bindStudio() {
     mode = 2;
     document.body.classList.add('playing', 'studio');
     document.body.classList.remove('places-open', 'cinema');
+    syncPlacesOpen();
     setFlyMode(true);
     showModeHint(true);
-    tryLockPointer();
+    if (!coarseOnly()) tryLockPointer();
   });
   const musicBtn = $('musicbtn');
   if (musicBtn) musicBtn.addEventListener('click', () => { musicOn = !musicOn; paintMusic(); });
@@ -2144,6 +802,7 @@ function bindStudio() {
     const on = !document.body.classList.contains('cinema');
     document.body.classList.toggle('cinema', on);
     document.body.classList.remove('places-open', 'cinema-peek');
+    syncPlacesOpen();
     if (on && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
     if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {});
   });
@@ -2207,410 +866,6 @@ let musicOn = true;
 let sfxOn = true;
 try { sfxOn = localStorage.getItem('ww-sfx') !== '0'; } catch (e) {}
 let musicVol = 0.88;
-// score.js ships as type=text/plain (AEI critical-gzip deferral). Eval it before createScore.
-// MUST stay at module scope — nested inside boot/frame leaves makeAudio unable to see it (silent music).
-function ensureScore() {
-  if (typeof createScore === 'function') return true;
-  const el = document.getElementById('ww-deferred-score');
-  if (!el) return false;
-  try { (0, eval)(el.textContent); } catch (err) { console.error(err); return false; }
-  return typeof createScore === 'function';
-}
-function startIslandScore(ac, dest) {
-  if (!ensureScore()) return null;
-  try {
-    const sc = createScore(ac, dest);
-    sc.start();
-    sc.setAudible(musicOn && !muted, musicVol);
-    return sc;
-  } catch (err) {
-    console.error(err);
-    return null;
-  }
-}
-function makeAudio() {
-  const AC = window.AudioContext || window.webkitAudioContext;
-  if (!AC) return null;
-  const ac = new AC();
-  const seconds = 28;
-  const dur = ac.sampleRate * seconds;
-  const buf = ac.createBuffer(1, dur, ac.sampleRate);
-  const data = buf.getChannelData(0);
-  let s = 123456789;
-  for (let i = 0; i < dur; i++) {
-    s = (Math.imul(s, 1664525) + 1013904223) | 0;
-    data[i] = ((s >>> 0) / 4294967296) * 2 - 1;
-  }
-  const fade = (ac.sampleRate * 0.6) | 0;
-  for (let i = 0; i < fade; i++) {
-    const u = i / fade;
-    data[dur - fade + i] = data[dur - fade + i] * (1 - u) + data[i] * u;
-  }
-  const burst = ac.createBuffer(1, (ac.sampleRate * 1.6) | 0, ac.sampleRate);
-  burst.getChannelData(0).set(data.subarray(0, burst.length));
-  const master = ac.createGain();
-  master.gain.value = 0.85;
-  // Underwater muffler only — open above water. Category EQ lives on ocean/insect/bird buses.
-  const under = ac.createBiquadFilter();
-  under.type = 'lowpass'; under.frequency.value = 16000; under.Q.value = 0.2;
-  const sfx = ac.createGain();
-  sfx.gain.value = sfxOn ? 1 : 0;
-  master.connect(sfx); sfx.connect(under); under.connect(ac.destination);
-  // Category buses: gentle LPF + upper-mid peaking cuts (not one global muffler).
-  function catEq(lpHz, cutHz, cutDb, cutQ) {
-    const bus = ac.createGain(); bus.gain.value = 1;
-    const cut = ac.createBiquadFilter();
-    cut.type = 'peaking'; cut.frequency.value = cutHz; cut.Q.value = cutQ; cut.gain.value = cutDb;
-    const lp = ac.createBiquadFilter();
-    lp.type = 'lowpass'; lp.frequency.value = lpHz; lp.Q.value = 0.35;
-    bus.connect(cut); cut.connect(lp); lp.connect(master);
-    return { bus: bus, cut: cut, lp: lp };
-  }
-  const oceanEq = catEq(9800, 2600, -3.5, 0.85);
-  // Insects: cut piercing upper-mids + gentle LPF (texture remains; not muted).
-  const insectEq = catEq(4800, 3100, -9.5, 1.25);
-  const insectBite = ac.createBiquadFilter();
-  insectBite.type = 'peaking'; insectBite.frequency.value = 4500; insectBite.Q.value = 1.05; insectBite.gain.value = -8.5;
-  insectEq.cut.disconnect(); insectEq.cut.connect(insectBite); insectBite.connect(insectEq.lp);
-  const birdEq = catEq(6000, 3800, -5.5, 1.05);
-  const airEq = catEq(7200, 2200, -2.5, 0.7);
-  function bed(type, freq, q, dest) {
-    const src = ac.createBufferSource();
-    src.buffer = buf; src.loop = true;
-    const f = ac.createBiquadFilter();
-    f.type = type; f.frequency.value = freq; f.Q.value = q;
-    const g = ac.createGain(); g.gain.value = 0;
-    src.connect(f); f.connect(g); g.connect(dest || master);
-    src.start(0, Math.random() * 20);
-    return { gain: g, filter: f };
-  }
-  // Ocean-first foundation: deep swell + mid body + soft foam (synth noise only).
-  const oceanPan = ac.createStereoPanner(); oceanPan.pan.value = 0;
-  oceanPan.connect(oceanEq.bus);
-  const swell = bed('lowpass', 120, 0.4, oceanEq.bus);
-  const surf = bed('lowpass', 340, 0.48, oceanEq.bus);
-  const body = bed('bandpass', 680, 0.6, oceanPan);
-  const hiss = bed('bandpass', 1400, 0.55, oceanPan);
-  const wind = bed('bandpass', 240, 0.35, airEq.bus);
-  const insects = bed('bandpass', 2600, 0.5, insectEq.bus);
-  // Subtle air — same shared gust as plants/ocean; sits under ocean in the mix.
-  function windBed(type, freq, q) {
-    const src = ac.createBufferSource();
-    src.buffer = buf; src.loop = true;
-    const f = ac.createBiquadFilter();
-    f.type = type; f.frequency.value = freq; f.Q.value = q;
-    const g = ac.createGain(); g.gain.value = 0;
-    const p = ac.createStereoPanner(); p.pan.value = 0;
-    src.connect(f); f.connect(g); g.connect(p); p.connect(airEq.bus);
-    src.start(0, Math.random() * 20);
-    return { gain: g, filter: f, pan: p };
-  }
-  const airFar = windBed('lowpass', 180, 0.4);
-  const airCoast = windBed('bandpass', 520, 0.55);
-  const airPalm = windBed('bandpass', 1200, 0.6);
-  const airCanopy = windBed('bandpass', 820, 0.45);
-  const airGrass = windBed('bandpass', 2100, 0.4);
-  // Ocean stereo wash + filter breathe.
-  const lfo = ac.createOscillator();
-  lfo.frequency.value = 0.034;
-  const lfoG = ac.createGain(); lfoG.gain.value = 100;
-  lfo.connect(lfoG); lfoG.connect(surf.filter.frequency); lfo.start();
-  const lfoSwell = ac.createOscillator();
-  lfoSwell.frequency.value = 0.019;
-  const lfoSwellG = ac.createGain(); lfoSwellG.gain.value = 40;
-  lfoSwell.connect(lfoSwellG); lfoSwellG.connect(swell.filter.frequency); lfoSwell.start();
-  const lfoBody = ac.createOscillator();
-  lfoBody.frequency.value = 0.048;
-  const lfoBodyG = ac.createGain(); lfoBodyG.gain.value = 160;
-  lfoBody.connect(lfoBodyG); lfoBodyG.connect(body.filter.frequency); lfoBody.start();
-  const lfo2 = ac.createOscillator();
-  lfo2.frequency.value = 0.013;
-  const lfo2G = ac.createGain(); lfo2G.gain.value = 70;
-  lfo2.connect(lfo2G); lfo2G.connect(wind.filter.frequency); lfo2.start();
-  const panLfo = ac.createOscillator(); panLfo.frequency.value = 0.021;
-  const panAmt = ac.createGain(); panAmt.gain.value = 0.35;
-  panLfo.connect(panAmt); panAmt.connect(airCoast.pan.pan); panLfo.start();
-  const panLfo2 = ac.createOscillator(); panLfo2.frequency.value = 0.017;
-  const panAmt2 = ac.createGain(); panAmt2.gain.value = 0.25;
-  panLfo2.connect(panAmt2); panAmt2.connect(airPalm.pan.pan); panLfo2.start();
-  const seaPanLfo = ac.createOscillator(); seaPanLfo.frequency.value = 0.027;
-  const seaPanAmt = ac.createGain(); seaPanAmt.gain.value = 0.32;
-  seaPanLfo.connect(seaPanAmt); seaPanAmt.connect(oceanPan.pan); seaPanLfo.start();
-  // Underwater rush (Abyssal): same noise bed, bandpass that opens with swim speed.
-  const rush = bed('bandpass', 280, 0.55, master);
-  const api = {
-    ac: ac, master: master, under: under, sfx: sfx,
-    oceanEq: oceanEq, insectEq: insectEq, birdEq: birdEq, airCat: airEq,
-    swell: swell.gain, surf: surf.gain, body: body.gain, hiss: hiss.gain, swellF: swell.filter,
-    wind: wind.gain, insects: insects.gain,
-    airFar: airFar.gain, airCoast: airCoast.gain, airPalm: airPalm.gain,
-    airCanopy: airCanopy.gain, airGrass: airGrass.gain,
-    airCoastF: airCoast.filter, airPalmF: airPalm.filter, airCanopyF: airCanopy.filter,
-    rush: rush.gain, rushF: rush.filter,
-    shoreAmt: 0.4, underAmt: 0, deepAmt: 0, wreckNear: 0, alive: true, hush: 1, birds: 1, _gustPeak: 0, _tBub: 0, _underGoal: 16000
-  };
-  // Deep pressure rumble — low filtered noise that rises with immersion depth.
-  const pressure = bed('lowpass', 90, 0.7, master);
-  api.pressure = pressure.gain;
-  api.pressureF = pressure.filter;
-  // ---- What lives in the air, by ear. Nothing here is a loop: each singer keeps its own
-  // time, and how many are singing follows the hour, the rain, the wind and the trees.
-  // A rasp: a band of noise beaten at a steady rate, which is how a cicada's tymbal and a
-  // dragonfly's wings both make their sound.
-  // Soft amplitude breath — sine LFO only. Square AM edges read as metallic ticks.
-  const rasp = (band, q, beatHz, depth, to) => {
-    const src = ac.createBufferSource(); src.buffer = buf; src.loop = true;
-    const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = band; f.Q.value = q;
-    const beat = ac.createGain(); beat.gain.value = 1 - depth;
-    const o = ac.createOscillator(); o.type = 'sine'; o.frequency.value = beatHz;
-    const od = ac.createGain(); od.gain.value = depth; o.connect(od); od.connect(beat.gain);
-    const g = ac.createGain(); g.gain.value = 0;
-    const p = ac.createStereoPanner(); p.pan.value = Math.random() * 1.6 - 0.8;
-    src.connect(f); f.connect(beat); beat.connect(g); g.connect(p); p.connect(to);
-    src.start(0, Math.random() * 20); o.start();
-    return g.gain;
-  };
-  // Insects = subtle texture through insectEq (upper-mid cut + LPF), not muted.
-  const bus = () => { const g = ac.createGain(); g.gain.value = 0; g.connect(insectEq.bus); return g; };
-  const cicadas = bus(), crickets = bus(), chorus = bus();
-  for (let i = 0; i < 2; i++) {
-    // Soft tymbal air — mid band + low Q; slow bouts only (no HF ring / tick).
-    const g = rasp(1800 + Math.random() * 700, 1.35, 18 + Math.random() * 14, 0.14, cicadas);
-    const bout = () => {
-      if (!api.alive) return;
-      const t = ac.currentTime, len = 10 + Math.random() * 16, peak = 0.05 + Math.random() * 0.08;
-      g.cancelScheduledValues(t); g.setValueAtTime(0.0001, t);
-      g.exponentialRampToValueAtTime(peak, t + 3.5 + Math.random() * 3);
-      g.setValueAtTime(peak, t + len); g.exponentialRampToValueAtTime(0.0001, t + len + 4.5);
-      setTimeout(bout, (len + 14 + Math.random() * 18) * 1000);
-    };
-    setTimeout(bout, 8000 + Math.random() * 20000);
-  }
-  // Crickets: continuous soft mid air only — no pulsed oscillator ticks (those read as metallic clanks every few seconds).
-  for (let i = 0; i < 2; i++) {
-    const src = ac.createBufferSource(); src.buffer = buf; src.loop = true;
-    const f = ac.createBiquadFilter();
-    f.type = 'bandpass'; f.frequency.value = 1600 + Math.random() * 500; f.Q.value = 1.1;
-    const g = ac.createGain(); g.gain.value = 0.025 + Math.random() * 0.03;
-    const p = ac.createStereoPanner(); p.pan.value = Math.random() * 1.6 - 0.8;
-    src.connect(f); f.connect(g); g.connect(p); p.connect(crickets);
-    src.start(0, Math.random() * 20);
-  }
-  // Far night chorus: soft shimmer, not a high resonant scream.
-  rasp(3200, 1.6, 12, 0.22, chorus).value = 0.45;
-  const rain = bed('bandpass', 1600, 0.35, airEq.bus), patter = bed('bandpass', 420, 0.5, airEq.bus), rustle = bed('bandpass', 2400, 0.35, airEq.bus);
-  const hum = (type, f) => {
-    const o = ac.createOscillator(), lp = ac.createBiquadFilter(), g = ac.createGain();
-    o.type = type; o.frequency.value = f; lp.type = 'lowpass'; lp.frequency.value = f * 5; g.gain.value = 0;
-    o.connect(lp); lp.connect(g); g.connect(master); o.start();
-    return { g: g.gain, f: o.frequency };
-  };
-  // Wings close to the ear: a bee's drone, a mosquito's whine, the dry rattle of a dragonfly.
-  const bee = hum('sawtooth', 210), mosq = hum('triangle', 590), dfly = rasp(700, 1.2, 33, 0.9, master);
-  let wetness = 0, woods = 0;
-  // s: heat, dark, low, dawn, rain, gust m/s, wood, shore, palm, alt, under, heard.
-  api.air = (s) => {
-    const m = muted ? 0 : 1, dry = 1 - Math.min(1, s.rain * 3), up = Math.exp(-Math.max(s.alt, 0) * 0.04) * (s.under ? 0 : 1);
-    const near = (d, r) => (d == null ? 0 : Math.pow(Math.max(0, 1 - d / r), 2));
-    const ease = (p, v) => { p.value += (v - p.value) * 0.12; };
-    const g2 = Math.min(3, (s.gust * s.gust) / 25);
-    const breeze = Math.min(1, s.gust / 6);
-    const blow = Math.min(1, s.gust / 11);
-    // Hierarchy: ocean carries the bed; insects stay a quiet texture (no metal ring).
-    cicadas.gain.value = m * 0.032 * s.heat * dry * (0.25 + 0.75 * s.wood) * up * api.hush * (1 - 0.4 * blow);
-    crickets.gain.value = m * 0.024 * s.dark * dry * (0.4 + 0.6 * s.wood) * up * (1 - 0.5 * blow);
-    chorus.gain.value = m * 0.016 * Math.max(s.dark, s.low * 0.5) * dry * up;
-    rain.gain.value = m * 0.085 * s.rain * (s.under ? 0.15 : 1);
-    patter.gain.value = m * 0.075 * s.rain * s.rain * (s.under ? 0.3 : 1);
-    rustle.gain.value = m * 0.02 * g2 * (0.25 + 0.75 * s.wood) * up;
-    // Subtle air under the ocean bed.
-    ease(airFar.gain, m * 0.022 * (0.2 + 0.8 * breeze) * up);
-    ease(airCoast.gain, m * 0.032 * blow * (0.35 + 0.65 * (s.shore || 0)) * up);
-    ease(airPalm.gain, m * 0.026 * g2 * (0.2 + 0.8 * (s.palm || 0)) * up);
-    ease(airCanopy.gain, m * 0.028 * g2 * (0.15 + 0.85 * s.wood) * up);
-    ease(airGrass.gain, m * 0.014 * breeze * (1 - 0.6 * s.wood) * (1 - (s.shore || 0) * 0.3) * up);
-    // Gust whoosh: open filters briefly when a strong cell arrives.
-    if (s.gust > api._gustPeak + 1.8 && s.gust > 7) {
-      api._gustPeak = s.gust;
-      const t = ac.currentTime;
-      airCoast.filter.frequency.cancelScheduledValues(t);
-      airCoast.filter.frequency.setValueAtTime(airCoast.filter.frequency.value, t);
-      airCoast.filter.frequency.exponentialRampToValueAtTime(900, t + 0.15);
-      airCoast.filter.frequency.exponentialRampToValueAtTime(520, t + 1.4);
-    }
-    api._gustPeak += (s.gust - api._gustPeak) * 0.04;
-    ease(bee.g, m * 0.05 * near(s.heard.bee, 1.2)); bee.f.value = 205 + 18 * Math.sin(ac.currentTime * 11);
-    ease(mosq.g, m * 0.02 * near(s.heard.mosquito, 1));
-    ease(dfly, m * 0.07 * near(s.heard.dragonfly, 1.2));
-    // Cicadas go quiet when a bird calls close by, and take a while to start again.
-    api.hush += (1 - api.hush) * 0.004;
-    api.birds = (1 - s.dark) * dry * (0.5 + s.dawn) * (1 - 0.35 * blow);
-    wetness = s.rain; woods = s.wood;
-  };
-  // Soft leaf drip under trees in rain — rare, low, no metallic ping.
-  const drip = () => {
-    if (!api.alive) return;
-    if (!muted && wetness > 0.08 && Math.random() < 0.12 + woods * 0.25) {
-      const t = ac.currentTime, src = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(), p = ac.createStereoPanner();
-      src.buffer = burst; f.type = 'lowpass'; f.frequency.value = 900 + Math.random() * 500; f.Q.value = 0.5; p.pan.value = Math.random() * 2 - 1;
-      g.gain.setValueAtTime(0.003 + Math.random() * 0.006, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.08 + Math.random() * 0.06);
-      src.connect(f); f.connect(g); g.connect(p); p.connect(master);
-      src.start(t, Math.random()); src.stop(t + 0.12);
-    }
-    setTimeout(drip, 180 + Math.random() * 520 / Math.max(wetness, 0.12));
-  };
-  drip();
-  // Underwater bubble bursts (Abyssal): short rising blips while submerged.
-  // Deeper water uses softer, lower blips; wreck proximity adds a wood groan cue.
-  const bubble = () => {
-    if (!api.alive) return;
-    if (!muted && api.underAmt > 0.4 && Math.random() < 0.45) {
-      const t = ac.currentTime;
-      const deep = Math.min(1, api.deepAmt || 0);
-      const n = 1 + ((Math.random() * (5 - deep * 2)) | 0);
-      for (let i = 0; i < n; i++) {
-        const o = ac.createOscillator(), g = ac.createGain(), p = ac.createStereoPanner();
-        const f0 = (320 + Math.random() * 700) * (1 - 0.45 * deep), len = 0.04 + Math.random() * 0.08;
-        const a = t + i * (0.03 + Math.random() * 0.05);
-        o.type = 'sine'; o.frequency.setValueAtTime(f0, a); o.frequency.exponentialRampToValueAtTime(f0 * (1.4 + 0.4 * (1 - deep)), a + len);
-        g.gain.setValueAtTime(0.0001, a); g.gain.exponentialRampToValueAtTime((0.01 + Math.random() * 0.018) * (1 - 0.35 * deep), a + 0.01);
-        g.gain.exponentialRampToValueAtTime(0.0001, a + len);
-        p.pan.value = Math.random() * 1.6 - 0.8;
-        o.connect(g); g.connect(p); p.connect(sfx); o.start(a); o.stop(a + len + 0.02);
-      }
-    }
-    // Occasional hull creak when near a colonised wreck underwater.
-    if (!muted && api.underAmt > 0.5 && api.wreckNear > 0.35 && Math.random() < 0.12 * api.wreckNear) {
-      const t = ac.currentTime;
-      const o = ac.createOscillator(), g = ac.createGain(), f = ac.createBiquadFilter();
-      o.type = 'triangle';
-      const f0 = 55 + Math.random() * 40;
-      o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f0 * 0.7, t + 0.35);
-      f.type = 'bandpass'; f.frequency.value = f0 * 1.4; f.Q.value = 3.5;
-      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.018 * api.wreckNear, t + 0.04);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.4);
-      o.connect(f); f.connect(g); g.connect(sfx); o.start(t); o.stop(t + 0.45);
-    }
-    setTimeout(bubble, 180 + Math.random() * 520 / Math.max(api.underAmt, 0.15));
-  };
-  bubble();
-  // Birds: category EQ from ambient mix; phrases spatial (pan + distance) from living agents.
-  const note = (t, f0, f1, len, peak, pan, type, trill) => {
-    const o = ac.createOscillator(), g = ac.createGain(), p = ac.createStereoPanner();
-    o.type = type; p.pan.value = pan;
-    o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + len);
-    if (trill) {
-      const v = ac.createOscillator(), vg = ac.createGain();
-      v.frequency.value = trill; vg.gain.value = f0 * 0.055; v.connect(vg); vg.connect(o.frequency); v.start(t); v.stop(t + len + 0.05);
-    }
-    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + Math.min(0.04, len * 0.35));
-    g.gain.setValueAtTime(peak, t + len * 0.5); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
-    o.connect(g); g.connect(p); p.connect(birdEq.bus); o.start(t); o.stop(t + len + 0.05);
-  };
-  const R = (a, b) => a + Math.random() * (b - a);
-  // Sparse tropical song, synthesised only: warblers, trills, chirp cascades; varied distance.
-  const singers = [0, 0, 1, 1, 2].map((kind) => {
-    const ph = [];
-    const dist = R(0.2, 1);
-    if (kind === 0) {
-      for (let k = 0, t = 0, n = 3 + ((Math.random() * 3) | 0); k < n; k++) { const f = R(2400, 4000), len = R(0.06, 0.13); ph.push([t, f, f * R(0.82, 1.22), len, 0]); t += len + R(0.05, 0.12); }
-    } else if (kind === 1) {
-      const f = R(2700, 3800);
-      ph.push([0, f * 0.88, f * 0.96, 0.07, 0], [0.12, f * 0.96, f, 0.07, 0], [0.26, f, f * R(0.98, 1.02), R(0.35, 0.75), R(11, 18)]);
-    } else {
-      for (let k = 0, t = 0, f = R(3000, 4500), n = 4 + ((Math.random() * 3) | 0); k < n; k++) {
-        const len = R(0.04, 0.075);
-        ph.push([t, f, f * R(0.84, 0.95), len, 0]);
-        f *= R(0.9, 0.97); t += len + R(0.03, 0.07);
-      }
-    }
-    const pan = (dist > 0.55 ? R(-0.9, 0.9) : R(-0.35, 0.35));
-    return { kind: kind, ph: ph, pan: pan, far: dist, x: 0, z: 0 };
-  });
-  api._birdEar = { x: 0, z: 0, yaw: 0 };
-  api.birdListen = (x, z, yaw) => { api._birdEar.x = x; api._birdEar.z = z; api._birdEar.yaw = yaw; };
-  function birdSpatialize(bx, bz) {
-    const e = api._birdEar;
-    const dx = bx - e.x, dz = bz - e.z, dist = Math.hypot(dx, dz);
-    const localX = dx * Math.cos(-e.yaw) - dz * Math.sin(-e.yaw);
-    const pan = Math.max(-1, Math.min(1, localX / Math.max(8, dist * 0.35)));
-    const far = Math.pow(Math.max(0.12, 1 - dist / 55), 1.4);
-    return { pan, far, dist };
-  }
-  function sing(b, again) {
-    if (!api.alive || muted) return;
-    const t = ac.currentTime + 0.03, pace = R(0.94, 1.08), tune = R(0.988, 1.012);
-    const spat = (b.x || b.z) ? birdSpatialize(b.x, b.z) : { pan: b.pan, far: b.far, dist: 20 };
-    if (spat.dist > 52) return;
-    const peak = [0.013, 0.01, 0.011][b.kind] * (0.35 + 0.65 * spat.far);
-    for (const n of b.ph) note(t + n[0] * pace, n[1] * tune, n[2] * tune, n[3] * pace, peak, spat.pan, 'sine', n[4]);
-    if (spat.far > 0.55 && spat.dist < 18) api.hush = 0.45;
-    const end = (b.ph[b.ph.length - 1][0] + 0.6) * pace;
-    if (again > 0 && Math.random() < 0.55) setTimeout(() => sing(b, again - 1), (end + R(1.4, 3.5)) * 1000);
-    else if (Math.random() < 0.22) { const o = singers.filter((x) => x.kind === b.kind && x !== b)[0]; if (o) setTimeout(() => sing(o, 0), (end + R(1.2, 3.2)) * 1000); }
-  }
-  // Prefer a perched/forest agent as the singer when the ecosystem exposes one.
-  api.singFrom = (agents) => {
-    if (!agents || !agents.length) return false;
-    const a = agents[(Math.random() * agents.length) | 0];
-    const b = singers[(Math.random() * singers.length) | 0];
-    b.x = a.x; b.z = a.z; b.far = 1;
-    sing(b, (Math.random() * 2) | 0);
-    return true;
-  };
-  // Thunder: a crack when the stroke was close, then the low roll of the rest of the channel
-  // arriving from further and further off. Distance takes the top off it and stretches it out.
-  api.thunder = (d) => {
-    if (!api.alive || muted) return;
-    const t = ac.currentTime, near = Math.exp(-d / 2600), len = 3.5 + 3.5 * Math.random() + d / 2200;
-    const src = ac.createBufferSource(); src.buffer = buf;
-    const f = ac.createBiquadFilter(), f2 = ac.createBiquadFilter(), g = ac.createGain(), p = ac.createStereoPanner();
-    f.type = 'lowpass'; f2.type = 'lowpass'; f2.frequency.value = 900; p.pan.value = Math.random() - 0.5;
-    f.frequency.setValueAtTime(180 + 1500 * near, t); f.frequency.exponentialRampToValueAtTime(60, t + len);
-    const peak = 0.5 + 2.6 * near;
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(peak, t + 0.04 + 0.5 * (1 - near));
-    let at = t + 0.3 + 0.5 * (1 - near), lvl = peak;
-    while (at < t + len - 0.8) {
-      lvl *= 0.5 + 0.35 * Math.random();
-      g.gain.exponentialRampToValueAtTime(lvl * (0.35 + 0.3 * Math.random()), at);
-      at += 0.2 + 0.5 * Math.random();
-      g.gain.exponentialRampToValueAtTime(lvl, at);
-      at += 0.25 + 0.6 * Math.random();
-    }
-    g.gain.exponentialRampToValueAtTime(0.0001, t + len);
-    src.connect(f); f.connect(f2); f2.connect(g); g.connect(p); p.connect(master);
-    src.start(t, Math.random() * 20); src.stop(t + len + 0.1);
-    if (near > 0.45) {
-      const c = ac.createBufferSource(), cf = ac.createBiquadFilter(), cg = ac.createGain();
-      c.buffer = burst; cf.type = 'highpass'; cf.frequency.value = 700;
-      cg.gain.setValueAtTime(0.5 * near * near, t); cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
-      c.connect(cf); cf.connect(cg); cg.connect(master);
-      c.start(t, Math.random()); c.stop(t + 0.3);
-    }
-  };
-  // No scheduled breaker crash pulses — looping noise beds carry the ocean.
-  // (Old crash() every 3–8 s / 14–28 s read as a repeating metallic bang.)
-  function later(fn, lo, hi) {
-    const wait = (lo + Math.random() * (hi - lo)) * 1000;
-    setTimeout(() => {
-      if (!api.alive) return;
-      fn();
-      later(fn, lo, hi);
-    }, wait);
-  }
-  later(() => {
-    // Sparse tropical calls with long natural pauses; strongest at dawn.
-    if (Math.random() > api.birds * 0.65) return;
-    if (api._singLiving && api._singLiving()) return;
-    const b = singers[(Math.random() * singers.length) | 0];
-    b.x = api._birdEar.x + R(-25, 25); b.z = api._birdEar.z + R(-25, 25);
-    sing(b, Math.random() < 0.35 ? 1 : 0);
-  }, 7, 18);
-  // Eval deferred score.js then start Beneath the Blue (module-scope ensureScore).
-  score = startIslandScore(ac, under);
-  return api;
-}
 
 function setSfx(on) {
   sfxOn = on;
@@ -2622,7 +877,7 @@ function setSfx(on) {
 function paintSfx() {
   const b = $('sfxbtn');
   if (!b) return;
-  b.textContent = sfxOn ? 'SFX On' : 'SFX Off';
+  b.textContent = sfxOn ? 'Sound' : 'Muted';
   b.setAttribute('aria-pressed', sfxOn ? 'true' : 'false');
 }
 function paintMusic() {
@@ -2635,7 +890,10 @@ function paintMusic() {
 const K = Object.create(null);
 const ARROWS = { ArrowUp: 'KeyW', ArrowDown: 'KeyS', ArrowLeft: 'KeyA', ArrowRight: 'KeyD' };
 ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'Space', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight'].forEach((c) => { K[c] = 0; });
-let lookX = 0, lookY = 0, dragging = false, touchN = 0;
+let lookX = 0, lookY = 0, lookYawAdd = 0, lookPitchAdd = 0, dragging = false, touchN = 0;
+let stickX = 0, stickZ = 0, stickSprint = 0, touchDive = 0, wet = false;
+const finger = new Map();
+let moveId = null, lookId = null;
 let velX = 0, velY = 0, velZ = 0, hop = 0, hopV = 0;
 // What a walker cannot pass through: trunks, boulders and the skiff as upright columns,
 // coral and sea stacks as domes. Each is a circle on the plan at the eye's height.
@@ -2670,6 +928,17 @@ function stepWeather(back) {
   showCaption(envLabel());
   paintPickMenus();
 }
+function syncPickOpen() {
+  const hourBtn = $('hourbtn'), skyBtn = $('skybtn');
+  if (hourBtn) hourBtn.setAttribute('aria-expanded', document.body.classList.contains('hour-open') ? 'true' : 'false');
+  if (skyBtn) skyBtn.setAttribute('aria-expanded', document.body.classList.contains('weather-open') ? 'true' : 'false');
+  syncPlacesOpen();
+}
+// Close Hour / Weather pick trays and return to the chrome dock.
+function closePickMenus() {
+  document.body.classList.remove('hour-open', 'weather-open');
+  syncPickOpen();
+}
 function pickHour(stopH) {
   releaseSpace();
   envSnapHour(stopH);
@@ -2678,6 +947,7 @@ function pickHour(stopH) {
   document.body.classList.add('hour-open');
   showCaption(envLabel());
   paintPickMenus();
+  syncPickOpen();
 }
 function pickWeather(wx) {
   releaseSpace();
@@ -2694,6 +964,7 @@ function pickWeather(wx) {
   document.body.classList.add('weather-open');
   showCaption(envLabel());
   paintPickMenus();
+  syncPickOpen();
 }
 function paintPickMenus() {
   const hourMenu = $('hourmenu');
@@ -2713,10 +984,24 @@ function paintPickMenus() {
     });
   }
 }
+function makePickBack(menu) {
+  const back = document.createElement('button');
+  back.type = 'button';
+  back.className = 'back';
+  back.textContent = 'Back';
+  back.setAttribute('aria-label', 'Back to menu');
+  back.addEventListener('click', (e) => {
+    e.stopPropagation();
+    closePickMenus();
+  });
+  menu.prepend(back);
+  return back;
+}
 function bindPickMenus() {
   const hourMenu = $('hourmenu'), wxMenu = $('weathermenu');
   if (hourMenu && !hourMenu.dataset.ready) {
     hourMenu.dataset.ready = '1';
+    makePickBack(hourMenu);
     DAY_STOPS.forEach(([h, name]) => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -2728,10 +1013,11 @@ function bindPickMenus() {
   }
   if (wxMenu && !wxMenu.dataset.ready) {
     wxMenu.dataset.ready = '1';
+    makePickBack(wxMenu);
     const auto = document.createElement('button');
     auto.type = 'button';
     auto.dataset.wx = 'auto';
-    auto.textContent = 'Auto weather';
+    auto.textContent = 'Auto';
     auto.addEventListener('click', () => pickWeather('auto'));
     wxMenu.append(auto);
     Object.keys(WEATHER).forEach((id) => {
@@ -2745,38 +1031,78 @@ function bindPickMenus() {
   }
   const hourBtn = $('hourbtn'), skyBtn = $('skybtn');
   if (hourBtn) {
+    hourBtn.setAttribute('aria-controls', 'hourmenu');
+    hourBtn.setAttribute('aria-expanded', 'false');
     hourBtn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (document.pointerLockElement) document.exitPointerLock();
       document.body.classList.remove('places-open', 'weather-open');
       document.body.classList.toggle('hour-open');
       paintPickMenus();
+      syncPickOpen();
     });
   }
   if (skyBtn) {
+    skyBtn.setAttribute('aria-controls', 'weathermenu');
+    skyBtn.setAttribute('aria-expanded', 'false');
     skyBtn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (document.pointerLockElement) document.exitPointerLock();
       document.body.classList.remove('places-open', 'hour-open');
       document.body.classList.toggle('weather-open');
       paintPickMenus();
+      syncPickOpen();
     });
   }
   paintPickMenus();
+  syncPickOpen();
 }
 function paintMoveMode() {
   const w = $('walkbtn'), f = $('flybtn');
   if (w) w.setAttribute('aria-pressed', fly ? 'false' : 'true');
   if (f) f.setAttribute('aria-pressed', fly ? 'true' : 'false');
 }
+function paintDepthButtons() {
+  const show = coarseOnly() && (fly || wet);
+  const s = $('sinkbtn'), r = $('risebtn');
+  if (s) s.hidden = !show;
+  if (r) r.hidden = !show;
+  if (!show) touchDive = 0;
+}
+function bindDepthHold(id, dir) {
+  const b = $(id);
+  if (!b || b.dataset.ready) return;
+  b.dataset.ready = '1';
+  const down = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    try { b.setPointerCapture(e.pointerId); } catch (err) {}
+    touchDive = dir;
+    b.setAttribute('aria-pressed', 'true');
+  };
+  const up = () => {
+    if (touchDive === dir) touchDive = 0;
+    b.setAttribute('aria-pressed', 'false');
+  };
+  b.addEventListener('pointerdown', down);
+  b.addEventListener('pointerup', up);
+  b.addEventListener('pointercancel', up);
+}
 function setFlyMode(on) {
   fly = !!on;
-  if (fly) dive = 0;
+  if (fly) { dive = 0; wet = false; }
   velX = velY = velZ = 0;
   paintMoveMode();
+  paintDepthButtons();
 }
 function showModeHint(flying) {
-  hintEl.textContent = flying
-    ? 'Mouse look · W flies where you look · Space up · Q down · Shift fast · F walk'
-    : 'Mouse look · WASD or arrows move · Shift run · Space jump · Q dive · F fly';
+  hintEl.textContent = coarseOnly()
+    ? (flying
+      ? 'Drag the left side to fly. Drag the right side to look. Down and Up are in the bar.'
+      : 'Drag the left side to move. Drag the right side to look. In the water, Down and Up are in the bar.')
+    : (flying
+      ? 'Mouse looks. W flies. Space up, Q down. F walks.'
+      : 'Mouse looks. WASD moves. Shift runs. F flies.');
   showHint = 6;
   hintEl.classList.add('show');
 }
@@ -2784,7 +1110,7 @@ function tryLockPointer() {
   const canvas = $('c');
   if (!canvas || document.pointerLockElement === canvas || qstr.has('shot')) return;
   const fail = () => {
-    hintEl.textContent = 'Click the view to look around';
+    hintEl.textContent = 'Click the picture to look';
     showHint = 4;
     hintEl.classList.add('show');
   };
@@ -2933,13 +1259,15 @@ function walkStep(dt, time) {
   }
   const gh = fieldSample(world, camX, camZ);
   const wh = waveY(world, camX, camZ, time);
-  if (gh < wh - 0.25) {
-    if (K.KeyQ) dive = Math.min(32, dive + dt * 2.4);
-    else if (K.KeyE || K.Space) dive = Math.max(0, dive - dt * 2.2);
-    else if (dive < 0.7) dive = Math.max(0, dive - dt * 0.35);
+  const nowWet = gh < wh - 0.25;
+  if (nowWet !== wet) { wet = nowWet; paintDepthButtons(); }
+  if (nowWet) {
+    const down = !!(K.KeyQ || touchDive > 0);
+    const up = !!(K.KeyE || K.Space || touchDive < 0);
+    dive = wwDive(dive, dt, down, up);
     // A diver pressing on against coral floats up until the way is clear over it. A hollow
     // among the coral heads, sunk into from above, is left the same way and holds nobody.
-    if (held && !K.KeyQ) dive = Math.max(0, Math.min(dive, wh + 0.42 - camY) - dt * 1.5);
+    if (held && !down) dive = Math.max(0, Math.min(dive, wh + 0.42 - camY) - dt * 1.5);
   } else {
     dive = Math.max(0, Math.min(dive, 0.7) - dt * 3.5);
   }
@@ -2970,6 +1298,13 @@ function bootKeys() {
       musicVol = Math.min(1, Math.max(0.15, musicVol + (e.code === 'BracketRight' ? 0.08 : -0.08)));
     }
     if (e.repeat) return;
+    if (e.code === 'Enter' && mode === 0 && goEl && !goEl.hidden) {
+      const t = e.target;
+      if (t && t.closest && t.closest('button, summary, a, input')) return;
+      e.preventDefault();
+      goEl.click();
+      return;
+    }
     if (e.code === 'KeyM') { muted = !muted; if (audio) audio.master.gain.value = muted ? 0 : 0.9; }
     if (e.code === 'KeyN') {
       musicOn = !musicOn;
@@ -2993,6 +1328,7 @@ function bootKeys() {
         || document.body.classList.contains('hour-open')
         || document.body.classList.contains('weather-open')) {
         document.body.classList.remove('places-open', 'hour-open', 'weather-open');
+        syncPickOpen();
         return;
       }
       // First Esc releases look without resetting the camera; second opens the menu.
@@ -3006,26 +1342,31 @@ function bootKeys() {
     if (e.code === 'KeyT' && mode > 0) {
       if (e.shiftKey) stepHour(true);
       else {
+        if (document.pointerLockElement) document.exitPointerLock();
         document.body.classList.remove('places-open', 'weather-open');
         document.body.classList.toggle('hour-open');
         paintPickMenus();
+        syncPickOpen();
       }
     }
     if (e.code === 'KeyR' && mode > 0) {
       if (e.shiftKey) stepWeather(true);
       else {
+        if (document.pointerLockElement) document.exitPointerLock();
         document.body.classList.remove('places-open', 'hour-open');
         document.body.classList.toggle('weather-open');
         paintPickMenus();
+        syncPickOpen();
       }
     }
-    // 1–7 (and the Places strip) snap the camera instantly. Weather, clouds, and hour stay put.
+    // 1–8 (and the Places strip) snap the camera instantly. Weather, clouds, and hour stay put.
     // Shift+1–6 still jumps to the six geographic spots (incl. Coral Garden).
+    // 9 snaps to the spinner pod. One frame, same as a place.
     if (e.code === 'Digit9' && mode === 2) {
       document.body.classList.remove('hour-open', 'weather-open');
       goDolphins();
     }
-    if (e.code >= 'Digit1' && e.code <= 'Digit7' && mode === 2) {
+    if (e.code >= 'Digit1' && e.code <= 'Digit8' && mode === 2) {
       const n = e.code.charCodeAt(5) - 49;
       if (e.shiftKey && n < PLACES.length) {
         document.body.classList.remove('hour-open', 'weather-open');
@@ -3038,10 +1379,37 @@ function bootKeys() {
   });
   addEventListener('keyup', (e) => { const kc = ARROWS[e.code] || e.code; if (K[kc] != null) K[kc] = 0; });
   // A key held when the window loses focus never sends its keyup, and the walker would run on.
-  addEventListener('blur', () => { for (const c in K) K[c] = 0; });
+  addEventListener('blur', () => {
+    for (const c in K) K[c] = 0;
+    stickX = stickZ = stickSprint = 0;
+    touchDive = 0;
+    finger.clear();
+    moveId = lookId = null;
+  });
   const canvas = $('c');
+  function claimFinger(t) {
+    const rect = canvas.getBoundingClientRect();
+    const x = t.clientX - rect.left, y = t.clientY - rect.top;
+    const zone = wwTouchZone(x, rect.width);
+    if (zone === 'move' && moveId == null) {
+      moveId = t.identifier;
+      finger.set(t.identifier, { zone: 'move', x0: x, y0: y });
+    } else if (zone === 'look' && lookId == null) {
+      lookId = t.identifier;
+      finger.set(t.identifier, { zone: 'look', lx: x, ly: y });
+    }
+  }
+  function releaseFinger(id) {
+    const f = finger.get(id);
+    if (!f) return;
+    finger.delete(id);
+    if (id === moveId) { moveId = null; stickX = 0; stickZ = 0; stickSprint = 0; }
+    else if (id === lookId) lookId = null;
+  }
   canvas.addEventListener('mousedown', (e) => {
     if (mode !== 2 || e.button !== 0) return;
+    // A phone touch can synthesize a click. The finger path already looks.
+    if (coarseOnly() && !orbit) return;
     dragging = true;
     if (orbit) { downX = e.clientX; downY = e.clientY; moved = 0; return; }
     // With the mouse already looking, a click touches the water where the eye is aimed.
@@ -3075,43 +1443,73 @@ function bootKeys() {
   canvas.addEventListener('touchstart', (e) => {
     touchN = e.touches.length;
     if (mode === 2) e.preventDefault();
-    if (e.touches[0]) { touchLX = e.touches[0].clientX; touchLY = e.touches[0].clientY; if (orbit) moved = 0; }
+    if (mode !== 2) return;
+    if (orbit) {
+      if (e.touches[0]) { touchLX = e.touches[0].clientX; touchLY = e.touches[0].clientY; moved = 0; }
+      return;
+    }
+    for (let i = 0; i < e.changedTouches.length; i++) claimFinger(e.changedTouches[i]);
   }, { passive: false });
   canvas.addEventListener('touchmove', (e) => {
     if (mode !== 2 || !e.touches.length) return;
-    const t = e.touches[0];
-    if (orbit && e.touches.length === 1 && touchLX != null) {
-      if (trip) trip = null;
-      orbitYaw -= (t.clientX - touchLX) * 0.007;
-      orbitPitch = Math.max(0.08, Math.min(1.25, orbitPitch + (t.clientY - touchLY) * 0.006));
-      moved += Math.abs(t.clientX - touchLX) + Math.abs(t.clientY - touchLY);
-      applyOrbitPose();
-    } else if (orbit && e.touches.length >= 2) {
-      orbitDist = Math.min(180, Math.max(4, orbitDist * 0.985));
-      applyOrbitPose();
-    } else if (touchLX != null) {
-      lookX += (t.clientX - touchLX) * 1.4; lookY += (t.clientY - touchLY) * 1.4;
+    if (orbit) {
+      const t = e.touches[0];
+      if (e.touches.length === 1 && touchLX != null) {
+        if (trip) trip = null;
+        orbitYaw -= (t.clientX - touchLX) * 0.007;
+        orbitPitch = Math.max(0.08, Math.min(1.25, orbitPitch + (t.clientY - touchLY) * 0.006));
+        moved += Math.abs(t.clientX - touchLX) + Math.abs(t.clientY - touchLY);
+        applyOrbitPose();
+      } else if (e.touches.length >= 2) {
+        orbitDist = Math.min(180, Math.max(4, orbitDist * 0.985));
+        applyOrbitPose();
+      }
+      touchLX = t.clientX; touchLY = t.clientY;
+      touchN = e.touches.length;
+      e.preventDefault();
+      return;
     }
-    touchLX = t.clientX; touchLY = t.clientY; touchN = e.touches.length;
+    const rect = canvas.getBoundingClientRect();
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      const f = finger.get(t.identifier);
+      if (!f) continue;
+      const x = t.clientX - rect.left, y = t.clientY - rect.top;
+      if (f.zone === 'move') {
+        const s = wwTouchSample('move', x - f.x0, y - f.y0);
+        stickX = s.x; stickZ = s.z; stickSprint = s.sprint;
+      } else if (f.zone === 'look') {
+        const s = wwTouchSample('look', x - f.lx, y - f.ly);
+        lookYawAdd += s.yaw;
+        lookPitchAdd += s.pitch;
+        f.lx = x; f.ly = y;
+      }
+    }
+    touchN = e.touches.length;
     e.preventDefault();
   }, { passive: false });
-  canvas.addEventListener('touchend', (e) => {
+  const endTouch = (e) => {
     const t = e.changedTouches && e.changedTouches[0];
     if (orbit && e.touches.length === 0 && moved < 8 && t) dropRipple(t.clientX, t.clientY);
+    if (!orbit && mode === 2 && e.changedTouches) {
+      for (let i = 0; i < e.changedTouches.length; i++) releaseFinger(e.changedTouches[i].identifier);
+    }
     touchN = e.touches.length;
     if (!e.touches.length) { touchLX = null; touchLY = null; }
-  });
+  };
+  canvas.addEventListener('touchend', endTouch);
+  canvas.addEventListener('touchcancel', endTouch);
   document.addEventListener('pointerlockchange', () => {
     const locked = document.pointerLockElement === $('c');
     document.body.classList.toggle('locked', locked);
     if (!locked && mode === 2 && !orbit && !qstr.has('shot')) {
-      hintEl.textContent = 'Click to look · Esc menu';
+      hintEl.textContent = 'Click to look. Esc opens the menu.';
       showHint = 4;
       hintEl.classList.add('show');
     }
   });
   document.addEventListener('pointerlockerror', () => {
-    hintEl.textContent = 'Click the view to look around';
+    hintEl.textContent = 'Click the picture to look';
     showHint = 4;
     hintEl.classList.add('show');
   });
@@ -3128,7 +1526,8 @@ let introT = 0, introFrom = null, introTo = null;
 function openMenu() {
   if (mode === 0) return;
   mode = 0;
-  document.body.classList.remove('playing', 'places-open', 'cinema', 'cinema-peek', 'locked');
+  document.body.classList.remove('playing', 'places-open', 'hour-open', 'weather-open', 'cinema', 'cinema-peek', 'locked');
+  syncPickOpen();
   velX = velY = velZ = 0;
   if (document.pointerLockElement) document.exitPointerLock();
 }
@@ -3232,10 +1631,10 @@ async function main() {
         const u = new URL(location.href); u.searchParams.set('q', b.dataset.q); location.href = u.pathname + '?' + u.searchParams.toString();
       });
     });
-    if (!navigator.gpu) { fail('This browser has no WebGPU. Chrome or Edge on a current machine will open it.'); return; }
-    setStatus('Asking the graphics driver', 0.06);
+    if (!navigator.gpu) { fail('No WebGPU in this browser. Chrome or Edge will open it.'); return; }
+    setStatus('Opening WebGPU', 0.06);
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
-    if (!adapter) { fail('WebGPU is switched off in this browser. In Chrome, it is on by default.'); return; }
+    if (!adapter) { fail('WebGPU is off in this browser. Chrome leaves it on.'); return; }
     // Timestamp queries when the adapter offers them (Abyssal Garden GPU timing path).
     const hasTS = adapter.features.has('timestamp-query');
     const device = await adapter.requestDevice(hasTS ? { requiredFeatures: ['timestamp-query'] } : undefined);
@@ -3257,17 +1656,32 @@ async function main() {
         const slot = { b, busy: false };
         slot.done = () => {
           const a = new BigInt64Array(b.getMappedRange());
-          const ms = Number(a[1] - a[0]) / 1e6;
-          gpuMs = ms; b.unmap(); slot.busy = false;
-          PERF.gpuMs = (PERF.gpuMs || 0) + ms;
-          PERF.gpuN = (PERF.gpuN || 0) + 1;
-          PERF.gpuLastMs = ms;
-          if (typeof WW_BENCH !== 'undefined' && WW_BENCH.isBench && WW_BENCH.isBench()) WW_BENCH.recordGpu(ms);
+          const ms = wwPassMs(a[1] - a[0]);
+          b.unmap(); slot.busy = false;
+          if (ms != null) {
+            gpuMs = ms;
+            PERF.gpuMs = (PERF.gpuMs || 0) + ms;
+            PERF.gpuN = (PERF.gpuN || 0) + 1;
+            PERF.gpuLastMs = ms;
+            if (typeof WW_BENCH !== 'undefined' && WW_BENCH.isBench && WW_BENCH.isBench()) WW_BENCH.recordGpu(ms);
+          }
         };
         tsSlots.push(slot);
       }
       tsBegin = { querySet: qs, beginningOfPassWriteIndex: 0 };
       tsEnd = { querySet: qs, endOfPassWriteIndex: 1 };
+    }
+    // ?perf only. A second query set names ocean, shadow, cloud, and air.
+    // The scene→swap pair above stays the whole-span read. Shore and the sky
+    // bake are not stamped here. A 0 result stays unresolved.
+    let passQs = null, passResolve = null, passBuf = null, passBusy = false;
+    if (hasTS && qstr.has('perf')) {
+      passQs = device.createQuerySet({ type: 'timestamp', count: 16 });
+      passResolve = device.createBuffer({ size: 128, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+      passBuf = device.createBuffer({ size: 128, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+      window.__passGpuState = 'pending';
+    } else if (qstr.has('perf')) {
+      window.__passGpuState = 'unsupported';
     }
     const canvas = $('c');
     const context = canvas.getContext('webgpu');
@@ -3286,11 +1700,11 @@ async function main() {
     const VS = GPUShaderStage.VERTEX, FS = GPUShaderStage.FRAGMENT;
     // One letter a binding; the letters are listed in gpu.js.
     const ubLayout = layoutOf(device, VS | FS, 'u');
-    // Trailing `r` is the Hipparcos star catalog (storage); stars are procedural, not a map.
+    // Trailing `r` is the Hipparcos star catalog (storage); `a` is the 3-cascade spectral FFT ocean array.
     const geoLayout = layoutOf(device, VS | FS, 'uttdcuttasdfra');
     const simLayout = layoutOf(device, FS, 'tu');
     const zLetter = MS > 1 ? 'm' : 'd';
-    const waterLayout = layoutOf(device, VS | FS, 't' + zLetter + 'fstttf-----');
+    const waterLayout = layoutOf(device, VS | FS, 't' + zLetter + 'fs-ttf------t');
     // The air pass reads the scene's depth and nothing else from the second group.
     // Binding 13 is the cloud buffer. The air pass folds it in so water stays under 16 sampled textures.
     const airLayout = layoutOf(device, FS, zLetter + '-----------f', 1);
@@ -3342,20 +1756,41 @@ async function main() {
     const airPL = device.createPipelineLayout({ bindGroupLayouts: [geoLayout, airLayout] });
     const simPL = device.createPipelineLayout({ bindGroupLayouts: [simLayout] });
     const pipes = {};
-    // Every pipeline starts compiling now, in the driver, while this thread shapes the coast.
-    // The first picture waits only for the ones listed before `late` is set: sky, land, plants,
-    // their shadows, the sea. The wash on the sand, the air's own pass, grass, wildlife and rain
-    // join when they are ready.
+    // Milliseconds from each pipeline's own start. Parallel numbers include queue
+    // wait, so the last name is not the expensive shader. SwiftShader times are software.
+    const notePipe = (name, t0) => {
+      const ms = Math.round(performance.now() - t0);
+      if (!PERF.pipeMs) PERF.pipeMs = {};
+      PERF.pipeMs[name] = ms;
+      if (!PERF.pipeMax || ms > PERF.pipeMax.ms) PERF.pipeMax = { name: name, ms: ms };
+    };
+    // Default compiles together. ?pipes=serial is a measurement only: each pipeline
+    // starts when the previous one resolves, so the recorded ms is that pipeline's
+    // own wait. It is slower to boot and is not the picture the page ships.
+    const SERIAL_PIPES = qstr.get('pipes') === 'serial';
+    PERF.pipeMode = SERIAL_PIPES ? 'serial' : 'parallel';
+    let pipeChain = Promise.resolve();
+    const enqueuePipe = (start) => {
+      if (!SERIAL_PIPES) return start();
+      const pending = pipeChain.then(start, start);
+      pipeChain = pending;
+      return pending;
+    };
+    // The first picture waits only for what it draws: sky, clouds, land, plants, grass,
+    // their shadows, the sea, the shore shade, the air, and the spray sheet. Lightning,
+    // birds, fish (including deep-sea, which shares the fish pipeline), underwater plants,
+    // insects, and the touch-ripple sim are compiled on the first frame that draws them.
+    // The same descriptor either way, so a late pipeline matches one built at boot.
     // name, layout, vertex entry, fragment entry (none for a shadow), then what differs from
     // the common case: buffers, cull, depth, the target's format and blend, another module.
     // What is drawn into the scene or its mirror, which is whatever keeps their depth
     // format, is drawn with their samples.
-    const jobs = [], lateJobs = [];
-    let late = false;
-    const whenBuilt = (name, set, promise) => (late ? lateJobs : jobs).push(promise.then((p) => { set[name] = p; }));
-    const pipe = (name, layout, vs, fs, o) => {
+    const pipeJobs = [];
+    const lazySpecs = {};
+    const launchPipe = (name, layout, vs, fs, o) => enqueuePipe(() => {
       const m = o.module || mod;
-      whenBuilt(name, pipes, device.createRenderPipelineAsync({
+      const t0 = performance.now();
+      return device.createRenderPipelineAsync({
         layout: layout,
         vertex: { module: m, entryPoint: vs, buffers: o.buffers },
         // depthOnly: a shadow map with a fragment stage (crown gaps) and no colour target.
@@ -3363,8 +1798,36 @@ async function main() {
         primitive: { topology: 'triangle-list', cullMode: o.cull || 'none' },
         depthStencil: o.depth,
         multisample: { count: fs && o.depth && o.depth.format === 'depth32float' ? MS : 1 }
-      }));
+      }).then((p) => { pipes[name] = p; notePipe(name, t0); return p; });
+    });
+    // A reload after device loss rejects pipelines that were still compiling. That is not a shader bug.
+    const logPipe = (err) => {
+      const msg = String((err && err.message) || err || '');
+      if (/no longer exists|device lost|Device was destroyed/i.test(msg)) return;
+      console.error(err);
     };
+    const pipe = (name, layout, vs, fs, o) => {
+      const pending = launchPipe(name, layout, vs, fs, o);
+      pending.catch(logPipe);
+      pipeJobs.push(pending);
+    };
+    // Starts the compile on first demand. The draw is skipped until it lands; the shader is unchanged.
+    const needPipe = (name) => {
+      if (pipes[name]) return pipes[name];
+      const spec = lazySpecs[name];
+      if (!spec || spec.started) return null;
+      spec.started = true;
+      launchPipe(name, spec.layout, spec.vs, spec.fs, spec.o).catch((err) => { spec.failed = true; logPipe(err); });
+      return null;
+    };
+    const lazySettled = () => {
+      for (const name in lazySpecs) {
+        const spec = lazySpecs[name];
+        if (spec.started && !pipes[name] && !spec.failed) return false;
+      }
+      return true;
+    };
+    const lazyPipe = (name, layout, vs, fs, o) => { lazySpecs[name] = { layout, vs, fs, o, started: false, failed: false }; };
     // The sea first: its shader is the longest to compile, so it is given the longest start.
     pipe('water', waterPL, 'vsWater', 'fsWater', { buffers: gridBuf, format: format, blend: over, depth: noZ });
     pipe('sky', geoPL, 'vsSky', 'fsSky', { depth: depthOn('depth32float', true, 'always') });
@@ -3373,7 +1836,6 @@ async function main() {
     pipe('skyBake', skyPLs[2], 'vsSky', 'fsSkyBake', {});
     pipe('skyDim', skyPLs[3], 'vsSky', 'fsSkyDim', { blend: { color: lerp, alpha: lerp } });
     pipe('skyIrr', skyPLs[3], 'vsSky', 'fsSkyIrr', {});
-    pipe('bolt', boltPL, 'vsSky', 'fsBoltVol', { blend: add });
     pipe('cloud', cloudPL, 'vsSky', 'fsCloudVol', {});
     pipe('terrain', geoPL, 'vsTerrain', 'fsTerrain', { buffers: posBuf, cull: 'back', depth: sceneZ });
     pipe('mesh', geoPL, 'vsMesh', 'fsMesh', { buffers: meshBuffers, depth: sceneZ });
@@ -3383,33 +1845,46 @@ async function main() {
     // unshadowed until a sun-move rebuild, and island maps never drew grass at all.
     // groundPL (uniforms + htex), not skyPL or geoPL: vsShadowGrass needs sampleField, and geoPL
     // samples the shadow maps these passes are writing into.
-    const shadowZGrass = { ...shadowZ, depthBias: 0, depthBiasSlopeScale: 0.55, depthBiasClamp: 0.001 };
+    const shadowZGrass = { ...shadowZ, depthBias: 0, depthBiasSlopeScale: 0.35, depthBiasClamp: 0.0008 };
     pipe('shadowGrass', groundPL, 'vsShadowGrass', null, { buffers: [vbuf(24, [[0, 0, 3], [1, 16, 2]]), oneVec4], depth: shadowZGrass });
     // The finished scene goes to the screen through the water's own two groups.
     pipe('blit', waterPL, 'vsSky', 'fsBlit', { format: format, depth: noZ });
+    // fsFluidShade stays in the shader. It is a second water sheet, so it is not compiled.
+    // Grass and air are in the opening view. Drops is the same pipeline as the wave spray
+    // and the dust motes, and the first above-water frame always draws the spray batch.
+    pipe('grass', geoPL, 'vsGrass', 'fsGrass', { buffers: [vbuf(24, [[0, 0, 3], [1, 16, 2]]), oneVec4], depth: sceneZ });
+    pipe('air', airPL, 'vsSky', 'fsAir', {});
+    pipe('drops', airPL, 'vsDrops', 'fsDrops', { format: format, blend: over, depth: overZ });
     const oceanLayout = layoutOf(device, GPUShaderStage.COMPUTE, 'rwuoo');
     const oceanPL = device.createPipelineLayout({ bindGroupLayouts: [oceanLayout] });
     const oceanPipes = {};
     for (const [key, entry] of [['evolve', 'evolve'], ['ifftRows', 'ifft_rows'], ['ifftCols', 'ifft_cols'], ['pack', 'pack_fields']]) {
-      whenBuilt(key, oceanPipes, device.createComputePipelineAsync({ layout: oceanPL, compute: { module: oceanMod, entryPoint: entry } }));
+      const pending = enqueuePipe(() => {
+        const t0 = performance.now();
+        return device.createComputePipelineAsync({ layout: oceanPL, compute: { module: oceanMod, entryPoint: entry } }).then((p) => { oceanPipes[key] = p; notePipe('ocean.' + key, t0); return p; });
+      });
+      pending.catch(logPipe);
+      pipeJobs.push(pending);
     }
-    late = true;
-    // vsShore / vsBreaker stay in the shader. those two pipelines are not compiled.
-    // The wash is the one water mesh. The stubs are clipped off and are not drawn.
-    pipe('air', airPL, 'vsSky', 'fsAir', {});
-    pipe('grass', geoPL, 'vsGrass', 'fsGrass', { buffers: [vbuf(24, [[0, 0, 3], [1, 16, 2]]), oneVec4], depth: sceneZ });
-    pipe('bird', geoPL, 'vsBird', 'fsBird', { buffers: meshBuffers, depth: sceneZ });
-    pipe('fish', geoPL, 'vsFish', 'fsFish', { buffers: meshBuffers, depth: sceneZ });
-    pipe('shadowFish', skyPL, 'vsShadowFish', null, { buffers: meshBuffers, depth: shadowZ });
+    // Lightning only while a stroke is lit. Birds, fish, reef plants, and insects only while
+    // one is in the draw list. The ripple sim only in play. Deep-sea animals use the fish pipeline.
+    lazyPipe('bolt', boltPL, 'vsSky', 'fsBoltVol', { blend: add });
+    lazyPipe('bird', geoPL, 'vsBird', 'fsBird', { buffers: meshBuffers, depth: sceneZ });
+    lazyPipe('fish', geoPL, 'vsFish', 'fsFish', { buffers: meshBuffers, depth: sceneZ });
+    lazyPipe('uwVeg', geoPL, 'vsUwVeg', 'fsUwVeg', { buffers: meshBuffers, blend: over, depth: depthOn('depth32float', false, 'less') });
+    lazyPipe('shadowFish', skyPL, 'vsShadowFish', null, { buffers: meshBuffers, depth: shadowZ });
     // Insects go straight onto the finished frame, after the water, so a clear wing over the
     // lagoon is a film over the lagoon and not a hole in it.
-    pipe('bug', airPL, 'vsBug', 'fsBug', { buffers: bugBuffers, format: format, blend: over, depth: depthOn('depth24plus', true, 'less') });
-    pipe('shadowBug', skyPL, 'vsShadowBug', null, { buffers: bugBuffers, depth: shadowZ });
-    pipe('drops', airPL, 'vsDrops', 'fsDrops', { format: format, blend: over, depth: overZ });
-    pipe('sim', simPL, 'vs', 'fs', { module: simMod });
-    // A capture waits for everything, so it is always the whole picture.
+    lazyPipe('bug', airPL, 'vsBug', 'fsBug', { buffers: bugBuffers, format: format, blend: over, depth: depthOn('depth24plus', true, 'less') });
+    lazyPipe('shadowBug', skyPL, 'vsShadowBug', null, { buffers: bugBuffers, depth: shadowZ });
+    lazyPipe('sim', simPL, 'vs', 'fs', { module: simMod });
+    // vsShore / vsBreaker stay in the shader. Nothing binds those meshes anymore: the surf is
+    // the one water mesh, so those two pipelines are not compiled. The solver still writes
+    // velocity, foam, and wet sand onto that mesh.
     // ?read&rf=N grabs one frame. ?read&seq=K&rf=N grabs K frames every stride (default 4)
     // into window.__pngs for beach showcase video without reloading.
+    // A capture waits until any pipeline it has already asked for has landed, so the still
+    // matches a frame where that system is drawing. It does not compile systems the view never used.
     const READ = qstr.has('read'), READ_AT = parseInt(qstr.get('rf'), 10) || 16;
     const READ_SEQ = Math.max(0, parseInt(qstr.get('seq'), 10) || 0);
     const READ_STRIDE = Math.max(1, parseInt(qstr.get('stride'), 10) || 4);
@@ -3417,9 +1892,8 @@ async function main() {
     // offscreen every frame so FPS/GPU cost is real without lowering quality presets.
     const OFFSCREEN = READ || qstr.has('perf');
     if (READ_SEQ) window.__pngs = [];
-    const pipesReady = Promise.all(OFFSCREEN ? jobs.concat(lateJobs) : jobs);
+    const pipesReady = Promise.all(pipeJobs);
     pipesReady.catch(() => {});
-    Promise.all(lateJobs).catch((err) => console.error(err));
     mark('kick');
 
     setStatus('Shaping the coast', 0.1);
@@ -3427,7 +1901,7 @@ async function main() {
     fieldClimateBind(world);
 
     mark('heights');
-    setStatus('Planting the ridge', 0.58);
+    setStatus('Planting', 0.58);
     await new Promise((r) => setTimeout(r, 0));
     const rnd = mulberry32(0x51A7C0DE);
     const sunYaw = Math.atan2(SUN[0], -SUN[2]);
@@ -3528,6 +2002,10 @@ async function main() {
     const fernBudget = Math.max(72, (q.broad * 1.85) | 0);
     const canopyBudget = Math.max(24, (q.broad * 0.7) | 0);
     const clearR = 9;
+    // Overlook cabin pad (northern headland). Keep clear of trunks so the shell is enterable.
+    // Coords match source/overlook-cabin.js (__wwOverlookCabinSite).
+    const cabinX = -20, cabinZ = 102, cabinClear = 16;
+    const nearCabin = (x, z) => Math.hypot(x - cabinX, z - cabinZ) < cabinClear;
     const sideX = -sdz, sideZ = sdx;
     const rowOx = shore ? shore.x : beach.x;
     const rowOz = shore ? shore.z : beach.z;
@@ -3571,6 +2049,7 @@ async function main() {
       const h = fieldSample(world, x, z);
       const s = fieldSlope(world, x, z);
       if (Math.hypot(x - beach.x, z - beach.z) < clearR) continue;
+      if (nearCabin(x, z)) continue;
       const clump = vnoise(x * 0.012, z * 0.012);
       const clump2 = vnoise(x * 0.035 + 8, z * 0.035);
       const fm = forestMask(x, z, h, s);
@@ -3621,59 +2100,196 @@ async function main() {
     for (let i = 0; i < 9; i++) { const back = 9.5 + (i % 3) * 2.2, along = (i - 4) * 3.6; plantFlower(rowOx + rowInX * back + rowSideX * along, rowOz + rowInZ * back + rowSideZ * along); }
     for (let i = 0, n = 0; i < 48 && n < 7; i++) { const a = rnd() * 6.28, r = 3 + rnd() * 6; if (plantFlower(lagoon.x + Math.cos(a) * r, lagoon.z + Math.sin(a) * r)) n++; }
     for (let i = 0, n = 0; i < 3000 && n < q.broad; i++) {
-      const x = (rnd() - 0.5) * 450, z = (rnd() - 0.5) * 390, h = fieldSample(world, x, z);
+      const x = (rnd() - 0.5) * 450, z = (rnd() - 0.5) * 390;
+      if (nearCabin(x, z)) continue;
+      const h = fieldSample(world, x, z);
       if (h < 1.9 || vnoise(x * 0.02 + 9, z * 0.02) < 0.5 || forestMask(x, z, h, fieldSlope(world, x, z)) > 0.48) continue;
       if (plantFlower(x, z)) n++;
     }
-    // Interior forest: pick form by habitat — slender near coast, emergent inland, rounded in dense cover.
-    // Bounding radius must match canopy size or distant trees fail the pixel/frustum tests and pop.
-    const treeIds = [31, 48, 65, 82, 99, 116, 133, 150, 167, 184, 201, 218].map((sd) => scatter.proto([makeTree(sd, 0), makeTree(sd, 1), makeTree(sd, 2)], 7.5, [48, 130], [28, 95]));
+    // Interior forest: grown anatomy + placement ecology (Phase 2 diversity — not ecosystem-done).
+    // Seeds: form=sd%6, age=floor(sd/6)%3, cultivar=floor(sd/18)%4.
+    // sd = 18*cultivar + 6*age + form (skip 0 → 72). Exactly 30 prototypes (5 per habit).
+    // Cultivar bank rebalanced ~7/7/8/8 (was ~15/6/6/3 cult0-heavy).
+    const treeSeeds = [
+      // rain 0
+      72, 18, 42, 60, 48,
+      // kapok 1
+      7, 31, 37, 55, 25,
+      // breadfruit 2
+      14, 20, 50, 68, 2,
+      // fig 3
+      33, 45, 57, 9, 63,
+      // frangipani 4
+      40, 70, 16, 28, 52,
+      // pandanus 5
+      59, 11, 35, 41, 65
+    ];
+    // Forest trees: longer mid cut so canopy LOD eases under hysteresis + ordered dissolve.
+    const treeIds = treeSeeds.map((sd) => scatter.proto([makeTree(sd, 0), makeTree(sd, 1), makeTree(sd, 2)], 7.5, [120, 260], [70, 190]));
     let trees = 0;
     const treeSites = [];
     const treeWindIx = [];
+    const placedForms = [];
+    const placedSeeds = [];
+    // ZONE-TREE-BEGIN
+    // Forms: 0 rain, 1 kapok, 2 breadfruit, 3 fig, 4 frangipani, 5 pandanus.
+    function zoneTreeForms(h, slope, inland, moist, fm) {
+      if (h < 4.5 && inland < 0.35) return [5, 4];
+      if (slope > 0.5 && h > 8) return [1, 0, 3];
+      if (moist > 0.62 && slope < 0.16) return [2, 3, 0];
+      if (fm > 0.65 && inland > 0.45) return [1, 2, 3, 0];
+      return [0, 1, 2, 3];
+    }
+    function treeAgeOf(sd) { return Math.floor(Math.abs(sd) / 6) % 3; }
+    function hash01(ix, iz) {
+      let n = Math.imul(ix | 0, 374761393) + Math.imul(iz | 0, 668265263);
+      n = Math.imul(n ^ (n >>> 13), 1274126177);
+      return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+    }
+    function nearestTreeForm(sites, forms, x, z) {
+      let best = -1, bd = 196;
+      for (let t = 0; t < forms.length; t++) {
+        const dx = sites[t * 4] - x, dz = sites[t * 4 + 1] - z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < bd) { bd = d2; best = forms[t]; }
+      }
+      return best;
+    }
+    // state = { seeds, forms, sites } from the live planter or terrain-zone-check.
+    function nearbySeedUsed(x, z, sd, minD2, state) {
+      const P = state && state.seeds, S = state && state.sites;
+      if (!P || !S || !P.length) return false;
+      for (let t = 0; t < P.length; t++) {
+        if (P[t] !== sd) continue;
+        const dx = S[t * 4] - x, dz = S[t * 4 + 1] - z;
+        if (dx * dx + dz * dz < minD2) return true;
+      }
+      return false;
+    }
+    // Same-habit fraction inside radius — CEO RETURN: no form-twin re-clone clusters.
+    function localFormFrac(x, z, form, minD2, state) {
+      const F = state && state.forms, S = state && state.sites;
+      if (!F || !S || !F.length) return 0;
+      let n = 0, same = 0;
+      for (let t = 0; t < F.length; t++) {
+        const dx = S[t * 4] - x, dz = S[t * 4 + 1] - z;
+        if (dx * dx + dz * dz >= minD2) continue;
+        n++;
+        if (F[t] === form) same++;
+      }
+      return n ? same / n : 0;
+    }
+    // Prefer age by ecology: gaps → young; deep canopy / inland → mature+veteran.
+    // wantAge optional — terrain-zone-check calls without it and still expects determinism.
+    // No form-twins collapse: pick among the whole filtered pool (CEO RETURN hard #1).
+    function pickZonedTree(ids, seeds, x, z, forms, nearForm, wantAge, state) {
+      const idx = [];
+      for (let k = 0; k < seeds.length; k++) {
+        if (forms.indexOf(seeds[k] % 6) >= 0) idx.push(k);
+      }
+      if (!idx.length) for (let k = 0; k < seeds.length; k++) idx.push(k);
+      let pool = idx;
+      if (nearForm >= 0) {
+        const alt = [];
+        for (let i = 0; i < idx.length; i++) if ((seeds[idx[i]] % 6) !== nearForm) alt.push(idx[i]);
+        if (alt.length) pool = alt;
+      }
+      // Age band when the planter asks — grown stand structure, not random stamps.
+      if (wantAge === 0 || wantAge === 1 || wantAge === 2) {
+        const aged = [];
+        for (let i = 0; i < pool.length; i++) {
+          if (treeAgeOf(seeds[pool[i]]) === wantAge) aged.push(pool[i]);
+        }
+        if (aged.length) pool = aged;
+        else {
+          const soft = [];
+          for (let i = 0; i < pool.length; i++) {
+            const a = treeAgeOf(seeds[pool[i]]);
+            if (Math.abs(a - wantAge) <= 1) soft.push(pool[i]);
+          }
+          if (soft.length) pool = soft;
+        }
+      }
+      // Reject same prototype (~22 m) and same habit when local form frac would exceed 0.34 (~22 m).
+      // Hard ban: never soft-fallback into form twins when the diverse pool is empty —
+      // planter skips / relocates instead (Phase 2 ecology lock).
+      const diverse = [];
+      for (let i = 0; i < pool.length; i++) {
+        const sd = seeds[pool[i]], form = sd % 6;
+        if (nearbySeedUsed(x, z, sd, 484, state)) continue;
+        if (localFormFrac(x, z, form, 484, state) > 0.34) continue;
+        diverse.push(pool[i]);
+      }
+      if (!diverse.length) return null;
+      pool = diverse;
+      const hx = hash01((x * 2.7 + 40) | 0, (z * 2.7 - 15) | 0);
+      const hy = hash01((x * 5.1 - 8) | 0, (z * 4.3 + 21) | 0);
+      // Mix two hashes so habit choice is not a single-bin collapse into form twins.
+      const pick = (hx * 0.61 + hy * 0.39);
+      const chosen = pool[Math.min(pool.length - 1, (pick * pool.length) | 0)];
+      const form = seeds[chosen] % 6;
+      return { id: ids[chosen], form: form, seed: seeds[chosen], age: treeAgeOf(seeds[chosen]), ix: chosen, soft: false };
+    }
+    // Veterans seed floor litter; young almost never. Used by planter + terrain-zone-check.
+    function deadwoodChance(age, tall) {
+      const byAge = age === 2 ? 0.72 : age === 1 ? 0.38 : 0.1;
+      const byTall = tall > 12 ? 0.08 : tall > 8 ? 0.04 : 0;
+      return Math.min(0.85, byAge + byTall);
+    }
+    // ZONE-TREE-END
+    const treePickState = { seeds: placedSeeds, forms: placedForms, sites: treeSites };
     for (let i = 0; i < q.forest * 32 && trees < q.forest; i++) {
       const x = (rnd() - 0.5) * 470;
       const z = (rnd() - 0.5) * 410;
+      if (nearCabin(x, z)) continue;
       const h = fieldSample(world, x, z);
       if (h < 1.9) continue;
       const s = fieldSlope(world, x, z);
       const fm = forestMask(x, z, h, s);
-      if (fm < 0.28 + rnd() * 0.5) continue;
-      // Competition-like spacing + clearings — real forests are not uniform game scatter.
-      if (vnoise(x * 0.045 + 2, z * 0.045) < 0.28 && rnd() < 0.62) continue;
-      if (vnoise(x * 0.012 + 5, z * 0.012) < 0.32 && rnd() < 0.45) continue;
+      // Gaps: keep clearings, but denser mid-canopy (hostile RETURN: sparse clone army).
+      const gapField = vnoise(x * 0.018 + 7, z * 0.018);
+      const clearField = vnoise(x * 0.045 + 2, z * 0.045);
+      // Hostile image RETURN: pack the mid-canopy harder; clearings stay rare.
+      if (fm < 0.08 + rnd() * 0.2) continue;
+      if (clearField < 0.14 && rnd() < 0.28) continue;
+      if (gapField < 0.1 && rnd() < 0.18) continue;
+      if (vnoise(x * 0.012 + 5, z * 0.012) < 0.15 && rnd() < 0.14) continue;
       const inland = smooth01(3, 14, h);
-      const tall = (h < 4 ? 6.2 : 7.2) + inland * (5.5 + rnd() * 3) + rnd() * 4;
+      // Age ecology: open/gap → young; mid canopy → mature; deep inland shade → veteran.
+      let wantAge = 1;
+      if (gapField < 0.38 || fm < 0.4 || clearField < 0.4) wantAge = 0;
+      else if (fm > 0.7 && inland > 0.5) wantAge = 2;
+      else if (rnd() < 0.22) wantAge = 2;
+      else if (rnd() < 0.28) wantAge = 0;
+      const ageScale = wantAge === 0 ? 0.55 + rnd() * 0.28 : wantAge === 2 ? 1.05 + rnd() * 0.28 : 0.85 + rnd() * 0.28;
+      const tall = ((h < 4 ? 6.2 : 7.2) + inland * (5.5 + rnd() * 3) + rnd() * 4) * ageScale;
       const sy = 0.78 + rnd() * 0.5;
-      const tint = [0.72 + rnd() * 0.4, 0.74 + rnd() * 0.32, 0.68 + rnd() * 0.35];
-      // Habitat picks the architecture, not the density. Coastal trees are slender or
-      // sparse, ridges take the open crowns, wet flats the round and multi-stem, deep
-      // cover the emergents. Ground cover is a separate pass.
-      const seeds = [31, 48, 65, 82, 99, 116, 133, 150, 167, 184, 201, 218];
-      const coast = h < 4.5 && inland < 0.35;
-      const ridge = !coast && s > 0.22 && h > 3.2;
-      const wet = !coast && !ridge && moistAt(x, z, h) > 0.62 && s < 0.16;
-      const forms = coast ? [5, 4] : ridge ? [4, 1, 5] : wet ? [2, 3] : (fm > 0.65 && inland > 0.45) ? [1, 2, 3] : null;
-      let pickIds = treeIds;
-      if (forms) {
-        const sub = treeIds.filter((_, k) => forms.indexOf(seeds[k] % 6) >= 0);
-        if (sub.length) pickIds = sub;
-      }
+      // Mild tint only — silhouette must already differ via prototype, not paint.
+      const tint = [0.86 + rnd() * 0.22, 0.88 + rnd() * 0.18, 0.84 + rnd() * 0.2];
+      // Coast keeps pandanus and frangipani. Steep high ridges take emergents.
+      // The discarded draw keeps the scatter RNG aligned with the rocks and grass below.
+      rnd();
+      const forms = zoneTreeForms(h, s, inland, moistAt(x, z, h), fm);
+      const near = nearestTreeForm(treeSites, placedForms, x, z);
+      const picked = pickZonedTree(treeIds, treeSeeds, x, z, forms, near, wantAge, treePickState);
+      if (!picked) continue;
       // Each habit gives to the wind in its own way: the emergent stands stiff, the slender
       // and the sparse bend, and of one habit the taller tree moves further.
-      const pid = pickIds[(rnd() * pickIds.length) | 0];
-      const flex = [0.75, 0.5, 0.6, 0.8, 0.9, 1][seeds[treeIds.indexOf(pid)] % 6] * (0.5 + 0.5 * tall / 19);
+      const flex = [0.75, 0.5, 0.6, 0.8, 0.9, 1][picked.form] * (0.5 + 0.5 * tall / 19) * (picked.age === 0 ? 1.15 : 1);
       // Buttress flare ≈ 0.05·tall; old 0.15 m bury left the downhill rim floating on slopes.
-      scatter.add(pid, x, stemY(x, z, h, 0.055 * tall * sy), z, rnd() * 6.28, tall, tint, sy, flex * (0.85 + rnd() * 0.3), rnd());
+      scatter.add(picked.id, x, stemY(x, z, h, 0.055 * tall * sy), z, rnd() * 6.28, tall, tint, sy, flex * (0.85 + rnd() * 0.3), rnd());
       treeWindIx.push(scatter.kind.length - 1);
       walkHits.push(x, z, 0.03 * tall);
       treeSites.push(x, z, h, tall);
+      placedForms.push(picked.form);
+      placedSeeds.push(picked.seed);
       trees++;
     }
     const rockSites = [];
     for (let i = 0; i < q.rocks * 20 && rocks < q.rocks; i++) {
       const x = (rnd() - 0.5) * 500;
       const z = (rnd() - 0.5) * 420;
+      if (nearCabin(x, z)) continue;
       const h = fieldSample(world, x, z);
       const s = fieldSlope(world, x, z);
       if (h < 0.15 || h > 3.2 || s > 0.62) continue;
@@ -3759,10 +2375,12 @@ async function main() {
       const hangIds = [4, 11, 18, 26].map((sd) => scatter.proto([makeHangingVine(sd)], 2.6, [60]));
       const mossIds = protoSet([2, 6, 10, 15, 20, 25], makeMossClump, 1.15);
       const rootIds = protoSet([5, 9, 16, 22], makeRootSnarl, 1.2);
-      let vines = 0, mossN = 0, roots = 0;
+      const logIds = [3, 7, 12, 19, 27].map((sd) => scatter.proto([makeFallenLog(sd)], 2.2, [40]));
+      let vines = 0, mossN = 0, roots = 0, logs = 0;
       const vineBudget = q.vines | 0;
       const mossBudget = q.moss | 0;
       const rootBudget = Math.max(14, (q.moss * 0.28) | 0);
+      const logBudget = Math.max(10, Math.min(48, (q.forest * 0.09) | 0));
       // Climbing vines reclaim inland rock faces (structure overgrowth).
       // Never on dry shoreline sand — keep climbers inland of beachEdge / foreshore.
       for (let i = 0; i < rockSites.length && vines < vineBudget * 0.35; i += 4) {
@@ -3823,6 +2441,7 @@ async function main() {
       // Dry shoreline sand stays clear — upward-growing vines live underwater (plantReef).
       for (let i = 0; i < vineBudget * 22 && vines < vineBudget; i++) {
         const x = (og() - 0.5) * 420, z = (og() - 0.5) * 360;
+        if (nearCabin(x, z)) continue;
         const h = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
         if (h < 1.55 || h > 7 || sl > 0.5) continue;
         const eco = ecoPrefs(x, z, h, sl);
@@ -3835,45 +2454,51 @@ async function main() {
         scatter.add(pick(climbIds, x, z), x, h, z, og() * 6.28, 1.15 + og() * 1.2, tint, 0.9 + og() * 0.4, 0.95 + og() * 0.35, og());
         vines++;
       }
-      // Moss / low cover: shade + moisture pockets; bare clearings stay clear.
-      for (let i = 0; i < mossBudget * 26 && mossN < mossBudget; i++) {
+      // Moss carpet in shade. Sunlit dry ground stays bare. Leave room for trunks and rocks.
+      const mossFloor = mossBudget * 0.78;
+      for (let i = 0; i < mossBudget * 34 && mossN < mossFloor; i++) {
         const x = (og() - 0.5) * 440, z = (og() - 0.5) * 380;
+        if (nearCabin(x, z)) continue;
         const h = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
-        if (h < 0.35 || h > 18 || sl > 0.55) continue;
+        if (h < 0.45 || h > 18 || sl > 0.55) continue;
         const eco = ecoPrefs(x, z, h, sl);
-        if (eco.shade > 0.55 && eco.cluster < 0.2) continue;
-        const dens = eco.moist * 0.55 + eco.shade * 0.45 + eco.jungle * 0.4 + eco.nearWater * 0.15;
-        if (dens < 0.22 || og() > dens * dens * 0.7 + dens * 0.3) continue;
-        const dead = og() < 0.14;
+        if (eco.habitat === 'open ocean' || eco.habitat === 'reef') continue;
+        if (eco.shade < 0.16 && eco.moist < 0.28) continue;
+        const dens = eco.shade * 0.7 + eco.moist * 0.35 + eco.jungle * 0.3;
+        if (dens < 0.2 || og() > dens * dens * 0.65 + dens * 0.35) continue;
+        const dead = og() < 0.1;
         const tint = dead
-          ? [0.75 + og() * 0.2, 0.6 + og() * 0.15, 0.38 + og() * 0.1]
-          : [0.95 + og() * 0.25, 1.15 + og() * 0.2, 0.85 + og() * 0.2];
-        const sc = 1.6 + og() * 2.2 + eco.moist * 0.7;
-        scatter.add(pick(mossIds, x, z), x, h + 0.005, z, og() * 6.28, sc, tint, 0.5 + og() * 0.4, 0.65 + og() * 0.45, og());
+          ? [0.7 + og() * 0.15, 0.55 + og() * 0.12, 0.32]
+          : [0.7 + og() * 0.2, 1.2 + og() * 0.15, 0.72 + og() * 0.12];
+        const sc = 1.8 + og() * 2.4 + eco.shade * 0.8;
+        scatter.add(pick(mossIds, x, z), x, h + 0.004, z, og() * 6.28, sc, tint, 0.2 + og() * 0.16, 0.4 + og() * 0.25, og());
         mossN++;
-        if (mossN < mossBudget && og() < 0.55 + dens * 0.35) {
+        if (mossN < mossFloor && og() < 0.55 + dens * 0.35) {
           const a = og() * 6.28, d = 0.18 + og() * (0.55 + dens);
           const x2 = x + Math.cos(a) * d, z2 = z + Math.sin(a) * d;
           const h2 = fieldSample(world, x2, z2);
-          if (h2 > 0.3 && h2 < 18 && fieldSlope(world, x2, z2) < 0.55) {
-            scatter.add(pick(mossIds, x2, z2), x2, h2 + 0.005, z2, og() * 6.28, sc * (0.45 + og() * 0.55), tint, 0.5, 0.55 + og() * 0.35, og());
+          if (h2 > 0.35 && h2 < 18 && fieldSlope(world, x2, z2) < 0.55) {
+            scatter.add(pick(mossIds, x2, z2), x2, h2 + 0.004, z2, og() * 6.28, sc * (0.45 + og() * 0.55), tint, 0.2, 0.35, og());
             mossN++;
           }
         }
       }
-      // Moss on rock crowns — structure reclaim.
       for (let i = 0; i < rockSites.length && mossN < mossBudget; i += 4) {
-        if (og() > 0.35) continue;
+        if (og() > 0.62) continue;
         const rx = rockSites[i], rz = rockSites[i + 1], rh = rockSites[i + 2], rsc = rockSites[i + 3];
-        const eco = ecoPrefs(rx, rz, rh, fieldSlope(world, rx, rz));
-        if (eco.moist < 0.15 && eco.cluster < 0.28) continue;
-        scatter.add(pick(mossIds, rx, rz), rx, rh + rsc * 0.18, rz, og() * 6.28, 0.85 + rsc * 0.75,
-          [0.7 + og() * 0.25, 0.9 + og() * 0.18, 0.65 + og() * 0.2], 0.45, 0.5 + og() * 0.3, og());
+        scatter.add(pick(mossIds, rx, rz), rx, rh + rsc * 0.16, rz, og() * 6.28, 0.75 + rsc * 0.6, [0.65, 1.05, 0.62], 0.26, 0.35, og());
+        mossN++;
+      }
+      for (let i = 0; i < treeSites.length && mossN < mossBudget; i += 4) {
+        const tx = treeSites[i], tz = treeSites[i + 1], th = treeSites[i + 2], a = og() * 6.28;
+        if (ecoPrefs(tx, tz, th, fieldSlope(world, tx, tz)).shade < 0.18) continue;
+        scatter.add(pick(mossIds, tx, tz), tx + Math.cos(a) * 0.18, th + og(), tz + Math.sin(a) * 0.18, a, 0.65, [0.62, 1.08, 0.66], 0.24, 0.3, og());
         mossN++;
       }
       // Surface roots under dense canopy.
       for (let i = 0; i < rootBudget * 24 && roots < rootBudget; i++) {
         const x = (og() - 0.5) * 400, z = (og() - 0.5) * 360;
+        if (nearCabin(x, z)) continue;
         const h = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
         if (h < 1.4 || h > 16 || sl > 0.45) continue;
         const eco = ecoPrefs(x, z, h, sl);
@@ -3882,11 +2507,40 @@ async function main() {
           [0.85 + og() * 0.2, 0.75 + og() * 0.15, 0.6 + og() * 0.15], 1, 0.15, og());
         roots++;
       }
+      // Fallen deadwood near canopy trees — veterans / tall boles seed the floor (not sprinkle-only).
+      for (let i = 0; i < treeSites.length && logs < logBudget; i += 4) {
+        const tx = treeSites[i], tz = treeSites[i + 1], th = treeSites[i + 2], tall = treeSites[i + 3];
+        const age = treeAgeOf(placedSeeds[i >> 2]);
+        const fallChance = deadwoodChance(age, tall);
+        if (og() > fallChance) continue;
+        const eco = ecoPrefs(tx, tz, th, fieldSlope(world, tx, tz));
+        if (eco.shade < 0.28 && eco.jungle < 0.3) continue;
+        const a = og() * 6.28, r = 0.9 + og() * (1.4 + tall * 0.04);
+        const x = tx + Math.cos(a) * r, z = tz + Math.sin(a) * r;
+        if (nearCabin(x, z)) continue;
+        const h = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
+        if (h < 1.2 || h > 14 || sl > 0.5) continue;
+        const sc = 0.85 + og() * 1.15 + Math.min(0.45, tall * 0.02);
+        scatter.add(pick(logIds, x, z), x, h + 0.012, z, a + (og() - 0.5) * 0.6, sc,
+          [0.9 + og() * 0.2, 0.82 + og() * 0.15, 0.7 + og() * 0.15], 1, 0.12, og());
+        logs++;
+        if (logs < logBudget && og() < 0.35 + eco.moist * 0.25) {
+          const a2 = a + 1.1 + og(), r2 = 0.4 + og() * 0.9;
+          const x2 = x + Math.cos(a2) * r2, z2 = z + Math.sin(a2) * r2;
+          const h2 = fieldSample(world, x2, z2);
+          if (h2 > 1.1 && h2 < 14 && fieldSlope(world, x2, z2) < 0.48) {
+            scatter.add(pick(mossIds, x2, z2), x2, h2 + 0.004, z2, og() * 6.28, 0.7 + og() * 0.55,
+              [0.62, 1.08, 0.66], 0.22, 0.3, og());
+            mossN++;
+          }
+        }
+      }
       // Extra moist ferns in jungle hollows (dead tint mix).
       const fernExtra = Math.max(36, (q.broad * 1.05) | 0);
       let fe = 0;
       for (let i = 0; i < fernExtra * 32 && fe < fernExtra; i++) {
         const x = (og() - 0.5) * 430, z = (og() - 0.5) * 370;
+        if (nearCabin(x, z)) continue;
         const h = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
         if (h < 1.0 || h > 14 || sl > 0.42) continue;
         const eco = ecoPrefs(x, z, h, sl);
@@ -3900,6 +2554,64 @@ async function main() {
         const fsc = 1.15 + og() * 1.35, fsy = 0.55 + og() * 0.5;
         scatter.add(pick(fernIds, x, z), x, stemY(x, z, h, 0.06 * fsc * fsy), z, og() * 6.28, fsc, tint, fsy, 0.95 + og() * 0.45, og());
         fe++;
+      }
+      // Gap-edge understory: ferns/shrubs + distinct saplings (makeSapling), never scaled canopy stamps.
+      const saplingIds = [2, 5, 9, 14, 21, 28, 33, 40].map((sd) =>
+        scatter.proto([makeSapling(sd, 0), makeSapling(sd, 1)], 1.8, [50]));
+      const gapBudget = Math.max(36, (q.broad * 0.95) | 0);
+      let gapN = 0;
+      for (let i = 0; i < gapBudget * 48 && gapN < gapBudget; i++) {
+        const x = (og() - 0.5) * 420, z = (og() - 0.5) * 360;
+        if (nearCabin(x, z)) continue;
+        const h = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
+        if (h < 1.2 || h > 18 || sl > 0.46) continue;
+        const fm = forestMask(x, z, h, sl);
+        const gap = vnoise(x * 0.018 + 7, z * 0.018);
+        // Edge of a clearing + soft interior understory fill (hostile: bare floor).
+        if (gap > 0.62 || gap < 0.12) continue;
+        if (fm > 0.82 || fm < 0.08) continue;
+        const roll = og();
+        if (roll < 0.34) {
+          const fsc = 1.05 + og() * 1.2, fsy = 0.5 + og() * 0.45;
+          scatter.add(pick(fernIds, x, z), x, stemY(x, z, h, 0.06 * fsc * fsy), z, og() * 6.28, fsc,
+            [0.82 + og() * 0.25, 0.9 + og() * 0.18, 0.78 + og() * 0.2], fsy, 0.95, og());
+        } else if (roll < 0.58) {
+          const ssc = 1.3 + og() * 1.6, ssy = 0.6 + og() * 0.5;
+          scatter.add(pick(shrubIds, x, z), x, stemY(x, z, h, 0.1 * ssc * ssy), z, og() * 6.28, ssc,
+            [0.85 + og() * 0.22, 0.9 + og() * 0.16, 0.8 + og() * 0.18], ssy, plantSoft(), og());
+        } else {
+          // Distinct sapling anatomy — whip trunk + forked laterals (CEO RETURN hard #2).
+          const ssc = 1.6 + og() * 1.8, ssy = 0.85 + og() * 0.35;
+          scatter.add(pick(saplingIds, x, z), x, stemY(x, z, h, 0.04 * ssc * ssy), z, og() * 6.28, ssc,
+            [0.9 + og() * 0.15, 0.92 + og() * 0.12, 0.88 + og() * 0.14], ssy, 0.7 + og() * 0.35, og());
+        }
+        gapN++;
+      }
+      // Hostile: BB-03 greenShare ~0.10 — flood forestMask floor with ferns/shrubs/moss.
+      const floorBudget = Math.max(260, (q.moss * 1.55 + q.broad * 2.1) | 0);
+      let floorN = 0;
+      for (let i = 0; i < floorBudget * 90 && floorN < floorBudget; i++) {
+        const x = (og() - 0.5) * 400, z = (og() - 0.5) * 340;
+        if (nearCabin(x, z)) continue;
+        const h = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
+        if (h < 1.0 || h > 24 || sl > 0.65) continue;
+        const fm = forestMask(x, z, h, sl);
+        if (fm < 0.08) continue;
+        const roll = og();
+        if (roll < 0.42) {
+          const fsc = 0.95 + og() * 1.35, fsy = 0.5 + og() * 0.55;
+          scatter.add(pick(fernIds, x, z), x, stemY(x, z, h, 0.05 * fsc * fsy), z, og() * 6.28, fsc,
+            [0.78 + og() * 0.28, 0.88 + og() * 0.2, 0.72 + og() * 0.22], fsy, 0.95, og());
+        } else if (roll < 0.72) {
+          const ssc = 1.1 + og() * 1.7, ssy = 0.55 + og() * 0.55;
+          scatter.add(pick(shrubIds, x, z), x, stemY(x, z, h, 0.09 * ssc * ssy), z, og() * 6.28, ssc,
+            [0.82 + og() * 0.24, 0.88 + og() * 0.18, 0.76 + og() * 0.2], ssy, plantSoft(), og());
+        } else {
+          const sc = 0.7 + og() * 1.1;
+          scatter.add(pick(mossIds, x, z), x, h + 0.004, z, og() * 6.28, sc,
+            [0.6 + og() * 0.12, 1.0 + og() * 0.12, 0.58 + og() * 0.1], 0.2 + og() * 0.15, 0.35, og());
+        }
+        floorN++;
       }
     }
     const stackList = [];
@@ -3917,7 +2629,75 @@ async function main() {
     // A skiff, so the beach has a scale.
     scatter.add(scatter.proto([makeSkiff()], 2), beach.x + 3.5, beach.h, beach.z + 1.2, byaw - 0.5 + Math.PI * 0.5, 1.15, null, 1);
     walkHits.push(beach.x + 3.5, beach.z + 1.2, 1.1);
+    // Cast Away “Wilson” volleyball on dry sand near the shoreline (readable on approach).
+    {
+      const ballR = 0.105;
+      const seawardX = shore ? shore.fx : Math.sin(byaw);
+      const seawardZ = shore ? shore.fz : -Math.cos(byaw);
+      // Sit a couple metres inland of the waterline, offset alongshore from the skiff.
+      const alongX = -seawardZ, alongZ = seawardX;
+      const bx = (shore ? shore.x : beach.x) - seawardX * 2.4 + alongX * 1.6;
+      const bz = (shore ? shore.z : beach.z) - seawardZ * 2.4 + alongZ * 1.6;
+      const bh = fieldSample(world, bx, bz);
+      const by = Math.max(bh, 0.02) + ballR * 0.92;
+      // Face (+Z local) toward the opening beach stand so Wilson reads on approach.
+      const faceYaw = Math.atan2(-(standX - bx), (standZ - bz));
+      scatter.add(scatter.proto([makeVolleyball()], 0.35), bx, by, bz, faceYaw, ballR, null, 1, 0.2);
+      walkHits.push(bx, bz, ballR * 1.15);
+      globalThis.__wwVolleyball = { x: bx, y: by, z: bz, r: ballR, yaw: faceYaw };
+    }
+    // Overlook cabin: northern headland shell (deferred). Mesh / tube / WOOD from world-gen.js.
+    if (!globalThis.__wwOverlookCabin) {
+      const ocEl = document.getElementById('ww-deferred-overlook-cabin');
+      if (ocEl) eval(ocEl.textContent);
+    }
+    if (typeof globalThis.__wwOverlookCabin === 'function') {
+      globalThis.__wwOverlookCabin({
+        world: world,
+        scatter: scatter,
+        walkHits: walkHits,
+        site: { x: cabinX, z: cabinZ, yaw: 5.497787143782138 },
+        // Existing plant prototypes only — do not invent new leaf materials (foliage haze P0).
+        plants: { fernIds: fernIds, shrubIds: shrubIds, flowerIds: flowerIds, rockIds: rockIds }
+      });
+    }
+    // Hull generator stays off the critical pack. Direct eval sees Mesh / LEAF / tube from world-gen.js.
+    if (!globalThis.__wwAncientWreck) {
+      const awEl = document.getElementById('ww-deferred-ancient-wreck');
+      if (awEl) eval(awEl.textContent);
+    }
     const reef = plantReef(world, scatter, q);
+    const uwVegScatter = new Scatter();
+    if (typeof plantUnderwaterWorld === 'function') plantUnderwaterWorld(world, scatter, uwVegScatter, reef, q);
+    uwVegScatter.finish();
+    // Lee pockets along the placement trades. Own seed, so the palm row and the forest stay put.
+    {
+      const leeRnd = seeded(91004);
+      const leeN = Math.max(8, (q.broad * 0.22) | 0);
+      let nSh = 0, nFe = 0;
+      for (let i = 0; i < leeN * 48 && (nSh < leeN || nFe < leeN); i++) {
+        const x = (leeRnd() - 0.5) * 420;
+        const z = (leeRnd() - 0.5) * 360;
+        if (nearCabin(x, z)) continue;
+        const h = fieldSample(world, x, z);
+        const sl = fieldSlope(world, x, z);
+        if (h < 0.85 || h > 11 || sl > 0.36) continue;
+        if (Math.hypot(x - beach.x, z - beach.z) < clearR) continue;
+        const shelter = windShelter(h, fieldSample(world, x - 0.94 * 16, z - 0.35 * 16), fieldSample(world, x - 0.94 * 36, z - 0.35 * 36));
+        if (shelter < 0.28) continue;
+        const eco = ecoPrefs(x, z, h, sl);
+        const tint = [0.82 + leeRnd() * 0.22, 0.88 + leeRnd() * 0.16, 0.76 + leeRnd() * 0.2];
+        if (nFe < leeN && eco.moist > 0.32 && h > 1.3) {
+          const fsc = 1.05 + leeRnd() * 0.9, fsy = 0.6 + leeRnd() * 0.4;
+          scatter.add(pick(fernIds, x, z), x, stemY(x, z, h, 0.06 * fsc * fsy), z, leeRnd() * 6.28, fsc, tint, fsy, 0.9 + leeRnd() * 0.35, leeRnd());
+          nFe++;
+        } else if (nSh < leeN && h < 5.2) {
+          const ssc = 1.3 + leeRnd() * 1.4, ssy = 0.7 + leeRnd() * 0.45;
+          scatter.add(pick(shrubIds, x, z), x, stemY(x, z, h, 0.1 * ssc * ssy), z, leeRnd() * 6.28, ssc, tint, ssy, 0.85 + shelter * 0.3, leeRnd());
+          nSh++;
+        }
+      }
+    }
     // How open each plant stands to the trade wind: full on the windward shore, less in the
     // lee of high ground, and less again for the small things under the forest.
     for (let o = 0; o < scatter.data.length; o += ISTRIDE) {
@@ -3934,6 +2714,22 @@ async function main() {
     }
     for (let i = 3; i < perch.length; i += 5) perch[i] = scatter.data[perch[i] * ISTRIDE + 6];
     scatter.finish();
+    // Cliff Overlook (spots[1] / Shift-place) approaches the open cabin doorway facing inland→ocean.
+    if (globalThis.__overlookCabin) {
+      const oc = globalThis.__overlookCabin;
+      const ax = oc.approach.x, az = oc.approach.z;
+      spots[1] = {
+        x: ax, y: fieldSample(world, ax, az) + 1.65, z: az,
+        yaw: oc.approach.yaw, pitch: oc.approach.pitch, fly: false, dive: 0
+      };
+      oc._playerXZ = () => [camX, camZ];
+    }
+    // Read-only handle for the view check (tools: source/view-check.mjs).
+    window.__scene = {
+      sun: () => Array.from(SUN), scatter: scatter, world: world, shots: () => shots, SPACES: SPACES,
+      woody: [palmIds, treeIds, canopyIds, broadIds], field: (x, z) => fieldSample(world, x, z),
+      waveY: (x, z, t) => waveY(world, x, z, t), cabin: () => globalThis.__overlookCabin || null
+    };
     let deepSea = null;
     function ensureDeepSea() {
       if (deepSea) return deepSea;
@@ -3979,13 +2775,16 @@ async function main() {
       const w = warpXZ(x, z, 9, 0.02);
       const patch = vnoise(w[0] * 0.022, w[1] * 0.022) * 0.5 + vnoise(w[0] * 0.055 + 3, w[1] * 0.055) * 0.35 + vnoise(w[0] * 0.13 + 7, w[1] * 0.13) * 0.15;
       const fine = vnoise(w[0] * 0.09 + 4, w[1] * 0.09);
-      const fromBeach = Math.hypot(x - beach.x, z - beach.z);
       const under = forestMask(x, z, h, sl);
       const eco = ecoPrefs(x, z, h, sl);
+      let shelter = 0;
+      if (h > 0.5 && h < 8 && sl < 0.4) {
+        shelter = windShelter(h, fieldSample(world, x - 0.94 * 16, z - 0.35 * 16), fieldSample(world, x - 0.94 * 36, z - 0.35 * 36));
+      }
       let d = 0;
-      if (h > 0.2 && h < 1.35 && sl < 0.28 && fromBeach > 10 && fromBeach < 90) {
-        // Dune fringe: soft rise from open sand into beach→jungle transition.
-        d = Math.max(d, smooth01(0.22, 0.55, patch) * smooth01(0.28, 0.18, sl) * (0.55 + 0.45 * fine) * (0.7 + 0.3 * eco.beachEdge));
+      if (h > 0.12 && h < 1.7 && sl < 0.34) {
+        // Dune fringe follows height, so blades thin out onto open sand instead of a ring.
+        d = Math.max(d, smooth01(0.3, 0.66, patch) * smooth01(0.34, 0.16, sl) * (0.4 + 0.6 * fine) * smooth01(0.1, 0.85, h));
       }
       if (h > 1.05 && h < 28 && sl < 0.55) {
         let meadow = smooth01(0.18, 0.52, patch) * smooth01(0.55, 0.32, sl);
@@ -3997,6 +2796,8 @@ async function main() {
         if (under > 0.5 && eco.cluster < 0.28) meadow *= 0.15 + eco.cluster;
         d = Math.max(d, meadow);
       }
+      // The lee of a rise holds a thicker meadow. The open trades stay the dune fringe above.
+      if (shelter > 0.2) d = Math.max(d, smooth01(0.16, 0.48, patch) * (0.25 + 0.75 * shelter) * (1 - under * 0.4));
       return Math.min(1, d);
     };
     for (let i = 0; i < q.grass * 14 && grassList.length / 4 < q.grass; i++) {
@@ -4008,38 +2809,34 @@ async function main() {
       if (rnd() > dens * dens * 0.92 + dens * 0.08) continue;
       const fine = vnoise(x * 0.09 + 4, z * 0.09);
       const under = forestMask(x, z, h, sl);
-      let sc = h < 1.4
-        ? 0.1 + dens * (0.18 + fine * 0.14)
+      let sc = h < 1.6
+        ? 0.04 + dens * h * (0.2 + fine * 0.1)
         : under > 0.4
-          ? 0.16 + dens * (0.26 + rnd() * 0.22)
-          : 0.26 + dens * (0.4 + fine * 0.35 + rnd() * 0.5);
+          ? 0.14 + dens * (0.22 + rnd() * 0.2)
+          : 0.22 + dens * (0.38 + fine * 0.32 + rnd() * 0.55);
       sc *= 0.7 + rnd() * 0.55;
       grassList.push(x, z, rnd() * 6.28, sc);
     }
     for (let i = 0; i < q.weed * 18 && weedList.length / 4 < q.weed; i++) {
       // Shelf kelp strips + denser lagoon/reef weed beds — always submerged, never dry beach.
       const roll = rnd();
-      const shelf = roll < 0.28;
-      const lagoon = !shelf && roll < 0.56;
-      const deepW = !shelf && !lagoon;
-      const x = shelf ? -180 + rnd() * 200 : lagoon ? 30 + rnd() * 190 : 170 + rnd() * 200;
-      const z = shelf ? -20 + rnd() * 220 : lagoon ? (rnd() - 0.5) * 200 : -230 + rnd() * 300;
+      const shelf = roll < 0.42;
+      const lagoon = !shelf && roll < 0.82;
+      const x = shelf ? -180 + rnd() * 200 : lagoon ? 30 + rnd() * 190 : 140 + rnd() * 140;
+      const z = shelf ? -20 + rnd() * 220 : lagoon ? (rnd() - 0.5) * 200 : (rnd() - 0.5) * 180;
       const h = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
       const patch = vnoise(x * 0.028, z * 0.028) * 0.55 + vnoise(x * 0.07 + 2.1, z * 0.07) * 0.45;
-      // Stay underwater: skip dry foreshore / intertidal sand. Deep weed runs down the slope.
-      if (h >= -0.55 || h <= -24 || sl > 0.62) continue;
+      // Stay underwater: skip dry foreshore / intertidal sand.
+      if (h >= -0.55 || h <= -8.5 || sl > 0.55) continue;
       if (shelf && h > -1.2) continue;
       if (lagoon && (h < -3.2 || h > -0.65)) continue;
-      if (deepW && h > -5.5) continue;
-      const dens = smooth01(0.12, 0.48, patch) * (shelf ? 1.2 : lagoon ? 1.35 : deepW ? 1.15 : 1.05);
+      const dens = smooth01(0.12, 0.48, patch) * (shelf ? 1.2 : lagoon ? 1.35 : 1.05);
       if (rnd() > dens) continue;
       const tall = shelf && h < -1.8
         ? 1.25 + rnd() * 0.85
-        : deepW
-          ? 1.35 + rnd() * 1.45
-          : lagoon
-            ? 0.55 + dens * (0.85 + rnd() * 0.55)
-            : 0.45 + dens * (0.75 + rnd() * 0.5);
+        : lagoon
+          ? 0.55 + dens * (0.85 + rnd() * 0.55)
+          : 0.45 + dens * (0.75 + rnd() * 0.5);
       weedList.push(x, z, rnd() * 6.28, -tall);
       // Clump fill: denser reef/lagoon beds read as meadows, not singles.
       if (lagoon && rnd() < 0.55 && weedList.length / 4 < q.weed) {
@@ -4074,7 +2871,7 @@ async function main() {
     let grassCount = grassInst.length / 4;
 
     mark('planting');
-    setStatus('Tuning the swell', 0.78);
+    setStatus('Setting the water', 0.78);
     await new Promise((r) => setTimeout(r, 0));
 
     const infos = await Promise.all([mod, simMod, oceanMod].map((m) => m.getCompilationInfo()));
@@ -4101,13 +2898,13 @@ async function main() {
 
     const htex = device.createTexture({
       size: [q.hres, q.hres],
-      format: 'rg32float',
+      format: 'rgba32float',
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
     });
     device.queue.writeTexture(
       { texture: htex },
       world.data,
-      { bytesPerRow: q.hres * 8, rowsPerImage: q.hres },
+      { bytesPerRow: q.hres * 16, rowsPerImage: q.hres },
       { width: q.hres, height: q.hres }
     );
 
@@ -4125,7 +2922,9 @@ async function main() {
     // Open-ocean bed past the island mesh — same fsTerrain path, procedural heights.
     const abyssR0 = q.textent - 36;
     const abyssR1 = Math.max(q.textent + 900, 1600);
-    const abyss = annulusMesh(96, 28, abyssR0, abyssR1, (x, z) => {
+    // Dense skirt so multi-scale rock silhouette survives at distance (was 96×28 plate).
+    // Phase 3: denser skirt (was 128×72, ~14.7 m radial) — tighter rocky silhouette LOD.
+    const abyss = annulusMesh(160, 84, abyssR0, abyssR1, (x, z) => {
       const fld = fieldSample(world, x, z);
       // Blend like seaBedAt: inside SPAN prefer field, outside prefer procedural.
       const u = (x + q.span) / (q.span * 2);
@@ -4215,11 +3014,13 @@ async function main() {
     // Waterline latch: hysteresis on local wave height so under/above does not flicker.
     let underLatch = false;
     let immersionSmooth = 0;
+    // Sea-disk centre hysteresis — hard 4 m floor snap made rings jump when approaching.
+    let seaOx = Math.floor(camX / 2) * 2, seaOz = Math.floor(camZ / 2) * 2;
     // AG idea: vegetation wind is GPU-side — only rebuild instance lists when the view cull changes.
     const cullKey = [1e9, 1e9, 1e9, 0, 0, 0, -1, -1, 0];
     let lastInstEnd = 0, cullReady = false;
     let frameDraws = 0, frameInst = 0, framePasses = 0;
-    let cpuCullMs = 0, cpuFrameMs = 0;
+    let cpuCullMs = 0, cpuFrameMs = 0, cpuSimMs = 0, cpuEncodeMs = 0;
     const submitList = [null];
     // Persistent encoder facade — avoid rebinding beginRenderPass every frame (GC).
     let encRaw = null;
@@ -4246,15 +3047,43 @@ async function main() {
     const grassIB = upload(g.idx, GPUBufferUsage.INDEX);
     const grassInstB = upload(grassInst, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
     // Contact shadows only need tufts inside the near box. The colour pass still draws the meadow.
-    const NEAR_GRASS_MAX = 2048;
+    const NEAR_GRASS_MAX = 6144;
     const nearGrassArr = new Float32Array(NEAR_GRASS_MAX * 4);
     const nearGrassB = device.createBuffer({ size: nearGrassArr.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     const nearHits = [];
+    // A lawn around the eye, grown from the same density field as the meadow. The stream sows
+    // cells of ground once from their own seed and keeps them.
+    const DC = 6, denseK = 1.3 + 3.2 * Math.min(1, q.grass / 9999);
+    const denseArr = new Float32Array(14000 * 4);
+    const denseB = device.createBuffer({ size: denseArr.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    let denseCount = 0, lawnShadowVer = 0, nearShadowLawn = -1;
+    function sowCell(ix, iz) {
+      const r = seeded(ix * 7919 + iz * 104729 + 12345), out = [];
+      for (let k = Math.round(DC * DC * denseK); k > 0; k--) {
+        const x = (ix + r()) * DC, z = (iz + r()) * DC;
+        const h = fieldSample(world, x, z), d = grassDens(x, z, h, fieldSlope(world, x, z));
+        if (d < 0.05 || r() > d) continue;
+        const u = r(), tall = vnoise(x * 0.05 + 9, z * 0.05 - 4);
+        out.push(x, z, r() * 6.28 + 8, (h < 1.5 ? 0.05 + d * h * 0.22 : 0.18 + d * 0.36) * (0.4 + 1.1 * u * u) * (0.7 + 0.8 * tall));
+      }
+      return new Float32Array(out);
+    }
+    function growLawn(cx, cz) {
+      const n = stream.lawn ? stream.lawn(cx, cz, sowCell, denseArr, DC) : -1;
+      if (n < 0) return;
+      denseCount = n;
+      lawnShadowVer++;
+      if (n) device.queue.writeBuffer(denseB, 0, denseArr.subarray(0, n * 4));
+    }
     let nearGrassCount = 0, nearGrassKey = '';
     const fishVB = upload(fishPack.vert, GPUBufferUsage.VERTEX);
     const fishIB = upload(fishPack.idx, GPUBufferUsage.INDEX);
     const bugLife = new BugLife(world, blooms, perch);
-    const birdLife = new BirdLife(world, q, beach, treeSites, blooms);
+    // Habitat perch catalog (crown offsets + blooms) — wildlife-owned geometry, not shaders.
+    const habitatPerches = typeof buildHabitatPerches === 'function'
+      ? buildHabitatPerches(treeSites, blooms, mulberry32(0xA81B17A7))
+      : [];
+    const birdLife = new BirdLife(world, q, beach, treeSites, blooms, habitatPerches);
     birdLife.bugLife = bugLife;
     birdLife.treeWind = treeWind;
     birdLife.fishLife = fishLife;
@@ -4273,9 +3102,18 @@ async function main() {
     const fishArr = new Float32Array(Math.max(1, fishLife.n) * ISTRIDE);
     const fishInstB = device.createBuffer({ size: fishArr.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     let fishDraws = [];
+    const uwVegVB = uwVegScatter.n ? upload(uwVegScatter.packed.vert, GPUBufferUsage.VERTEX) : null;
+    const uwVegIB = uwVegScatter.n ? upload(uwVegScatter.packed.idx, GPUBufferUsage.INDEX) : null;
+    const uwVegCap = Math.max(1, uwVegScatter.n) * 2;
+    const uwVegArr = new Float32Array(uwVegCap * ISTRIDE);
+    const uwVegInstB = device.createBuffer({ size: uwVegArr.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    let uwVegDraws = [];
+    const uwDebugMap = { caustics: 1, godrays: 2, absorb: 3, seabed: 4 };
+    let uwDebugMode = uwDebugMap[qstr.get('udebug')] || 0;
+    window.__setUwDebug = (m) => { uwDebugMode = typeof m === 'number' ? m : (uwDebugMap[m] || 0); return uwDebugMode; };
 
     mark('buffers');
-    setStatus('Warming the light', 0.9);
+    setStatus('Setting the light', 0.9);
     const samp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
     const shadowSamp = device.createSampler({ compare: 'less-equal', magFilter: 'linear', minFilter: 'linear' });
     const shadowView = targetOf(device, 2048, 2048, shadowFmt).createView();
@@ -4293,26 +3131,30 @@ async function main() {
     const starBuf = astroStarBuffer(device);
     const noiseView = sky.noise.createView();
     let skyFor = null, skyPace = 1, cloudOwn = false, cloudOwnBake = false;
-    // Placeholders for the fluid-sheet bindings. The sheet is not drawn. The spectrum
-    // the shore solver reads is the array from createSpectralOcean.
-    const oceanView = () => device.createTexture({
-      size: [OCEAN_N, OCEAN_N],
-      format: 'rgba16float',
-      usage: GPUTextureUsage.TEXTURE_BINDING
-    }).createView();
-    const cascades = [{ view: oceanView() }, { view: oceanView() }, { view: oceanView() }];
     const ocean = createSpectralOcean(device, oceanMod, oceanLayout, oceanPipes);
     mark('ocean');
+    let savedFluid = '';
+    try { savedFluid = localStorage.getItem('ww-fluid') || ''; } catch (e) {}
+    const qFluidParam = (qstr.get('fluid') || '').toLowerCase();
+    const initFluidQ = FLUID_PRESETS[qFluidParam] ? qFluidParam : (FLUID_PRESETS[savedFluid] ? savedFluid : qName);
+    const qFDebugRaw = (qstr.get('fdebug') || '').toLowerCase();
+    const qFDebug = qFDebugRaw === 'depth' ? 1 : (qFDebugRaw === 'pos' ? 2 : (qFDebugRaw === 'cov' ? 3 : 0));
     const shoreSim = await createShore(
       device, world,
       shore || { x: -150, z: 6, fx: -1, fz: 0 },
       ocean.arrView,
       shoreObstacles,
-      { geoLayout: geoLayout, msaa: MS, swapFormat: format }
+      { msaa: MS, swapFormat: format, geoLayout, fluidQuality: initFluidQ, fdebug: qFDebug }
     );
+    window.__dumpFluid = () => shoreSim.dumpParticles([camX, camY, camZ]);
+    window.__setFluidDebug = (m) => { shoreSim.setDebug(m); };
     mark('shore');
     await pipesReady;
     mark('pipelines');
+    // Boot set only. A pipeline compiled on first use is not part of this wait.
+    PERF.pipeN = PERF.pipeMs ? Object.keys(PERF.pipeMs).length : 0;
+    PERF.pipeBoot = PERF.pipeMs ? { ...PERF.pipeMs } : null;
+    PERF.pipeBootMax = PERF.pipeMax || null;
     const shadowPass = passOf(undefined, null, shadowView);
     let sceneTex = null, sceneDepth = null, swapDepth = null, reflTex = null, reflDepth = null, airTex = null, cloudTex = null, bgAir = null, bgBolt = null, bgCloud = null;
     let sceneMS = null, reflMS = null;
@@ -4407,11 +3249,38 @@ async function main() {
       bgGeoR = geoGroup(rbuf, ripViews[0]);
       bgUB = groupOf(device, ubLayout, [ubuf]);
       bgUBR = groupOf(device, ubLayout, [rbuf]);
-      bgWater = groupOf(device, waterLayout, [sv, sd, rv, samp, cascades[0].view, cascades[1].view, cascades[2].view, av]);
-      shoreSim.setDepth(sd);
+      shoreSim.resize(viewW, viewH, sd);
+      lastWaterViews = { sv, sd, rv, av };
+      bgWater = groupOf(device, waterLayout, [
+        sv, sd, rv, samp, null, shoreSim.zView, shoreSim.attrView, av,
+        null, null, null, null, null, null, shoreSim.thickView
+      ]);
       paceFresh = 2;
     }
+    let lastWaterViews = null;
+    function applyFluidQuality(level) {
+      if (!FLUID_PRESETS[level]) return shoreSim.getStats();
+      shoreSim.setQuality(level);
+      if (lastWaterViews) {
+        const { sv, sd, rv, av } = lastWaterViews;
+        bgWater = groupOf(device, waterLayout, [
+          sv, sd, rv, samp, null, shoreSim.zView, shoreSim.attrView, av,
+          null, null, null, null, null, null, shoreSim.thickView
+        ]);
+      }
+      try { localStorage.setItem('ww-fluid', level); } catch (e) {}
+      document.querySelectorAll('[data-fluid]').forEach((b) => b.classList.toggle('on', b.dataset.fluid === level));
+      const st = shoreSim.getStats();
+      window.__fluidStats = { ...st, oceanCascades: 3, oceanGrid: `${OCEAN_N}x${OCEAN_N}`, gpuMs: +gpuMs.toFixed(2) };
+      return st;
+    }
+    window.setFluidQuality = applyFluidQuality;
+    document.querySelectorAll('[data-fluid]').forEach((b) => {
+      b.classList.toggle('on', b.dataset.fluid === initFluidQ);
+      b.addEventListener('click', () => applyFluidQuality(b.dataset.fluid));
+    });
     resize();
+    window.__fluidStats = { ...shoreSim.getStats(), oceanCascades: 3, oceanGrid: `${OCEAN_N}x${OCEAN_N}`, gpuMs: 0 };
     addEventListener('resize', resize);
 
     let terrainList = null;
@@ -4449,15 +3318,19 @@ async function main() {
         frameDraws++;
       }
       if (!NO.mesh) drawMeshes(pass, pipes.mesh, geo, meshVB, meshIB, instB, draws);
-      if (birds && birdDraws.length && pipes.bird) {
-        drawMeshes(pass, pipes.bird, geo, birdVB, birdIB, birdInstB, birdDraws);
+      if (birds && birdDraws.length) {
+        drawMeshes(pass, needPipe('bird'), geo, birdVB, birdIB, birdInstB, birdDraws);
       }
-      if (birds) drawMeshes(pass, pipes.fish, geo, fishVB, fishIB, fishInstB, fishDraws);
-      if (birds && grassCount && pipes.grass && !NO.grass) {
+      if (birds && fishDraws.length) drawMeshes(pass, needPipe('fish'), geo, fishVB, fishIB, fishInstB, fishDraws);
+      if (birds && (grassCount || denseCount) && pipes.grass && !NO.grass) {
         pass.setPipeline(pipes.grass); pass.setBindGroup(0, geo);
-        pass.setVertexBuffer(0, grassVB); pass.setVertexBuffer(1, grassInstB);
+        pass.setVertexBuffer(0, grassVB);
         pass.setIndexBuffer(grassIB, 'uint16');
-        pass.drawIndexed(g.idx.length, grassCount);
+        if (grassCount) { pass.setVertexBuffer(1, grassInstB); pass.drawIndexed(g.idx.length, grassCount); }
+        if (denseCount) { pass.setVertexBuffer(1, denseB); pass.drawIndexed(g.idx.length, denseCount); }
+      }
+      if (birds && uwVegVB && uwVegDraws.length && !NO.mesh) {
+        drawMeshes(pass, needPipe('uwVeg'), geo, uwVegVB, uwVegIB, uwVegInstB, uwVegDraws);
       }
     }
 
@@ -4483,30 +3356,31 @@ async function main() {
       if (SPACES[si]) applySpace(si, { snap: qstr.has('shot') || qstr.has('read'), quiet: true });
     }
     let last = performance.now();
-    // Resolution follows the frame rate toward about 30. Under that, clouds, the water
-    // mirror, and then the air march take turns instead of redrawing every frame. The
-    // plants stay. Captures and the benchmark are left alone, and ?dyn=0 turns it off.
+    // The picture stays at the preset until a measured second says otherwise.
+    // wwScaleStep sheds a pass before it sheds pixels, and never both in one second.
+    // Captures and the benchmark are left alone, and ?dyn=0 turns it off.
     const DYN = !READ && !qstr.has('shot') && qstr.get('dyn') !== '0';
-    let dynHold = 2, dynT = 0, dynN = 0, dynPrev = 0, dynUndo = 1, dynLock = false, dynCeil = 1, dynUpAt = -1e9, dynGood = 0;
+    const scaleCtl = wwScaleCreate();
+    let dynHold = 2, dynT = 0, dynN = 0;
     document.addEventListener('visibilitychange', () => { dynHold = 1; dynT = 0; dynN = 0; });
     const ft = new Float32Array(40);
     let ftI = 0, ftN = 0, frames = 0, ready = false;
+    // Once-per-frame env-sim capture: audio / drops share the same snapshot as live hooks.
+    let envFrameSnap = null;
     let showHint = 0;
-    // 0 draws every pass. 1 skips clouds on odd frames, 2 the mirror as well, 3 the air march.
-    let costPace = DYN ? 1 : 0;
+    // 0 draws every pass. Above that, each shed pass keeps its own frames so they are not
+    // stacked into one stall: clouds on even frames, the mirror on odd, the air march on even.
+    let costPace = 0;
     function passLive(kind) {
       if (paceFresh > 0 || frames < 2 || READ || qstr.has('shot')) return true;
       if (typeof WW_BENCH !== 'undefined' && WW_BENCH.active()) return true;
       if (bolt.now > 0.004 && (kind === 'cloud' || kind === 'air')) return true;
-      if ((frames & 1) === 0) return true;
-      if (kind === 'cloud') return costPace < 1;
-      if (kind === 'refl') return costPace < 2;
-      if (kind === 'air') return costPace < 3;
+      if (costPace <= 0) return true;
+      if (kind === 'cloud') return (frames & 1) === 0;
+      if (kind === 'refl') return costPace < 2 || (frames & 1) === 1;
+      if (kind === 'air') return costPace < 3 || (frames & 1) === 0;
       return true;
     }
-    let shoreWarm = 200;
-    let shoreLive = 1;
-    let shoreParts = 0;
     let fishCam = null, birdNear = 0;
     let stridePh = 0, presentYaw = yaw, hopWas = 0, landKick = 0;
     function camFeelExact() {
@@ -4600,7 +3474,7 @@ async function main() {
       arr[79] = q.clouds;
       arr[84] = viewW; arr[85] = viewH; arr[86] = q.refl && !qstr.has('norefl') ? 1 : 0; arr[87] = 0;
       // Keep dominant swell shoreward; soft trade veer only (never reverse crash direction).
-      arr[128] = wp.amp * env.sea; arr[129] = wp.spd; arr[130] = wp.frq * (SEA_REF.tp / Math.max(env.seaState.tp, 3.2));
+      arr[128] = wp.amp * env.sea; arr[129] = wp.spd; arr[130] = wp.frq;
       arr[131] = lerpAng(wp.dir, env.ang, 0.1);
       arr[132] = wp.rough; arr[133] = wp.refl; arr[134] = wp.refr; arr[135] = wp.alpha;
       arr[136] = wp.sun; arr[137] = wp.sky; arr[138] = wp.layers; arr[139] = wp.paused;
@@ -4671,9 +3545,6 @@ async function main() {
     }
 
     let frameStop = false, rafId = 0, lossHandled = false;
-    // Play presents at 30. Captures, ?perf, and the benchmark still run every callback.
-    const FRAME_MS = 1000 / 30;
-    let nextPresent = 0;
     function scheduleFrame() {
       if (!frameStop) rafId = requestAnimationFrame(frame);
     }
@@ -4683,10 +3554,11 @@ async function main() {
       window.__gpuLost = { reason, message, at: Date.now(), recover: reason !== 'destroyed' };
       window.__gpuerr = 'lost ' + message;
       console.error('LOST', reason, message);
-      if (reason === 'destroyed' || lossHandled) return;
-      lossHandled = true;
+      // A dead device cannot take another submit. Stop either way; only an unexpected loss reloads.
       frameStop = true;
       if (rafId) cancelAnimationFrame(rafId);
+      if (reason === 'destroyed' || lossHandled) return;
+      lossHandled = true;
       let n = 1;
       try {
         n = (parseInt(sessionStorage.getItem('wwgln') || '0', 10) || 0) + 1;
@@ -4707,23 +3579,37 @@ async function main() {
     }
     device.lost.then(onDeviceLost);
     window.__onDeviceLost = onDeviceLost;
-    // Tufts that can cast into the near box, closest first if the box is crowded.
+    // Tufts (dense lawn + meadow) that can cast into the near box, closest to the eye first.
     function packNearGrass() {
       const cx = nearCand[0], cz = nearCand[2];
-      const key = (cx | 0) + ',' + (cz | 0) + '|' + grassCount + '|' + (stream.enabled ? grassKey : '');
+      const key = (cx | 0) + ',' + (cz | 0) + '|' + (camX >> 2) + ',' + (camZ >> 2) + '|' + grassCount + '|' + denseCount + '|' + lawnShadowVer + '|' + (stream.enabled ? grassKey : '');
       if (key === nearGrassKey) return;
       nearGrassKey = key;
       const src = (stream.enabled && grassKey) ? grassDraw : grassInst;
-      const rad = NEAR_R * 1.45, r2 = rad * rad;
+      const rad = NEAR_R * 1.25, r2 = rad * rad;
       nearHits.length = 0;
+      for (let i = 0; i < denseCount; i++) {
+        const o = i * 4, x = denseArr[o], z = denseArr[o + 1];
+        const dx = x - cx, dz = z - cz;
+        if (dx * dx + dz * dz <= r2) {
+          const ex = x - camX, ez = z - camZ;
+          nearHits.push(ex * ex + ez * ez, i);
+        }
+      }
       for (let i = 0; i < grassCount; i++) {
-        const o = i * 4, dx = src[o] - cx, dz = src[o + 1] - cz, d2 = dx * dx + dz * dz;
-        if (d2 <= r2) nearHits.push(d2, i);
+        const o = i * 4, x = src[o], z = src[o + 1];
+        const dx = x - cx, dz = z - cz;
+        if (dx * dx + dz * dz <= r2) {
+          const ex = x - camX, ez = z - camZ;
+          nearHits.push(ex * ex + ez * ez, denseCount + i);
+        }
       }
       let n = nearHits.length >> 1;
-      const copyAt = (slot, srcIndex) => {
-        const s = srcIndex * 4, d = slot * 4;
-        nearGrassArr[d] = src[s]; nearGrassArr[d + 1] = src[s + 1]; nearGrassArr[d + 2] = src[s + 2]; nearGrassArr[d + 3] = src[s + 3];
+      const copyAt = (slot, packedIndex) => {
+        const fromDense = packedIndex < denseCount;
+        const arr = fromDense ? denseArr : src;
+        const s = (fromDense ? packedIndex : packedIndex - denseCount) * 4, d = slot * 4;
+        nearGrassArr[d] = arr[s]; nearGrassArr[d + 1] = arr[s + 1]; nearGrassArr[d + 2] = arr[s + 2]; nearGrassArr[d + 3] = arr[s + 3];
       };
       if (n > NEAR_GRASS_MAX) {
         const order = new Uint32Array(n);
@@ -4739,9 +3625,6 @@ async function main() {
     }
     function frame(now) {
       if (frameStop) return;
-      const paced = !READ && !qstr.has('perf') && !qstr.has('shot') && !(typeof WW_BENCH !== 'undefined' && WW_BENCH.active());
-      if (paced && now < nextPresent) { scheduleFrame(); return; }
-      if (paced) nextPresent = now + FRAME_MS;
       const c0 = performance.now();
       try { frameBody(now); if (frames > 4) { PERF.cpuN = (PERF.cpuN || 0) + 1; PERF.cpuMs = (PERF.cpuMs || 0) + performance.now() - c0; } } catch (err) { window.__gpuerr = String(err && err.stack || err); console.error('FRAME', err); }
     }
@@ -4802,29 +3685,12 @@ async function main() {
         else if ((dynT += rawDt, ++dynN, dynT >= 1)) {
           const fps = dynN / dynT;
           dynT = 0; dynN = 0;
-          // Shed one whole-frame pass while under 30, and give it back once the picture is ahead.
-          // A second that changes pass pace does not also change pixels, so the two are not stacked blind.
-          let changedPace = false;
-          // The 30 FPS cap is pacing. A steady 30 does not shed clouds or pixels.
-          // Only a real stall, well under the cap, gives a pass back.
-          if (fps < 22 && costPace < 3) { costPace++; changedPace = true; }
-          else if (fps > 40 && costPace > 0) { costPace--; changedPace = true; }
-          if (changedPace) { dynPrev = 0; dynGood = 0; }
-          else if (dynPrev && fps < dynPrev * 1.04 && fps >= 30) {
-            // Already at the target, and fewer pixels bought nothing. Put them back.
-            dynScale = dynUndo; dynLock = true; dynPrev = 0; dynGood = 0; resize(); dynHold = 1;
-          } else {
-            dynPrev = 0;
-            if (fps < 22 && dynScale > 0.5 && !dynLock) {
-              dynPrev = fps; dynUndo = dynScale;
-              const cut = fps < 18 ? 0.62 : 0.86;
-              dynScale = Math.max(0.5, dynScale * cut);
-              if (now - dynUpAt < 6000) dynCeil = dynScale;
-              dynGood = 0; resize(); dynHold = 1;
-            } else if (fps > 40 && dynScale < dynCeil && costPace === 0) {
-              if (++dynGood >= 4) { dynScale = Math.min(dynCeil, dynScale / 0.86); dynUpAt = now; dynGood = 0; resize(); dynHold = 1; }
-            } else dynGood = 0;
-          }
+          wwScaleStep(scaleCtl, fps, now);
+          costPace = scaleCtl.pace;
+          if (scaleCtl.resize) { dynScale = scaleCtl.scale; resize(); dynHold = 1; }
+          PERF.scale = scaleCtl.reason;
+          PERF.dyn = scaleCtl.scale;
+          PERF.pace = scaleCtl.pace;
         }
       } else { dynT = 0; dynN = 0; }
       if (mode === 2) { if (!wp.paused) time += dt * wp.sim; }
@@ -4848,6 +3714,7 @@ async function main() {
       // Wall-clock for FPS (READ freezes sim dt at 1/30 — that must not fake the meter).
       ft[ftI] = Math.min(0.25, Math.max(rawDt, 1e-4)); ftI = (ftI + 1) % ft.length; if (ftN < ft.length) ftN++;
       frameDraws = 0; frameInst = 0; framePasses = 0;
+      cpuSimMs = 0; cpuEncodeMs = 0;
       const tFrame0 = performance.now();
       // Scripted fly / benchmark overrides the free camera (quality stays at the chosen preset).
       if (typeof WW_BENCH !== 'undefined' && WW_BENCH.active()) {
@@ -4870,6 +3737,7 @@ async function main() {
         if (READ && frames < 14) env.expoSmooth = null;
       }
       envStep(dt, time, wp.mood[1], wp.mood[2], wp.dir, wp.amp);
+      envFrameSnap = envSimCapture(envFrameSnap);
       if (qstr.has('bolt')) {
         // A held flash for a capture: 1 is a stroke to the sea ahead, 2 one inside the cloud.
         const far = +qstr.get('far') || 2400, g = qstr.get('bolt') !== '2';
@@ -4880,10 +3748,10 @@ async function main() {
       }
 
       if (mode === 0 && !qstr.has('shot')) {
-        const a = time * 0.045;
+        const a = reduceMotion ? 0.9 : time * 0.045;
         camX = Math.sin(a) * 230 + 24;
         camZ = Math.cos(a) * 190 - 10;
-        camY = 42 + Math.sin(a * 0.8) * 7;
+        camY = 42 + (reduceMotion ? 0 : Math.sin(a * 0.8) * 7);
         const lp = lookYP(8 - camX, 4 - camY, -6 - camZ);
         yaw = lp[0]; pitch = lp[1];
       } else if (mode === 1 && introFrom) {
@@ -4919,44 +3787,39 @@ async function main() {
         if (camY < 0.35) camY = 0.35;
         }
       } else if (mode === 2) {
-        // Mouse-look: yaw/pitch independent of WASD. Accumulate then clear each frame.
-        yaw += lookX * 0.00215; pitch -= lookY * 0.00215;
+        // Mouse pixels stay on the pointer-lock gain. A thumb adds radians of its own.
+        // Deltas land on aim*; yaw/pitch ease toward them so a turn does not hard-snap.
+        if (!camFeel.ready) snapCamFeel();
+        const look = wwLookDelta(lookX, lookY, true);
+        camFeel.aimYaw += look.yaw + lookYawAdd;
+        camFeel.aimPitch = Math.max(-1.45, Math.min(1.45, camFeel.aimPitch + look.pitch + lookPitchAdd));
+        if (reduceMotion) {
+          yaw = camFeel.aimYaw;
+          pitch = camFeel.aimPitch;
+        } else {
+          yaw = wwApproachAng(yaw, camFeel.aimYaw, WW_LOOK_SMOOTH, dt);
+          pitch = wwApproach(pitch, camFeel.aimPitch, WW_LOOK_SMOOTH, dt);
+        }
         pitch = Math.max(-1.45, Math.min(1.45, pitch));
-        const sprint = K.ShiftLeft || K.ShiftRight || touchN >= 2;
-        const fx = Math.sin(yaw), fz = -Math.cos(yaw);
-        const rx = Math.cos(yaw), rz = Math.sin(yaw);
-        let wishX = 0, wishY = 0, wishZ = 0;
-        const forward = (K.KeyW || (touchN >= 1 && !orbit)) ? 1 : 0;
-        const back = K.KeyS ? 1 : 0;
-        if (forward) { wishX += fx; wishZ += fz; }
-        if (back) { wishX -= fx; wishZ -= fz; }
-        if (K.KeyD) { wishX += rx; wishZ += rz; }
-        if (K.KeyA) { wishX -= rx; wishZ -= rz; }
+        const sprint = !!(K.ShiftLeft || K.ShiftRight || stickSprint);
+        const rise = !!(K.Space || K.KeyE || touchDive < 0);
+        const sink = !!(K.ControlLeft || K.ControlRight || K.KeyQ || touchDive > 0);
+        const wish = wwWish(
+          yaw, pitch,
+          K.KeyW ? 1 : 0, K.KeyS ? 1 : 0, K.KeyA ? 1 : 0, K.KeyD ? 1 : 0,
+          stickX, stickZ, fly, rise, sink,
+        );
+        const wishX = wish.x, wishY = wish.y, wishZ = wish.z;
         const hLen = Math.hypot(wishX, wishZ);
-        if (hLen > 1e-6) { wishX /= hLen; wishZ /= hLen; }
         if (fly) {
-          // W and S go along the line of sight, as in any first-person fly-through; A and D
-          // stay level. Space and Q still rise and sink.
-          const along = forward - back, cp = Math.cos(pitch);
-          wishX = fx * cp * along + rx * ((K.KeyD ? 1 : 0) - (K.KeyA ? 1 : 0));
-          wishZ = fz * cp * along + rz * ((K.KeyD ? 1 : 0) - (K.KeyA ? 1 : 0));
-          wishY = Math.sin(pitch) * along;
-          const wl3 = Math.hypot(wishX, wishY, wishZ);
-          if (wl3 > 1) { wishX /= wl3; wishY /= wl3; wishZ /= wl3; }
-          if (K.Space || K.KeyE) wishY += 1;
-          if (K.ControlLeft || K.ControlRight || K.KeyQ) wishY -= 1;
-          // Near the ground the old speeds stand. Higher up the air thins the trip:
-          // the cloud base is about a kilometre up, and the ceiling is above the cirrus.
+          // W and the left thumb go along the line of sight. Space and Up rise. Q and Down sink.
           const altLift = 1 + Math.min(6.5, Math.max(0, camY - 80) / 180);
           const spm = (sprint ? 48 : 14) * altLift;
-          const accel = 9.0, friction = 7.0;
-          const tx = wishX * spm, ty = wishY * spm, tz = wishZ * spm;
-          const kA = 1 - Math.exp(-accel * dt), kF = 1 - Math.exp(-friction * dt);
-          velX += (tx - velX) * (wishX || wishZ || wishY ? kA : kF);
-          velY += (ty - velY) * (wishY ? kA : kF);
-          velZ += (tz - velZ) * (wishX || wishZ || wishY ? kA : kF);
+          const pushing = wishX || wishZ || wishY;
+          velX = wwApproach(velX, wishX * spm, pushing ? 9 : 7, dt);
+          velY = wwApproach(velY, wishY * spm, wishY ? 9 : 7, dt);
+          velZ = wwApproach(velZ, wishZ * spm, pushing ? 9 : 7, dt);
           camX += velX * dt; camY += velY * dt; camZ += velZ * dt;
-          // Flying stops at the ground instead of passing under it.
           const floor = fieldSample(world, camX, camZ) + 0.4;
           if (camY < floor) { camY = floor; if (velY < 0) velY = 0; }
         } else {
@@ -4964,19 +3827,17 @@ async function main() {
           const wy = waveY(world, camX, camZ, time);
           const swimming = ground < wy - 0.25;
           const spm = swimming ? (dive > 0.7 ? (sprint ? 3.6 : 1.5) : (sprint ? 7.5 : 3.2)) : (sprint ? 8.4 : 4.2);
-          const accel = swimming ? 6.0 : 11.0, friction = swimming ? 5.0 : 14.0;
-          const tx = wishX * spm, tz = wishZ * spm;
-          const kA = 1 - Math.exp(-accel * dt), kF = 1 - Math.exp(-friction * dt);
           const moving = hLen > 1e-6;
-          velX += (tx - velX) * (moving ? kA : kF);
-          velZ += (tz - velZ) * (moving ? kA : kF);
+          const rate = moving ? (swimming ? 6 : 11) : (swimming ? 5 : 14);
+          velX = wwApproach(velX, wishX * spm, rate, dt);
+          velZ = wwApproach(velZ, wishZ * spm, rate, dt);
           velY = 0;
           walkStep(dt, time);
         }
         const rr = Math.hypot(camX, camZ);
         if (rr > 980) { camX *= 980 / rr; camZ *= 980 / rr; }
         if (camY > FLY_TOP) camY = FLY_TOP;
-        if (camY < -40) camY = -40;
+        if (camY < -16) camY = -16;
       }
       // Nothing puts the eye under the land or the seabed: not an orbit swung over a hill, not
       // a flight between places. The highest ground within a stride counts, so the view does
@@ -4986,11 +3847,13 @@ async function main() {
         for (let k = 0; k < 4; k++) g = Math.max(g, fieldSample(world, camX + (k === 0 ? 0.9 : k === 1 ? -0.9 : 0), camZ + (k === 2 ? 0.9 : k === 3 ? -0.9 : 0)));
         if (camY < g + 0.45) { camY = g + 0.45; if (velY < 0) velY = 0; }
       }
-      lookX = 0; lookY = 0;
+      lookX = 0; lookY = 0; lookYawAdd = 0; lookPitchAdd = 0;
 
       // Fish only matter near/under the surface — skip sim when flying high over land.
       let waveHere = waveY(world, camX, camZ, time);
+      let tSim = performance.now();
       if (camY < waveHere + 55) fishLife.update(dt, time, camX, camY, camZ);
+      cpuSimMs += performance.now() - tSim;
       if (fishCam) {
         // A capture framing: stay beside one fish, or back from its school, and look at it.
         const s = fishCam.s, i = s.first + Math.min(fishCam.i, s.n - 1), wide = fishCam.d > 1.6;
@@ -5013,10 +3876,12 @@ async function main() {
       }
 
       // Insects are above-water only; skip when submerged (draws already empty underwater).
+      tSim = performance.now();
       if (camY >= waveHere - 0.05) {
         bugLife.update(dt, time, camX, camY, camZ);
         birdLife.update(dt, time, camX, camY, camZ);
       }
+      cpuSimMs += performance.now() - tSim;
       if (bugCam && bugCam.a) {
         // A capture framing: close to one insect, from the side the sun is on, looking at it.
         const a = bugCam.a, S = bugLife.sites.bloom, on = BUGS[a.sp].site === 'bloom' && a.site >= 0;
@@ -5052,6 +3917,7 @@ async function main() {
       // Ease ends so the first/last centimetres do not pop tone.
       immersionRaw = immersionRaw * immersionRaw * (3 - 2 * immersionRaw);
       // Temporal smooth — waveY jitter at the waterline must not flash optics.
+      // Place snaps (env.jump) land immersion with the pose instead of easing across frames.
       const immRate = 1 - Math.exp(-dt * (underLatch || immersionRaw > 0.55 ? 10 : 7));
       immersionSmooth += (immersionRaw - immersionSmooth) * (env.jump ? 1 : immRate);
       env.jump = 0;
@@ -5063,20 +3929,26 @@ async function main() {
       const eyeH = Math.max(camY, 0.4);
       const angPx = Math.tan(fov * 0.5) / Math.max(viewH, 64);
       const reach = Math.min(30000, Math.max(8000, eyeH / Math.max(angPx, 1e-5)));
-      const snap = 4;
-      const ox = Math.floor(camX / snap) * snap;
-      const oz = Math.floor(camZ / snap) * snap;
+      // Finer snap + deadband: only re-centre when the eye leaves ~2.7 m of the held origin.
+      const snap = 2;
+      if (Math.hypot(camX - seaOx, camZ - seaOz) > snap * 1.35) {
+        seaOx = Math.floor(camX / snap) * snap;
+        seaOz = Math.floor(camZ / snap) * snap;
+      }
       // Same exponent seaMesh used, so the packed nearshore rings stay on the disk.
       const kSea = seaK(q.water);
 
       stepPresent(dt);
-      fillCam(uf, camX, camY, camZ, yaw, pitch, 0, immersion);
-      uf[80] = ox; uf[81] = oz; uf[82] = reach; uf[83] = fieldDamp(world, camX, camZ);
+      stepCamFeel(dt);
+      fillCam(uf, camFeel.x, camFeel.y, camFeel.z, yaw, pitch, 0, immersion);
+      uf[80] = seaOx; uf[81] = seaOz; uf[82] = reach; uf[83] = fieldDamp(world, camX, camZ);
       uf[87] = kSea;
       // Geometric grass fades before a cell stops submitting it. 0 keeps every tuft (?stream=0).
       // Float 87 is the sea-disk exponent, so the fade lives in the trailing grassFade field.
       const grassEnd = stream.enabled ? (340 + Math.max(0, camY - 4) * 3.4) : 0;
       uf[264] = grassEnd;
+      if (stream.body) stream.body(uf, camX, camY, camZ, performance.now() * 0.001);
+      if (!NO.grass) growLawn(camX, camZ);
       // Skip planar-reflection pass only once fully submerged (Snell does not sample it).
       // Keep it alive through the waterline band so reflections do not hard-cut mid-cross.
       if (immersion > 0.88) uf[86] = 0;
@@ -5097,6 +3969,7 @@ async function main() {
         if (env.skyDirty) { env.skyDirty = false; sky.reset(); skyPace = Math.max(skyPace, 8); }
         // Float 265 is the tail after grassFade. Float 87 stays the sea-disk exponent.
         uf[265] = 1;
+        uf[266] = uwDebugMode;
         sky.plan(uf, skyPace);
       }
       // Reflected camera, for the water mirror — skipped entirely when reflections are off.
@@ -5182,12 +4055,19 @@ async function main() {
         cullReady = true;
       }
       cpuCullMs = performance.now() - tCull0;
-      // Fish are seen under water from 44 m at most, and from the air only close by.
+      // Fish & swaying semi-transparent underwater vegetation: seen under water up to 58 m, from air close by.
       if (camY < waveHere + 55) {
         fishDraws = fishLife.collect(fishArr, uf, camX, camY, camZ, under ? 58 : 30, fishPack.ranges);
         if (fishDraws.end) device.queue.writeBuffer(fishInstB, 0, fishArr, 0, fishDraws.end * ISTRIDE);
+        if (uwVegScatter.n) {
+          uwVegScatter.pxw = uf[63] * 2 / viewH;
+          uwVegScatter.fade = false;
+          uwVegDraws = uwVegScatter.collect(uwVegArr, 0, uf, camX, camY, camZ, under ? 56 : 36, 0);
+          if (uwVegDraws.end) device.queue.writeBuffer(uwVegInstB, 0, uwVegArr.subarray(0, Math.min(uwVegDraws.end, uwVegCap) * ISTRIDE));
+        }
       } else {
         fishDraws = bugDrawsEmpty;
+        uwVegDraws = bugDrawsEmpty;
       }
 
       if (under) bugDraws = bugDrawsEmpty;
@@ -5224,27 +4104,30 @@ async function main() {
       simU[8] = simOx; simU[9] = simOz;
       device.queue.writeBuffer(simBuf, 0, simU);
 
+      const tEnc0 = performance.now();
       encRaw = device.createCommandEncoder();
       const enc = encCounted;
-      const seaAmp = Math.max(0.25, wp.amp * env.sea);
-      // The volume sits on the coast in front of the eye, and slides along the
-      // anchors that ring the island. It does not stay parked on the first beach.
-      const shoreCam = { x: camX, y: camY, z: camZ, fx: Math.sin(yaw), fz: -Math.cos(yaw) };
-      // The surf starts from still water. A few steps share one submit so the
-      // queue is not flushed once per step, and the spectrum is not solved twice.
-      if (shoreWarm > 0) {
-        const e = device.createCommandEncoder();
-        if (!NO.ocean) ocean.encode(e, time, seaAmp, OCEAN_CHOP);
-        for (let k = 0; k < 3 && shoreWarm > 0; k++, shoreWarm--) {
-          shoreSim.encode(e, time - shoreWarm * 0.04, 0.04, shoreCam);
-        }
-        device.queue.submit([e.finish()]);
-      } else if (!NO.ocean) {
-        ocean.encode(enc, time, seaAmp, OCEAN_CHOP);
+      const passNames = [];
+      let passQi = 0;
+      const takePass = (name) => {
+        if (!passQs || passBusy || passQi + 2 > 16) return undefined;
+        const tw = { querySet: passQs, beginningOfPassWriteIndex: passQi, endOfPassWriteIndex: passQi + 1 };
+        passQi += 2;
+        passNames.push(name);
+        return tw;
+      };
+      const armPass = (desc, name) => {
+        const tw = takePass(name);
+        if (!tw && desc.timestampWrites && desc.timestampWrites.querySet === passQs) desc.timestampWrites = undefined;
+        if (tw) desc.timestampWrites = tw;
+      };
+      if (!NO.ocean) {
+        ocean.encode(enc, time, Math.max(0.25, wp.amp * env.sea), OCEAN_CHOP, takePass('ocean'));
       }
-      shoreLive = (!wp.paused && !NO.shoresim) ? 1 : 0;
-      if (shoreLive) shoreSim.encode(enc, time, dt, shoreCam);
-      if (mode === 2 && !wp.paused && pipes.sim) {
+      if (!wp.paused && !NO.shoresim) {
+        shoreSim.encode(enc, time, dt, { x: camX, y: camY, z: camZ, fx: Math.sin(yaw), fz: -Math.cos(yaw) });
+      }
+      if (mode === 2 && !wp.paused && needPipe('sim')) {
         if (ripClear) {
           for (let i = 0; i < 2; i++) {
             simPass.colorAttachments[0].view = ripViews[i];
@@ -5271,6 +4154,7 @@ async function main() {
         haveLockedSH = true;
         uf.set(lockedSHVP, 156);
         device.queue.writeBuffer(ubuf, 0, uf);
+        armPass(shadowPass, 'shadow');
         const spass = enc.beginRenderPass(shadowPass);
         spass.setPipeline(pipes.shadowTerrain); spass.setBindGroup(0, bgUB);
         spass.setVertexBuffer(0, terrainVB); spass.setIndexBuffer(terrainIB, 'uint32');
@@ -5287,12 +4171,22 @@ async function main() {
       }
       // Leaflet shadows, every frame while the eye is near the ground so the blades can sway.
       // Above that the island map is enough. Only tufts inside the box are drawn into it.
-      if (frames < 3 || camY - fieldSample(world, camX, camZ) < 36) {
+      // While passes are already taking turns, this 2048 map takes the odd frames — the ones
+      // the clouds sit out — unless the eye or the light has moved.
+      let nearOn = frames < 3 || camY - fieldSample(world, camX, camZ) < 36;
+      if (nearOn && costPace > 0 && frames >= 3 && nearShadowKey && (frames & 1) === 0) {
+        const nsk0 = nearShadowKey;
+        const eyeMove = Math.hypot(camX - nsk0[0], camY - nsk0[1], camZ - nsk0[2]);
+        const sunDot = uf[52] * nsk0[3] + uf[53] * nsk0[4] + uf[54] * nsk0[5];
+        if (eyeMove <= 0.45 && sunDot >= 0.9999 && nearShadowUnder === under && nearShadowLawn === lawnShadowVer) nearOn = false;
+      }
+      if (nearOn) {
         packNearGrass();
         const nsk = nearShadowKey || (nearShadowKey = [0, 0, 0, 0, 0, 0]);
         nsk[0] = camX; nsk[1] = camY; nsk[2] = camZ;
         nsk[3] = uf[52]; nsk[4] = uf[53]; nsk[5] = uf[54];
         nearShadowUnder = under;
+        nearShadowLawn = lawnShadowVer;
         lockedNEARVP.set(NEARVP);
         lockedNearC[0] = nearCand[0]; lockedNearC[1] = nearCand[1]; lockedNearC[2] = nearCand[2];
         haveLockedNear = true;
@@ -5313,8 +4207,11 @@ async function main() {
           np.setIndexBuffer(grassIB, 'uint16');
           np.drawIndexed(g.idx.length, nearGrassCount);
         }
-        if (under) drawMeshes(np, pipes.shadowFish, bgUBN, fishVB, fishIB, fishInstB, fishDraws);
-        else drawMeshes(np, pipes.shadowBug, bgUBN, bugVB, bugIB, bugInstB, bugDraws);
+        if (under) {
+          if (fishDraws.length) drawMeshes(np, needPipe('shadowFish'), bgUBN, fishVB, fishIB, fishInstB, fishDraws);
+        } else if (bugDraws.length) {
+          drawMeshes(np, needPipe('shadowBug'), bgUBN, bugVB, bugIB, bugInstB, bugDraws);
+        }
         np.end();
       }
       if (uf[86] > 0.5 && !NO.refl && passLive('refl')) {
@@ -5332,13 +4229,16 @@ async function main() {
       const sp = enc.beginRenderPass(scenePass);
       drawWorld(sp, bgUB, geoNow, true, mainDraws, !!under);
       sp.end();
+      // The screen-space fluid pass builds the second sheet. It is not encoded.
+      // shoreSim.encode still runs above and writes velocity, foam, and wet sand.
       // The flash is a few frames long. March it into the sky only while it is on.
-      if (bolt.now > 0.004 && pipes.bolt && bgBolt && !under && !NO.sky) {
+      if (bolt.now > 0.004 && bgBolt && !under && !NO.sky && needPipe('bolt')) {
         const bp = enc.beginRenderPass(boltPass);
         bp.setPipeline(pipes.bolt); bp.setBindGroup(0, bgUB); bp.setBindGroup(1, bgBolt);
         bp.draw(3); bp.end();
       }
       if (passLive('cloud')) {
+        armPass(cloudPass, 'cloud');
         const cp = enc.beginRenderPass(cloudPass);
         if (pipes.cloud && !NO.cloud && uf[265] > 0.5) {
           cp.setPipeline(pipes.cloud); cp.setBindGroup(0, bgUB); cp.setBindGroup(1, bgCloud);
@@ -5347,6 +4247,7 @@ async function main() {
         cp.end();
       }
       if (passLive('air')) {
+        armPass(airPass, 'air');
         const ap = enc.beginRenderPass(airPass);
         // Until its pipeline is built the pass only clears, which reads as clear air.
         if (pipes.air && !NO.air) {
@@ -5367,21 +4268,23 @@ async function main() {
           pass.setPipeline(pipes.water);
           pass.setVertexBuffer(0, waterVB); pass.setIndexBuffer(waterIB, 'uint32');
           pass.drawIndexed(water.idx.length);
-          // Particles that have left the heightfield, and the droplets the solver threw.
-          // fsFluidShade is not drawn. The free surface stays this mesh.
-          shoreParts = shoreSim.drawFluid(pass, geoNow) || 0;
+          // Spray is droplets off this mesh. It is not a second water surface.
+          if (immersion < 0.82 && !NO.shoresim) {
+            shoreSim.drawSpray(pass, geoNow);
+          }
         }
         // One mesh only: the heightfield above. fsFluidShade is not drawn.
         pass.setBindGroup(1, bgAir);
-        drawMeshes(pass, pipes.bug, geoNow, bugVB, bugIB, bugInstB, bugDraws);
+        if (bugDraws.length) drawMeshes(pass, needPipe('bug'), geoNow, bugVB, bugIB, bugInstB, bugDraws);
         if (!under && pipes.drops && !NO.drops) {
           // Spray always, where waves break; rain and its splashes by how hard it is falling;
           // motes by how much the damp air and the low sun have to show.
           pass.setPipeline(pipes.drops); pass.setBindGroup(0, geoNow); pass.setBindGroup(1, bgAir);
-          pass.draw(6, q.spray, 0, 60000);
-          const rain = Math.round(env.v[1] * q.drops);
+          pass.draw(6, 2304, 0, 60000);
+          const snap = envFrameSnap || envSimHooks();
+          const rain = Math.round(snap.rain * q.drops);
           if (rain > 20) { pass.draw(6, rain, 0, 0); pass.draw(6, rain >> 2, 0, 20000); }
-          const motes = Math.round(q.drops * 0.2 * Math.min(1, env.humid + env.mist) * (1 - env.night));
+          const motes = Math.round(q.drops * 0.2 * Math.min(1, snap.humid + snap.mist) * (1 - snap.night));
           if (motes > 20) pass.draw(6, motes, 0, 40000);
         }
         pass.end();
@@ -5402,8 +4305,9 @@ async function main() {
         drawSwap(context.getCurrentTexture().createView(), swapDepthView, true);
       }
       let doRead = false;
-      if (READ && readTex && !window.__reading && ((READ_SEQ && seqHit) || (!READ_SEQ && !window.__png && frames >= READ_AT))) {
-        // The copy is a second submit. The helpers for a lazy pipeline wait are not in this frame loop.
+      if (READ && readTex && lazySettled() && !window.__reading && ((READ_SEQ && seqHit) || (!READ_SEQ && !window.__png && frames >= READ_AT))) {
+        // The copy is a second submit. Putting it in this encoder stalls
+        // onSubmittedWorkDone on SwiftShader, so the still never arrives.
         doRead = true;
         window.__reading = true;
         window.__stage = 'copy';
@@ -5415,8 +4319,33 @@ async function main() {
         enc.copyBufferToBuffer(tsResolve, 0, tsSlot.b, 0, 16);
         tsSlot.busy = true;
       }
+      let passRead = null;
+      if (passQi > 0 && passBuf && !doRead) {
+        enc.resolveQuerySet(passQs, 0, passQi, passResolve, 0);
+        enc.copyBufferToBuffer(passResolve, 0, passBuf, 0, passQi * 8);
+        passBusy = true;
+        passRead = { names: passNames.slice() };
+      }
       submitList[0] = enc.finish();
       device.queue.submit(submitList);
+      if (passRead) {
+        const names = passRead.names;
+        const n = names.length;
+        passBuf.mapAsync(GPUMapMode.READ).then(() => {
+          const raw = new BigInt64Array(passBuf.getMappedRange());
+          const deltas = [];
+          for (let i = 0; i < n; i++) deltas.push(raw[i * 2 + 1] - raw[i * 2]);
+          passBuf.unmap();
+          passBusy = false;
+          const rec = wwPassReads(names, deltas);
+          window.__passGpu = rec.passes;
+          window.__passGpuState = rec.state;
+        }).catch(() => {
+          passBusy = false;
+          window.__passGpuState = 'unresolved';
+        });
+      }
+      cpuEncodeMs = performance.now() - tEnc0;
       if (tsSlot && !doRead) {
         const slot = tsSlot;
         slot.b.mapAsync(GPUMapMode.READ).then(slot.done).catch(() => { slot.busy = false; });
@@ -5429,12 +4358,15 @@ async function main() {
         window.__frameMs = (sum / ftN) * 1000;
         window.__cpuFrameMs = cpuFrameMs;
         window.__gpuMs = gpuMs;
+        window.__fluidStats = { ...shoreSim.getStats(), oceanCascades: 3, oceanGrid: `${OCEAN_N}x${OCEAN_N}`, gpuMs: +gpuMs.toFixed(2) };
         window.__pace = costPace;
         window.__dyn = dynScale;
         window.__view = viewW + 'x' + viewH;
         PERF.frameMs = window.__frameMs;
         PERF.cpuFrameLastMs = cpuFrameMs;
         PERF.cpuCullLastMs = cpuCullMs;
+        PERF.cpuSimLastMs = cpuSimMs;
+        PERF.cpuEncodeLastMs = cpuEncodeMs;
       }
       if (typeof WW_BENCH !== 'undefined' && WW_BENCH.isBench && WW_BENCH.isBench()) {
         WW_BENCH.recordCpu(cpuFrameMs, cpuCullMs);
@@ -5501,31 +4433,20 @@ async function main() {
       if (!statsEl.hidden && ftN && !(typeof WW_BENCH !== 'undefined' && WW_BENCH.active())) {
         let sum = 0; for (let i = 0; i < ftN; i++) sum += ft[i];
         const fps = (ftN / sum).toFixed(0);
-        const frameMs = (sum / ftN) * 1000;
-        const gpu = gpuMs > 0 ? 'GPU ' + gpuMs.toFixed(1) + ' ms' : '';
-        const cpu = 'CPU ' + cpuFrameMs.toFixed(1) + ' ms';
+        const gpu = gpuMs > 0 ? '  ·  GPU ' + gpuMs.toFixed(1) + ' ms' : '';
+        const cpu = '  ·  CPU ' + cpuFrameMs.toFixed(1) + ' ms';
+        // Report the bound without silently cutting quality (AG quality manager idea, fidelity-first).
         let bound = '';
         if (gpuMs > 0) {
-          if (gpuMs > 14 && gpuMs > cpuFrameMs * 1.3) bound = 'GPU-bound';
-          else if (cpuFrameMs > 10 && cpuFrameMs > gpuMs * 1.3) bound = 'CPU-bound';
-        } else if (cpuFrameMs > 12 || frameMs > 20) {
-          bound = cpuCullMs > 4 ? 'CPU cull heavy' : '';
+          if (gpuMs > 14 && gpuMs > cpuFrameMs * 1.3) bound = '  ·  GPU-bound';
+          else if (cpuFrameMs > 10 && cpuFrameMs > gpuMs * 1.3) bound = '  ·  CPU-bound';
+        } else if (cpuFrameMs > 12 || sum / ftN > 0.02) {
+          bound = cpuCullMs > 4 ? '  ·  CPU cull heavy' : '  ·  check GPU timing';
         }
-        const lines = [
-          fps + ' fps   ' + frameMs.toFixed(1) + ' ms',
-          [cpu, gpu].filter(Boolean).join('   '),
-          q.name + '   ' + viewW + '×' + viewH + (dynScale < 1 ? '  ' + Math.round(dynScale * 100) + '%' : ''),
-          'draws ' + frameDraws + '   passes ' + framePasses + (costPace ? '   pace ' + costPace : ''),
-          'shore ' + (shoreLive ? 'live' : 'paused') + '   particles ' + shoreParts + (bound ? '   ' + bound : ''),
-          'target 30 fps   H hides',
-          stream.line()
-        ];
-        statsEl.textContent = lines.filter(Boolean).join('\n');
+        statsEl.textContent = fps + ' fps  ·  ' + q.name + '  ·  ' + viewW + '×' + viewH + (dynScale < 1 ? ' (' + Math.round(dynScale * 100) + '%)' : '') + (costPace ? '  ·  pace ' + costPace : '') + gpu + cpu + bound
+          + '  ·  ' + stream.line();
       }
-      if (score) {
-        score.setAudible(mode > 0 && musicOn && !muted, musicVol);
-        if (score.setClimate) score.setClimate(env.sun[1], env.v[1], env.speed, audio ? audio.underAmt : 0, env.seaState.hs);
-      }
+      if (score) score.setAudible(mode > 0 && musicOn && !muted, musicVol);
       if (audio && mode > 0) {
         const alt = Math.max(camY, 0);
         const shore = Math.exp(-Math.abs(camY) * 0.08) * (0.35 + 0.65 * fieldDamp(world, camX, camZ));
@@ -5533,28 +4454,32 @@ async function main() {
         const nearBreak = Math.exp(-Math.max(land, 0) * 0.35) * (land < 3 ? 1 : 0.35);
         audio.shoreAmt = nearBreak;
         // Ocean-first continuous foundation (synth noise); beds carry, crashes are accents.
-        const sea = muted ? 0 : 1;
         const uw = audio.underAmt;
-        const wet = 1 - 0.78 * uw;
-        const oceanBed = 0.42 + 0.58 * shore;
-        const st = env.seaState, seaK = Math.max(0.5, Math.min(1.6, st.hs / SEA_REF.hs)), foamK = Math.max(0.55, Math.min(1.4, st.steep / SEA_REF.steep));
-        audio.swellF.frequency.value += (120 * SEA_REF.tp / st.tp - audio.swellF.frequency.value) * 0.05;
-        audio.swell.gain.value = sea * 0.2 * oceanBed * (0.55 + 0.7 * nearBreak) * wet * seaK;
-        audio.surf.gain.value = sea * 0.17 * oceanBed * (0.65 + 0.7 * nearBreak) * wet * seaK;
-        audio.body.gain.value = sea * 0.11 * oceanBed * (0.4 + 0.9 * nearBreak) * (1 - 0.88 * uw) * foamK;
-        audio.hiss.gain.value = sea * 0.028 * nearBreak * (0.7 + 0.5 * shore) * (1 - 0.92 * uw) * foamK;
-        // Same travelling gust cells that bend plants and chop the bay.
-        const gust = envWindAt(camX, camZ);
-        const sy = env.sun[1], dark = smooth01(0.1, -0.08, sy);
+        // Shared env-sim capture: same sea the waves use, same gust that bends the plants.
+        const sim = envFrameSnap || envSimHooks();
+        const gust = envSimWindAt(camX, camZ);
+        const sy = sim.sunY, dark = smooth01(0.1, -0.08, sy);
         const wood = land > 1.2 ? Math.max(0, Math.min(1, forestMask(camX, camZ, land, fieldSlope(world, camX, camZ)) * 1.5)) : 0;
         const palmZone = Math.max(0, Math.min(1, (1.2 - Math.abs(land - 1.4)) / 1.2)) * (1 - wood * 0.5);
-        audio.wind.gain.value = (muted ? 0 : 0.028) * (0.3 + Math.min(alt, 80) / 80) * (1 - 0.95 * uw) * (land > 8 ? 1.2 : 0.85) * (0.3 + 0.7 * gust * gust / 22);
-        audio.insects.gain.value = (muted ? 0 : 0.012) * Math.max(0, Math.min(1, (land - 0.8) / 5)) * (1 - uw) * (1 - 0.7 * dark) * (1 - Math.min(1, env.v[1] * 2)) * (1 - 0.35 * Math.min(1, gust / 10));
+        const mix = wwAudioMix({
+          muted: muted, shore: shore, near: nearBreak, wood: wood, under: under, uw: uw,
+          rain: sim.rain, sea: sim.sea, gust: gust, alt: alt, land: land, dark: dark
+        });
+        // Bed levels ride the AudioParam timeline (setTarget) so a hitchy frame does not
+        // snap six gains in lockstep with GPU encode. Mix still comes from env-sim.
+        const at = audio.ac.currentTime, bedTau = 0.05;
+        audio.swell.gain.setTargetAtTime(mix.swell, at, bedTau);
+        audio.surf.gain.setTargetAtTime(mix.surf, at, bedTau);
+        audio.body.gain.setTargetAtTime(mix.body, at, bedTau);
+        audio.hiss.gain.setTargetAtTime(mix.hiss, at, bedTau);
+        audio.wind.gain.setTargetAtTime(mix.wind, at, bedTau);
+        audio.insects.gain.setTargetAtTime(mix.insect, at, bedTau);
         audio.air({
-          heat: smooth01(0.15, 0.6, sy) * (1 - 0.7 * env.cover), dark: dark, low: smooth01(0.4, 0.1, sy) * (1 - dark),
-          dawn: smooth01(5, 6, env.hour) * (1 - smooth01(7.5, 9, env.hour)), rain: env.v[1], gust: gust,
+          heat: smooth01(0.15, 0.6, sy) * (1 - 0.7 * sim.cover), dark: dark, low: smooth01(0.4, 0.1, sy) * (1 - dark),
+          dawn: smooth01(5, 6, sim.hour) * (1 - smooth01(7.5, 9, sim.hour)), rain: sim.rain, gust: gust,
           wood: wood, shore: nearBreak, palm: palmZone,
-          alt: camY - Math.max(land, 0) - 1.7, under: under, heard: Object.assign({}, bugLife.heard, birdLife.heard)
+          alt: camY - Math.max(land, 0) - 1.7, under: under, heard: Object.assign({}, bugLife.heard, birdLife.heard),
+          mix: mix
         });
         if (audio.birdListen) audio.birdListen(camX, camZ, yaw);
         audio._singLiving = () => !!(audio.singFrom && birdLife.singers.length && audio.singFrom(birdLife.singers));
@@ -5571,16 +4496,19 @@ async function main() {
         // Proximity to either 1800s wreck habitat (for creaks / bubble bias).
         const w1 = Math.hypot(camX - 232, camZ + 45);
         const w2 = Math.hypot(camX - 240, camZ - 10);
-        audio.wreckNear = under ? Math.max(0, 1 - Math.min(w1, w2) / 18) : 0;
+        const w3 = Math.hypot(camX - 336, camZ + 150);
+        audio.wreckNear = under ? Math.max(0, 1 - Math.min(w1, w2) / 18, 1 - w3 / 42) : 0;
         // Swim-speed water rush while submerged (Abyssal audio cue).
         const spd = Math.hypot(velX, velY, velZ);
         const m = muted ? 0 : 1;
-        audio.rush.value = m * (0.045 * Math.pow(Math.min(spd / 14, 1), 1.2) * uw);
-        if (uw > 0.05) audio.rushF.frequency.value = 160 + spd * 12 + deepAmt * 40;
+        const rushGoal = m * (0.045 * Math.pow(Math.min(spd / 14, 1), 1.2) * uw);
+        // api.rush is the GainNode (same shape as swell); Param is .gain.
+        audio.rush.gain.setTargetAtTime(rushGoal, at, 0.08);
+        if (uw > 0.05) audio.rushF.frequency.setTargetAtTime(160 + spd * 12 + deepAmt * 40, at, 0.1);
         // Pressure rumble grows with depth; silent above water.
         if (audio.pressure) {
-          audio.pressure.gain.value = m * (0.035 * deepAmt * deepAmt * uw);
-          if (audio.pressureF) audio.pressureF.frequency.value = 55 + deepAmt * 50;
+          audio.pressure.gain.setTargetAtTime(m * (0.035 * deepAmt * deepAmt * uw), at, 0.12);
+          if (audio.pressureF) audio.pressureF.frequency.setTargetAtTime(55 + deepAmt * 50, at, 0.12);
         }
       }
       if (showHint > 0) {
@@ -5593,14 +4521,29 @@ async function main() {
         if (capTimer <= 0) { const cap = $('caption'); if (cap) cap.classList.remove('show'); }
       }
       window.__frames = frames;
-      // ?perf: await GPU drain so SwiftShader/headless FPS reflects submit cost (no quality change).
+      // ?perf paces on the queue. The cap is a hang bound. A miss stores
+      // "timeout" and wait 0. That number is not a GPU time.
       if (qstr.has('perf') && !doRead) {
         const tGpu0 = performance.now();
-        device.queue.onSubmittedWorkDone().then(() => {
-          window.__gpuWaitMs = performance.now() - tGpu0;
+        let settled = false;
+        const finish = (resolved) => {
+          if (settled) return;
+          settled = true;
+          const rec = wwPerfWait(resolved, performance.now() - tGpu0, WW_PERF_DRAIN_CAP_MS);
+          window.__gpuWaitState = rec.state;
+          window.__gpuWaitMs = rec.state === 'resolved' ? rec.waitMs : 0;
+          if (rec.state === 'timeout' && window.__passGpuState === 'pending') window.__passGpuState = 'unresolved';
           PERF.gpuWaitLastMs = window.__gpuWaitMs;
           scheduleFrame();
-        }).catch(() => scheduleFrame());
+        };
+        const timer = setTimeout(() => finish(false), WW_PERF_DRAIN_CAP_MS);
+        device.queue.onSubmittedWorkDone().then(() => {
+          clearTimeout(timer);
+          finish(true);
+        }).catch(() => {
+          clearTimeout(timer);
+          finish(false);
+        });
         return;
       }
       scheduleFrame();
@@ -5641,7 +4584,7 @@ async function main() {
           showCaption(spPhone);
         }
         showHint = 7;
-        $('hint').textContent = 'Drag to look round · Places to travel · Walk to go on foot';
+        $('hint').textContent = 'Drag to look around. Walk sets you down: left side moves, right side looks.';
       } else {
         putPlace(WATER);
         const sp = env.spacePick >= 0 ? SPACES[env.spacePick] : null;
@@ -5666,6 +4609,10 @@ async function main() {
       document.body.classList.add('playing');
       if (qstr.get('shot') !== '0') {
         goSpot(idx - 1);
+        // vp=N snaps to number-key view N, as the key does, so a capture needs no key press.
+        if (qstr.has('vp')) goShot((parseInt(qstr.get('vp'), 10) || 1) - 1);
+        // cam=x,y,z,yaw,pitch[,fly] places the camera exactly (capture and view checks).
+        if (qstr.has('cam')) { const c = qstr.get('cam').split(',').map(Number); shots[99] = { x: c[0], y: c[1], z: c[2], yaw: c[3], pitch: c[4], fly: c.length < 6 || !!c[5], dive: 0 }; goShot(99); }
         if (qstr.get('shot') === '3') fly = true;
         // Framing offsets for captures: turn, tilt, step forward or sideways, rise.
         const num = (k) => parseFloat(qstr.get(k) || '0') || 0;
@@ -5682,7 +4629,7 @@ async function main() {
           const h = Number.isFinite(a[4]) ? a[4] : 1.7;
           if (h < 0) {
             camY = h;
-            dive = Math.max(dive, -h);
+            dive = Math.max(dive, 1.6);
             fly = false;
           } else {
             camY = Math.max(fieldSample(world, camX, camZ), 0) + h;
@@ -5799,9 +4746,22 @@ async function main() {
     }
 
     {
+      // Anchor 3D FLIP patch to the starting camera shoreline, populate spectral ocean,
+      // seed particles, and pre-warm surf waves so frame 1 shows active breaking waves.
+      shoreSim.syncCamera(camX, camY, camZ, Math.sin(yaw), -Math.cos(yaw), true);
+      window.__fluidStats = { ...shoreSim.getStats(), oceanCascades: 3, oceanGrid: `${OCEAN_N}x${OCEAN_N}`, gpuMs: 0 };
       const seedEnc = device.createCommandEncoder();
+      ocean.encode(seedEnc, 0.0, 1.0, OCEAN_CHOP);
       shoreSim.seed(seedEnc);
       device.queue.submit([seedEnc.finish()]);
+      const warmSteps = shoreSim.getStats().particles > 0 ? (READ ? 32 : 24) : 0;
+      for (let i = 0; i < warmSteps; i++) {
+        const wEnc = device.createCommandEncoder();
+        const tW = (i + 1) * 0.032;
+        if (i % 4 === 0) ocean.encode(wEnc, tW, 1.0, OCEAN_CHOP);
+        shoreSim.encode(wEnc, tW, 0.032);
+        device.queue.submit([wEnc.finish()]);
+      }
     }
 
     const back = window.__gpuRecovered;

@@ -205,14 +205,8 @@ function loadAllowlist() {
 }
 
 function packedSet(buildSrc) {
-  // This branch names the lists in source/page-parts.mjs. Main inlines them.
-  let parts = bracketBlock(buildSrc, 'parts');
-  let deferred = bracketBlock(buildSrc, 'deferred');
-  if (parts == null || deferred == null) {
-    const pageParts = readText('source/page-parts.mjs');
-    parts = bracketBlock(pageParts, 'CRITICAL_FILES');
-    deferred = bracketBlock(pageParts, 'DEFERRED_FILES');
-  }
+  const parts = bracketBlock(buildSrc, 'parts');
+  const deferred = bracketBlock(buildSrc, 'deferred');
   if (parts == null || deferred == null) {
     fail('could not parse parts/deferred in source/build.mjs');
     return new Set();

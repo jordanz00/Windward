@@ -102,14 +102,8 @@ body.places-open #hint { opacity: 0; }
 #stats {
   top: max(12px, env(safe-area-inset-top, 0px));
   left: max(14px, env(safe-area-inset-left, 0px));
-  z-index: 6;
-  pointer-events: none;
   font-size: 12px;
-  line-height: 1.45;
-  white-space: pre-line;
-  font-variant-numeric: tabular-nums;
-  background: var(--glass); padding: 8px 10px; border-radius: 8px;
-  border: 1px solid rgba(244, 239, 230, 0.14);
+  background: var(--glass); padding: 6px 8px; border-radius: 8px;
 }
 #stats[hidden] { display: none; }
 #menubtn {
