@@ -1222,6 +1222,10 @@ function FishLife(world, reef, q, stacks) {
 
 FishLife.prototype.update = function (dt, time, ex, ey, ez) {
   if (dt <= 0) return;
+  if (typeof fieldHabitatAt === 'function') {
+    const s0 = this.schools[0];
+    this.place = fieldHabitatAt(s0 ? s0.cx : ex, s0 ? s0.cz : ez);
+  }
   dt = Math.min(dt, 0.05);
   this.frame++;
   const S = this.schools, feared = this.feared;

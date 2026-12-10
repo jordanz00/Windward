@@ -904,7 +904,13 @@ function ecoPrefs(x, z, h, sl) {
   const nearWater = smooth01(2.8, 0.35, h) * smooth01(-0.4, 0.55, h);
   const beachEdge = smooth01(0.2, 1.1, h) * (1 - smooth01(1.6, 3.2, h));
   const jungle = clusterField(x, z) * smooth01(0.9, 3.5, h) * (1 - smooth01(0.45, 0.9, sl));
-  return { moist, shade, nearWater, beachEdge, jungle, cluster: clusterField(x, z) };
+  // The six numbers above stay the placement fingerprint. memory is the rain
+  // the ground still holds, and habitat is the class the placers read.
+  const remembered = typeof fieldMemoryAt === 'function' ? fieldMemoryAt(x, z) : null;
+  const memory = remembered == null ? moist : remembered;
+  let habitat = h < 1.2 ? 'beach' : (sl > 0.6 ? 'ridge' : (moist > 0.55 ? 'wet forest' : 'dry scrub'));
+  if (typeof fieldHabitatAt === 'function' && remembered != null) habitat = fieldHabitatAt(x, z);
+  return { moist, shade, nearWater, beachEdge, jungle, cluster: clusterField(x, z), memory, habitat };
 }
 // 0 on open ground, 1 when the ground upwind stands well above this point.
 // upNear / upFar are heights 16 m and 36 m toward the placement trades (heading 0.36).

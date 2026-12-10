@@ -431,6 +431,7 @@ BugLife.prototype.levels = function () {
   for (let i = 10; i < L.length; i++) L[i] = day * dry * calm * bright;
 };
 BugLife.prototype.update = function (dt, time, cx, cy, cz) {
+  if (typeof fieldHabitatAt === 'function') this.place = fieldHabitatAt(cx, cz);
   this.time = time; this.cx = cx; this.cy = cy; this.cz = cz;
   this.levels();
   const rnd = this.rnd, heard = this.heard = {};

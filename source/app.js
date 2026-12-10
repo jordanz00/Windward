@@ -1806,7 +1806,7 @@ async function main() {
     pipe('shadowGrass', groundPL, 'vsShadowGrass', null, { buffers: [vbuf(24, [[0, 0, 3], [1, 16, 2]]), oneVec4], depth: shadowZGrass });
     // The finished scene goes to the screen through the water's own two groups.
     pipe('blit', waterPL, 'vsSky', 'fsBlit', { format: format, depth: noZ });
-    pipe('fluidShade', waterPL, 'vsSky', 'fsFluidShade', { format: format, blend: over, depth: noZ });
+    // fsFluidShade stays in the shader. It is a second water sheet, so it is not compiled.
     // Grass and air are in the opening view. Drops is the same pipeline as the wave spray
     // and the dust motes, and the first above-water frame always draws the spray batch.
     pipe('grass', geoPL, 'vsGrass', 'fsGrass', { buffers: [vbuf(24, [[0, 0, 3], [1, 16, 2]]), oneVec4], depth: sceneZ });
@@ -1836,7 +1836,8 @@ async function main() {
     lazyPipe('shadowBug', skyPL, 'vsShadowBug', null, { buffers: bugBuffers, depth: shadowZ });
     lazyPipe('sim', simPL, 'vs', 'fs', { module: simMod });
     // vsShore / vsBreaker stay in the shader. Nothing binds those meshes anymore: the surf is
-    // the FFT sheet plus the shore solver, so those two pipelines are not compiled.
+    // the one water mesh, so those two pipelines are not compiled. The solver still writes
+    // velocity, foam, and wet sand onto that mesh.
     // ?read&rf=N grabs one frame. ?read&seq=K&rf=N grabs K frames every stride (default 4)
     // into window.__pngs for beach showcase video without reloading.
     // A capture waits until any pipeline it has already asked for has landed, so the still
@@ -1854,6 +1855,7 @@ async function main() {
 
     setStatus('Shaping the coast', 0.1);
     world = await buildWorldAsync(q.hres, q.span, (t) => setStatus('Shaping the coast', 0.1 + t * 0.45));
+    fieldClimateBind(world);
 
     mark('heights');
     setStatus('Planting', 0.58);
@@ -2401,6 +2403,7 @@ async function main() {
         if (h < 1.55 || h > 7 || sl > 0.5) continue;
         const eco = ecoPrefs(x, z, h, sl);
         if (eco.beachEdge > 0.35) continue;
+        if (eco.habitat === 'open ocean' || eco.habitat === 'reef') continue;
         const dens = eco.jungle * 0.55 + eco.moist * 0.4 + eco.shade * 0.3;
         if (dens < 0.32 || og() > dens * 1.05) continue;
         if (Math.hypot(x - beach.x, z - beach.z) < 22) continue;
@@ -2416,6 +2419,7 @@ async function main() {
         const h = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
         if (h < 0.45 || h > 18 || sl > 0.55) continue;
         const eco = ecoPrefs(x, z, h, sl);
+        if (eco.habitat === 'open ocean' || eco.habitat === 'reef') continue;
         if (eco.shade < 0.16 && eco.moist < 0.28) continue;
         const dens = eco.shade * 0.7 + eco.moist * 0.35 + eco.jungle * 0.3;
         if (dens < 0.2 || og() > dens * dens * 0.65 + dens * 0.35) continue;
@@ -2497,6 +2501,7 @@ async function main() {
         const h = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
         if (h < 1.0 || h > 14 || sl > 0.42) continue;
         const eco = ecoPrefs(x, z, h, sl);
+        if (eco.habitat === 'open ocean' || eco.habitat === 'reef') continue;
         const dens = eco.moist * 0.55 + eco.shade * 0.5 + eco.jungle * 0.45;
         if (dens < 0.38 || og() > dens) continue;
         const dead = og() < 0.16;
@@ -4181,10 +4186,8 @@ async function main() {
       const sp = enc.beginRenderPass(scenePass);
       drawWorld(sp, bgUB, geoNow, true, mainDraws, !!under);
       sp.end();
-      // Continuous immersion gate (not binary underLatch) so SSFR never hard-cuts at the waterline.
-      if (immersion < 0.82 && !NO.water && !NO.shoresim) {
-        shoreSim.encodeSSFR(enc, geoNow);
-      }
+      // The screen-space fluid pass builds the second sheet. It is not encoded.
+      // shoreSim.encode still runs above and writes velocity, foam, and wet sand.
       // The flash is a few frames long. March it into the sky only while it is on.
       if (bolt.now > 0.004 && bgBolt && !under && !NO.sky && needPipe('bolt')) {
         const bp = enc.beginRenderPass(boltPass);
@@ -4222,15 +4225,12 @@ async function main() {
           pass.setPipeline(pipes.water);
           pass.setVertexBuffer(0, waterVB); pass.setIndexBuffer(waterIB, 'uint32');
           pass.drawIndexed(water.idx.length);
-          if (immersion < 0.82 && !NO.shoresim && pipes.fluidShade) {
-            pass.setPipeline(pipes.fluidShade);
-            pass.setBindGroup(0, geoNow); pass.setBindGroup(1, bgWater);
-            pass.draw(3);
+          // Spray is droplets off this mesh. It is not a second water surface.
+          if (immersion < 0.82 && !NO.shoresim) {
             shoreSim.drawSpray(pass, geoNow);
           }
         }
-        // The shore sheet was a second surface. The FFT mesh ended beside it
-        // as a cliff. One mesh only: the heightfield above.
+        // One mesh only: the heightfield above. fsFluidShade is not drawn.
         pass.setBindGroup(1, bgAir);
         if (bugDraws.length) drawMeshes(pass, needPipe('bug'), geoNow, bugVB, bugIB, bugInstB, bugDraws);
         if (!under && pipes.drops && !NO.drops) {
@@ -4263,11 +4263,8 @@ async function main() {
       }
       let doRead = false;
       if (READ && readTex && lazySettled() && !window.__reading && ((READ_SEQ && seqHit) || (!READ_SEQ && !window.__png && frames >= READ_AT))) {
-        enc.copyTextureToBuffer(
-          { texture: readTex },
-          { buffer: readBuf, bytesPerRow: readBpr, rowsPerImage: viewH },
-          { width: viewW, height: viewH }
-        );
+        // The copy is a second submit. Putting it in this encoder stalls
+        // onSubmittedWorkDone on SwiftShader, so the still never arrives.
         doRead = true;
         window.__reading = true;
         window.__stage = 'copy';
@@ -4342,11 +4339,18 @@ async function main() {
             window.__reading = false;
             scheduleFrame();
           }
-        }, 900000);
+        }, 1320000);
         device.queue.onSubmittedWorkDone().then(() => {
+          const copy = device.createCommandEncoder();
+          copy.copyTextureToBuffer(
+            { texture: readTex },
+            { buffer: buf, bytesPerRow: bprCap, rowsPerImage: hCap },
+            { width: wCap, height: hCap }
+          );
+          device.queue.submit([copy.finish()]);
           window.__stage = 'map';
-          return buf.mapAsync(GPUMapMode.READ);
-        }).then(() => {
+          return device.queue.onSubmittedWorkDone();
+        }).then(() => buf.mapAsync(GPUMapMode.READ)).then(() => {
           clearTimeout(readWatch);
           window.__stage = 'png';
           const data = new Uint8Array(buf.getMappedRange());

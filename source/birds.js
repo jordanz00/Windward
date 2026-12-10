@@ -620,6 +620,7 @@ BirdLife.prototype.update = function (dt, time, cx, cy, cz) {
   dt = Math.min(dt, 0.05);
   this.time = time; this.cx = cx; this.cy = cy; this.cz = cz;
   this.frame = (this.frame + 1) | 0;
+  if (typeof fieldHabitatAt === 'function') this.place = fieldHabitatAt(cx, cz);
   this.levels();
   this.updateFlocks(dt);
   const rnd = this.rnd, heard = this.heard = {};

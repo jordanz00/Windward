@@ -649,3 +649,99 @@ function fieldSlope(world, x, z) {
   const hz = fieldSample(world, x, z + e) - fieldSample(world, x, z - e);
   return Math.hypot(hx, hz) / (2 * e);
 }
+
+// Moisture the ground remembers after the rain stops. Not env.wet (how wet the
+// scene is right now) and not fieldDamp (the authored terrain channel). Rain
+// fills it. Slope and sun drain it. A time jump is one integral, not a frame loop.
+// The grid is coarse on purpose. Plants and animals read it. Nothing new is drawn.
+let climateWorld = null;
+const FIELD_MOIST_N = 48;
+
+function fieldClimateRates(slope) {
+  const rain = (typeof env !== 'undefined' && env.v) ? env.v[1] : 0;
+  const sy = (typeof env !== 'undefined' && env.sun) ? Math.max(0, env.sun[1]) : 0;
+  const cover = (typeof env !== 'undefined' && env.cover) ? Math.min(1, env.cover) : 0;
+  const sl = slope > 1.5 ? 1.5 : (slope < 0 ? 0 : slope);
+  const A = rain * 0.85;
+  const B = 0.04 + sl * 0.55 + sy * (1 - cover) * 0.35;
+  const k = A + B;
+  return { A: A, B: B, eq: k > 1e-8 ? A / k : 0 };
+}
+
+function fieldClimateBind(world) {
+  climateWorld = world;
+  const n = FIELD_MOIST_N;
+  const g = new Float32Array(n * n);
+  const span = world.span * 2;
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const x = world.org + (i + 0.5) * span / n;
+      const z = world.org + (j + 0.5) * span / n;
+      const rates = fieldClimateRates(fieldSlope(world, x, z));
+      g[j * n + i] = rates.eq;
+    }
+  }
+  world.moist = g;
+  world.moistN = n;
+  if (typeof env !== 'undefined') env.moistHours = 0;
+}
+
+// Closed form of dM/dt = A - (A+B) M over `hours` of simulation time.
+// Returns false when there is no grid yet, or the gap is still a slow tick,
+// so the caller keeps the hours and does not drop a jump that arrived early.
+function fieldClimateAdvance(hours) {
+  const w = climateWorld;
+  if (!w || !w.moist || !(hours >= 0.02)) return false;
+  const n = w.moistN;
+  const g = w.moist;
+  const span = w.span * 2;
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const x = w.org + (i + 0.5) * span / n;
+      const z = w.org + (j + 0.5) * span / n;
+      const rates = fieldClimateRates(fieldSlope(w, x, z));
+      const k = rates.A + rates.B;
+      const m = g[j * n + i];
+      g[j * n + i] = k > 1e-8 ? rates.eq + (m - rates.eq) * Math.exp(-k * hours) : m;
+    }
+  }
+  return true;
+}
+
+function fieldMemoryAt(x, z) {
+  const w = climateWorld;
+  if (!w || !w.moist) return null;
+  const n = w.moistN;
+  const u = (x - w.org) / (w.span * 2) * n - 0.5;
+  const v = (z - w.org) / (w.span * 2) * n - 0.5;
+  const i0 = u < 0 ? 0 : (u > n - 1 ? n - 1 : u | 0);
+  const j0 = v < 0 ? 0 : (v > n - 1 ? n - 1 : v | 0);
+  const i1 = i0 + 1 < n ? i0 + 1 : i0;
+  const j1 = j0 + 1 < n ? j0 + 1 : j0;
+  const fx = u - i0 < 0 ? 0 : (u - i0 > 1 ? 1 : u - i0);
+  const fz = v - j0 < 0 ? 0 : (v - j0 > 1 ? 1 : v - j0);
+  const a = w.moist[j0 * n + i0], b = w.moist[j0 * n + i1];
+  const c = w.moist[j1 * n + i0], e = w.moist[j1 * n + i1];
+  return a + (b - a) * fx + (c - a) * fz + (a - b - c + e) * fx * fz;
+}
+
+// Coarse class. Coast distance is fieldSDist: positive at sea, negative on land.
+// fieldDamp stays the authored channel. Memory is the rain the ground still holds.
+function fieldHabitatAt(x, z) {
+  const w = climateWorld;
+  if (!w) return 'dry scrub';
+  const h = fieldSample(w, x, z);
+  const sl = fieldSlope(w, x, z);
+  const coast = fieldSDist(w, x, z);
+  const damp = fieldDamp(w, x, z);
+  const remembered = fieldMemoryAt(x, z);
+  const m = remembered == null ? 0.4 : remembered;
+  if (h < -6 || coast > 80) return 'open ocean';
+  if (h < -0.4 && coast > 0) return 'reef';
+  if (h < 1.4 && coast > -22) return 'beach';
+  if (damp > 0.72 && h > 0.4 && h < 6 && coast < -30) return 'fresh water';
+  if (h > 26 || (sl > 0.62 && h > 10)) return 'ridge';
+  if (h < 3.2 && coast > -48 && m < 0.38) return 'strand';
+  if (m > 0.55 && h > 1.6 && coast < -12) return 'wet forest';
+  return 'dry scrub';
+}

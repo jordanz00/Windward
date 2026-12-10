@@ -45,6 +45,8 @@ const env = {
   // A cinematic space, while one is held: the hour and weather row it eases toward.
   spacePick: -1, pin: null, _cine: null,
   skyDirty: false,
+  // Simulation hours of rain and drainage not yet written into the moisture grid.
+  moistHours: 0,
   // One-frame place snap: skip eye/immersion easing until the next frame clears it.
   jump: 0,
   // The sky. Heights in km. Each layer of air has carried its clouds its own distance.
@@ -186,10 +188,24 @@ function envSet(wx, snap) {
     envApplySnap(0);
   }
 }
+// Forward gap, capped so a backward scrub does not invent a day of rain.
+function envMoistNote(prev) {
+  let dh = env.hour - prev;
+  if (dh < -12) dh += 24;
+  if (dh > 12) dh -= 24;
+  if (dh > 0) env.moistHours += dh;
+}
+function envMoistFlush() {
+  if (typeof fieldClimateAdvance !== 'function') return;
+  if (fieldClimateAdvance(env.moistHours)) env.moistHours = 0;
+}
 function envSnapHour(h) {
+  const prev = env.hour;
   env.hour = ((h % 24) + 24) % 24;
   env.goal = null; env.run = false; env.astroDay = 0;
+  envMoistNote(prev);
   envApplySnap(0);
+  envMoistFlush();
 }
 // Sky + light now; skyDirty rebakes the panorama next frame.
 function envApplySnap(placeCover) {
@@ -318,6 +334,7 @@ function boltStep(dt, cx, cz, fx, fz) {
 function envStep(dt, time, placeCover, placeHaze, seaDir, seaAmp) {
   // A space ease owns the hour and the weather row until it arrives, and a held space
   // keeps them there. Otherwise the clock and the slow weather chase run as before.
+  const prevHour = env.hour;
   const blending = envCineAdvance(dt);
   if (!blending && env.pin) {
     env.hour = env.pin.hour;
@@ -343,6 +360,7 @@ function envStep(dt, time, placeCover, placeHaze, seaDir, seaAmp) {
     for (let i = 0; i < 10; i++) env.v[i] += (T[i + 1] - env.v[i]) * (1 - Math.exp(-dt / tau[i]));
   }
   env.hour = (env.hour + 24) % 24;
+  envMoistNote(prevHour);
   const v = env.v;
   const sy0 = envSunAt(env.hour)[1];
   env.cover = Math.max(placeCover, v[0]);
@@ -387,6 +405,7 @@ function envStep(dt, time, placeCover, placeHaze, seaDir, seaAmp) {
   const tauE = blending ? 0.45 : (target > env.expoSmooth ? 0.9 : 1.8);
   env.expoSmooth += (target - env.expoSmooth) * (1 - Math.exp(-Math.max(dt, 1e-3) / tauE));
   env.expo = env.expoSmooth;
+  envMoistFlush();
 }
 // The sky's state: what kinds of cloud, how high, and how far each layer of air has carried
 // its own. Humid air condenses lower. Unstable air grows deeper cumulus and stands towers

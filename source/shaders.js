@@ -2989,7 +2989,11 @@ fn islandShoreWave(xz: vec2<f32>, coast: vec4<f32>) -> CoastWave {
   let s2 = sin(ph2);
 
   let stokes = c1 + (0.28 + 0.18 * shoal) * (c1 * c1 - s1 * s1);
-  let eta = clamp(a1 * stokes + a2 * c2, -0.45, 0.88);
+  // The sharpened crest is a few tall triangles on a coarse ring. Near shore
+  // the mesh uses a rounder mix of the same wave, so the face stays one sheet.
+  let etaSharp = clamp(a1 * stokes + a2 * c2, -0.45, 0.88);
+  let etaSoft = clamp(a1 * (0.72 * c1 + 0.28 * stokes) + a2 * c2 * 0.4, -0.3, 0.5);
+  let eta = mix(etaSharp, etaSoft, smoothstep(16.0, 3.2, sDist));
 
   // Analytical onshore-steepened slope along the true local seaward normal
   let seaN = coastNormal(xz);
@@ -2997,12 +3001,14 @@ fn islandShoreWave(xz: vec2<f32>, coast: vec4<f32>) -> CoastWave {
   let dEta1 = -a1 * (s1 + (0.56 + 0.36 * shoal) * 2.0 * c1 * s1) * k1 * dPhSkew;
   let dEta2 = -a2 * s2 * k2;
   let gradS = clamp(dEta1 + dEta2, -1.65, 1.65);
+  let gradUse = mix(gradS, clamp(gradS, -0.38, 0.38), smoothstep(12.0, 2.2, sDist));
 
   let swashFade = smoothstep(-0.6, 1.6, sDist);
   o.eta = eta * swashFade;
-  o.grad = seaN * gradS * swashFade;
-  // Subtle trochoidal onshore crest pitch (never folds mesh)
-  o.dispXZ = -seaN * (a1 * 0.36 * shoal * s1);
+  o.grad = seaN * gradUse * swashFade;
+  // The sideways throw fades in the last few metres. A hard lip on a coarse
+  // cell is a polygon edge, not a wave.
+  o.dispXZ = -seaN * (a1 * 0.36 * shoal * s1) * smoothstep(0.9, 6.5, sDist);
   o.weight = surfW;
 
   // Plunging/spilling breaker crest line and the turbulent bore behind it.
@@ -3019,6 +3025,22 @@ fn islandShoreWave(xz: vec2<f32>, coast: vec4<f32>) -> CoastWave {
   let sheet = smoothstep(2.6, 0.25, sDist) * smoothstep(-0.9, 0.06, sDist);
   o.swash = sheet * tip * swWave * shoreExp;
   o.sss = smoothstep(0.15, 0.82, c1) * brkEnv * (0.45 + 0.55 * shoal);
+  // One height. The face pitches onshore and drops as it meets the beach.
+  // A thin sheet then runs up and drains back. The throw stays under 0.28 m
+  // so the triangles do not fold. The lip that would overturn is spray.
+  let front = sat(smoothstep(0.05, 0.72, -s1)) * smoothstep(0.22, 0.86, c1) * shoal;
+  let lean = min(0.28, a1 * 0.42) * front * smoothstep(1.1, 6.0, sDist);
+  o.dispXZ -= seaN * lean;
+  let faceDrop = front * smoothstep(12.0, 1.4, sDist) * min(0.1, a1 * 0.16);
+  o.eta -= faceDrop * smoothstep(5.5, 0.9, sDist);
+  let up = smoothstep(0.1, 0.8, swWave);
+  let beach = smoothstep(0.85, -0.08, sDist) * smoothstep(-1.32, -0.18, sDist);
+  let sheetH = up * beach * min(0.16, 0.06 + a1 * 0.2) * shoreExp;
+  let drain = (1.0 - up) * beach;
+  o.eta = mix(o.eta, max(o.eta * mix(1.0, 0.18, drain) + sheetH, sheetH * (1.0 - drain * 0.55)), beach);
+  o.dispXZ += seaN * drain * 0.08;
+  // The sheet is water. It does not add a second bright line on the sand.
+  o.crest = max(o.crest * 0.72, front * 0.35);
   return o;
 }
 
@@ -3121,7 +3143,12 @@ fn spectralSurf(xz: vec2<f32>, coast: vec4<f32>, depth: f32) -> vec3<f32> {
 
   let y = mix(ySpec, ySpec * 0.42 + cw.eta * 0.88, cw.weight * 0.78)
         + ripAt(xz).x * geom * lod.y * dFade;
-  return vec3<f32>(dxz.x, y, dxz.y);
+  // Overhead rings are wider than the face. Ease that sample so the shore
+  // reads as one sheet instead of a row of sharp edges.
+  let coarse = smoothstep(0.42, 1.8, cell) * cw.weight;
+  let yOut = mix(y, y * 0.58, coarse);
+  let dxzOut = dxz * mix(1.0, 0.32, coarse);
+  return vec3<f32>(dxzOut.x, yOut, dxzOut.y);
 }
 
 @vertex fn vsWater(@location(0) uv: vec2<f32>) -> WaterV {
@@ -3131,18 +3158,22 @@ fn spectralSurf(xz: vec2<f32>, coast: vec4<f32>, depth: f32) -> vec3<f32> {
   let depth = max(-coast.x, 0.05);
   let disp = spectralSurf(xz, coast, depth);
   let fOwn = fluidZoneOwn(xz);
-  // Feather: the spectral sheet meets the FLIP free surface. Deeper in the
-  // patch it stays under the sheet. Open sea (fOwn == 0) is spectralSurf.
+  // The solver meets these same vertices in the feather. It does not cover them
+  // with another surface. Open sea (fOwn == 0) is spectralSurf.
   var ySurf = disp.y;
+  var push = vec2<f32>(0.0);
   if (fOwn > 0.02 && fOwn < 0.92) {
     let sh = shoreFetch(xz);
     let meet = smoothstep(0.02, 0.30, fOwn) * (1.0 - smoothstep(0.55, 0.88, fOwn)) * sh.inside;
     ySurf = mix(ySurf, sh.eta, meet);
+    push = sh.vel * meet * 0.08;
   }
-  // Keep the mesh under the sheet where the solver owns the pixel.
-  let y = mix(ySurf, min(ySurf, -0.04), fOwn * 0.70);
+  // Shin-deep water lies down. A steep sample there is a faceted edge on the sand.
+  let lay = smoothstep(1.8, 0.12, depth) * smoothstep(7.0, 1.0, coast.z);
+  ySurf = mix(ySurf, ySurf * 0.6, lay);
+  let flat = 1.0 - lay * 0.7;
   var o: WaterV;
-  o.world = vec3<f32>(xz.x + disp.x * (1.0 - fOwn), y, xz.y + disp.z * (1.0 - fOwn));
+  o.world = vec3<f32>(xz.x + (disp.x + push.x) * flat, ySurf, xz.y + (disp.z + push.y) * flat);
   o.xz0 = xz;
   o.sheet = 0.0;
   o.live = 1.0 - fOwn;
@@ -3282,6 +3313,7 @@ const DROP_SPRAY: u32 = 60000u;
     o.dist = d;
   } else {
     let k = ii - DROP_SPRAY;
+    let kind = k % 3u;
     let stormOpen = sat(F.mood.y) * 0.55 + sat(F.wx.x) * 0.35;
     let mistSlot = select(0u, 1u, (k % 3u) == 2u);
     let slotStride = select(4u, 2u, stormOpen > 0.45);
@@ -3332,7 +3364,21 @@ const DROP_SPRAY: u32 = 60000u;
       + vec3<f32>(0.0, sin(life * 9.0 + hh.x * 20.0) * select(0.015, 0.04, mistSlot == 0u), 0.0);
     let rad = select(0.06 + 0.22 * life, 0.16 + 0.62 * life, mistSlot == 0u)
       * (0.5 + 0.55 * hh.x) * (0.7 + 0.25 * humid) * (1.0 + 0.2 * stormOpen);
-    pos = w + (F.right * c.x + F.upv * c.y) * rad * step(select(0.04, 0.05, mistSlot == 0u), force);
+    // Kind 0 lies on the water along the break. Kind 1 is the droplet that
+    // leaves the crest, the part one height cannot fold. Kind 2 stays mist.
+    if (kind == 0u) {
+      let span = max(length(breakDir), 1e-3);
+      let ax = breakDir.x / span;
+      let az = breakDir.y / span;
+      pos = vec3<f32>(
+        home.x + jet.x * life * 0.4 + ax * c.y * rad * 1.15 - az * c.x * rad * 0.42,
+        max(top, 0.0) + 0.035,
+        home.y + jet.y * life * 0.4 + az * c.y * rad * 1.15 + ax * c.x * rad * 0.42
+      );
+    } else {
+      pos = w + (F.right * c.x + F.upv * c.y) * rad * step(select(0.04, 0.05, mistSlot == 0u), force);
+      if (kind == 2u) { pos.y += 0.28 + 0.45 * life; }
+    }
     let mu = dot(normalize(w - F.camPos), F.sunDir);
     // Backlit spray glows; mist is a softer veil.
     let back = pow(sat(mu), select(3.2, 4.5, mistSlot == 0u));
@@ -3342,6 +3388,8 @@ const DROP_SPRAY: u32 = 60000u;
     o.dist = length(w - F.camPos);
     a = force * sin(life * 3.14159) * (select(0.07, 0.13, mistSlot == 0u) + 0.08 * humid + 0.05 * stormOpen) * blow
       * smoothstep(1.2, 8.0, o.dist) * smoothstep(select(36.0, 52.0, mistSlot == 0u), 10.0, o.dist);
+    if (kind == 0u) { a *= 0.62; }
+    if (kind == 2u) { a *= 0.7; }
     o.form = 2.0;
   }
   if (F.under > 0.35 && ii >= DROP_SPRAY) {
@@ -3800,6 +3848,10 @@ fn hidden(clip: vec4<f32>) -> bool {
     let rr = rainRings(in.xz0) * (1.0 - smoothstep(0.02, 0.05, pix));
     N = normalize(N + vec3<f32>(rr.x, 0.0, rr.y) * ww.w);
   }
+  // A coarse overhead sample shades as a hard edge even after the height is
+  // rounded. Ease the lighting normal on this same mesh.
+  let coarseLit = smoothstep(0.4, 1.6, foot) * cw.weight;
+  N = normalize(mix(N, vec3<f32>(0.0, 1.0, 0.0), coarseLit * 0.55));
 
   let V = normalize(F.camPos - in.world);
   let ndv = max(dot(N, V), 0.02);
@@ -3823,15 +3875,21 @@ fn hidden(clip: vec4<f32>) -> bool {
   let openFoam = openCap * 0.75 * max(F.mood.w, 0.35) * stormFoam
     * (1.0 - smoothstep(0.65, 3.2, foot) * 0.72) * (1.0 - band.z * 0.65);
   let brkNoise = 0.55 + 0.45 * n2(in.xz0 * 0.32 + vec2<f32>(F.time * 0.18, -F.time * 0.14));
-  // Crest and bore are aerated. Swash foam is the tip mask only, so the
-  // sheet running up the sand stays clear water.
-  var shoreFoam = sat(cw.crest * 0.90 + cw.bore * 0.48 * brkNoise + cw.swash * 0.95) * cw.weight * (1.0 - fOwn * 0.85);
-  // Solver foam in the ownership feather, so the FFT sheet carries the FLIP bubbles across the join.
+  // Crest and bore used to be continuous lines of constant shore distance.
+  // From above that is zebra stripes. Break them along the coast. The swash
+  // sheet stays water and does not add a bright band.
+  let nSea = coastNormal(in.xz0);
+  let alongS = dot(in.xz0, vec2<f32>(-nSea.y, nSea.x));
+  let gap = n2(vec2<f32>(alongS * 0.041, coast.z * 0.03) + vec2<f32>(F.time * 0.04, 3.0));
+  let gap2 = n2(vec2<f32>(alongS * 0.12, F.time * 0.07));
+  let foamGap = smoothstep(0.42, 0.8, gap * 0.62 + gap2 * 0.38);
+  var shoreFoam = sat(cw.crest * 0.4 * foamGap + cw.bore * 0.1 * foamGap * brkNoise) * cw.weight;
+  // Solver foam rides this mesh, broken along the coast so it is not a stripe.
   let shSea = shoreFetch(in.xz0);
-  let seam = shSea.inside * smoothstep(0.0, 0.40, fOwn) * (1.0 - fOwn);
-  shoreFoam = sat(max(shoreFoam, shSea.foam * seam));
+  shoreFoam = sat(max(shoreFoam, shSea.foam * shSea.inside * foamGap));
   let foamDens = sat(openFoam + shoreFoam);
-  let foam = sat(mix(foamCover(in.xz0, foamDens, foot), shoreFoam, smoothstep(0.42, 0.86, shoreFoam) * 0.55));
+  // Lace only. Mixing the raw band back in painted a solid white stripe.
+  let foam = foamCover(in.xz0, foamDens, foot);
 
   let ukSurf = underK();
   var colU = vec3<f32>(0.0);
@@ -4021,9 +4079,8 @@ fn hidden(clip: vec4<f32>) -> bool {
     return vec4<f32>(covT, clear);
   }
   let lineA = smoothstep(0.055, -0.045, gnd);
-  // Soft FLIP ownership fade (was hard discard at fOwn>0.985 — that popped the sheet).
-  let ownFade = 1.0 - smoothstep(0.45, 0.98, fOwn);
-  let alpha = clear * lineA * ownFade;
+  // The mesh stays opaque. Fading it here used to open a hole for a second sheet.
+  let alpha = clear * lineA;
   if (alpha < 0.006 && !haveU) { discard; }
   let aboveT = present(airOver(col, in.clip.xy), in.clip.xy);
   if (haveU) {
