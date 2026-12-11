@@ -279,7 +279,10 @@ function makeFish(sp, lod) {
     const pe = sp.pect, pr = fishProfile(sp, pe[0]);
     const pz = fishHalfWidth(pr, pe[1]) * 0.96;
     for (const sg of [-1, 1]) {
-      fan(X(pe[0]), pe[1], sg * pz, -0.8, -0.3, sg * 0.55, pe[2], pe[3], 1, lod ? 3 : 6);
+      // Fish pectorals are clear rowing film (sway === 1 → uv.x += 2). Cetacean
+      // flippers are solid flesh; the clear discard path rainbow-sparks when the
+      // leap rolls skin 95, so keep sway off the clear marker.
+      fan(X(pe[0]), pe[1], sg * pz, -0.8, -0.3, sg * 0.55, pe[2], pe[3], sp.flukeH ? 0.35 : 1, lod ? 3 : 6);
       // Cetaceans have pectorals only — no pelvic pair under the belly.
       if (!lod && !sp.flukeH) {
         const pv = fishProfile(sp, pe[0] + 0.07);
@@ -1964,19 +1967,27 @@ fn fishSkin(sp0: i32, u: f32, v: f32, seed: f32) -> vec4<f32> {
     if (dot(n, V) < 0.0) { n = -n; }
     alb = in.col * (0.9 + 0.2 * fract(seed * 5.3));
     // Rays with thin membrane between them. The membrane lets light and the water behind through.
-    let clear = in.uv.x > 1.5;
+    // Spinner pectorals are solid (mesh sway ≠ 1); never treat skin 95 fins as clear film —
+    // leap roll in i2.w would otherwise sparkle them multicolored via screen-space discard.
+    let clear = in.uv.x > 1.5 && sp != 95;
     let fu = in.uv.x - select(0.0, 2.0, clear);
     let ray = smoothstep(0.2, 0.08, abs(fract(fu * 21.0) - 0.5));
     alb *= 0.86 + 0.2 * ray;
     through = (1.0 - ray * 0.5) * (0.35 + 0.45 * in.uv.y);
-    if (clear) {
+    if (sp == 95) {
+      // Fleshy cetacean flipper: keep the vertex slate, light membrane only.
+      through = 0.08 + 0.12 * in.uv.y;
+      shine = 0.22;
+    } else if (clear) {
       // The fins a fish rows with are clear film on fine rays: mostly you see through them.
       let keep = mix(0.08, 0.42, ray) * (1.0 - 0.3 * in.uv.y);
       if (hash22(floor(in.clip.xy)).x > keep) { discard; }
       alb *= 0.8;
       through = 0.6;
+      shine = 0.1;
+    } else {
+      shine = 0.1;
     }
-    shine = 0.1;
   } else {
     // An eye: dark pupil, a bright iris ring, a wet highlight.
     let r = in.uv.x;

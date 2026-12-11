@@ -771,7 +771,8 @@ fn stepSprays(@builtin(global_invocation_id) id: vec3<u32>) {
     let vf = parts[pIdx].velFlag;
     let sp = length(vf.xyz);
     let bi = bedInfo(pf.x, pf.z);
-    let highEnergy = (pf.w > 0.52 || (pf.y > bi.x + 0.30 && vf.z < -1.6 && sp > 2.2))
+    let lip = pf.w > 0.36 && pf.y > bi.x + 0.08 && sp > 1.1 && vf.z < -0.35 && bi.y > -0.5 && bi.y < 11.0;
+    let highEnergy = (pf.w > 0.52 || (pf.y > bi.x + 0.30 && vf.z < -1.6 && sp > 2.2) || lip)
       && bi.y > -1.0 && bi.y < 13.0 && pf.y < 0.92;
     if (highEnergy) {
       let r0 = fHash(i * 5u + U.stepSeed * 19u + 11u);
@@ -780,7 +781,7 @@ fn stepSprays(@builtin(global_invocation_id) id: vec3<u32>) {
       let wxz = toWorldXZ(pf.x, pf.z);
       let wVelXZ = U.along * (vf.x + (r0 - 0.5) * 1.4) + U.sea * (vf.z * 0.72 - 0.45 - r1 * 0.9);
       let wy = max(pf.y + 0.06, bi.x + 0.10);
-      let wvy = 0.75 + r2 * 1.35 + max(-vf.y, 0.0) * 0.35;
+      let wvy = 1.05 + r2 * 1.7 + max(-vf.y, 0.0) * 0.4;
       pl = vec4<f32>(wxz.x, wy, wxz.y, 0.28 + r1 * 0.42);
       // Fine sea-mist droplet radius (1.5-3.6 cm) instead of large snowballs
       vs = vec4<f32>(wVelXZ.x, wvy, wVelXZ.y, 0.015 + r0 * 0.021);
@@ -1068,6 +1069,7 @@ struct SprayV {
   @location(0) uv: vec2<f32>,
   @location(1) alpha: f32,
   @location(2) dist: f32,
+  @location(3) foam: f32,
 }
 
 @vertex fn vsSpray(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> SprayV {
@@ -1080,10 +1082,12 @@ struct SprayV {
   let vs = sprays[ii].velSize;
   var o: SprayV;
   o.uv = c;
+  o.foam = 1.0;
   if (pl.w <= 0.01 || F.under > 0.65) {
     o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
     o.alpha = 0.0;
     o.dist = 0.0;
+    o.foam = 0.0;
     return o;
   }
   let d = dot(pl.xyz - F.camPos, F.fwd);
@@ -1091,13 +1095,14 @@ struct SprayV {
     o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
     o.alpha = 0.0;
     o.dist = 0.0;
+    o.foam = 0.0;
     return o;
   }
   let lifeFade = clamp(pl.w * 2.4, 0.0, 1.0) * smoothstep(0.0, 0.25, pl.w);
   let rad = min(vs.w * (1.0 + (1.0 - clamp(pl.w, 0.0, 1.0)) * 0.9), d * 0.008);
   let wp = pl.xyz + F.right * (c.x * rad) + F.upv * (c.y * rad);
   o.clip = F.viewProj * vec4<f32>(wp, 1.0);
-  o.alpha = lifeFade * 0.36 * smoothstep(160.0, 22.0, d);
+  o.alpha = lifeFade * 0.5 * smoothstep(160.0, 22.0, d);
   o.dist = d;
   return o;
 }
@@ -1113,6 +1118,71 @@ struct SprayV {
   let litCol = mix(F.horiz * 0.9, vec3<f32>(0.97, 0.99, 1.0) * (0.65 + 0.45 * F.sunCol), 0.72) * sunLift;
   let col = clamp(litCol / (vec3<f32>(1.0) + litCol * 0.45), vec3<f32>(0.0), vec3<f32>(1.0));
   return vec4<f32>(col, core * in.alpha);
+}
+
+// Free droplets. The body of the water stays the one mesh. These are the
+// particles a height cannot hold: the lip, the bore, and the thin wash.
+@vertex fn vsBreak(@builtin(vertex_index) vi: u32, @builtin(instance_index) inst: u32) -> SprayV {
+  var quad = array<vec2<f32>, 6>(
+    vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(-1.0, 1.0),
+    vec2<f32>(-1.0, 1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0)
+  );
+  let c = quad[vi];
+  var o: SprayV;
+  o.uv = c;
+  o.foam = 0.0;
+  let n = arrayLength(&parts);
+  let ii = inst * 32u;
+  if (ii >= n || F.under > 0.82) {
+    o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    o.alpha = 0.0;
+    o.dist = 0.0;
+    return o;
+  }
+  let pf = parts[ii].posFoam;
+  let vf = parts[ii].velFlag;
+  let spd = length(vf.xyz);
+  let lip = pf.w > 0.34 || vf.y > 0.55 || spd > 1.8;
+  let wash = pf.y > -0.02 && pf.y < 0.38 && spd > 0.85 && pf.w > 0.12;
+  if (!(vf.w > 0.18 && (lip || wash))) {
+    o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    o.alpha = 0.0;
+    o.dist = 0.0;
+    return o;
+  }
+  let wxz = S.origin + S.along * pf.x + S.sea * pf.z;
+  let world = vec3<f32>(wxz.x, pf.y, wxz.y);
+  let d = dot(world - F.camPos, F.fwd);
+  let far = smoothstep(130.0, 22.0, d);
+  if (d < 0.7 || far < 0.02) {
+    o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    o.alpha = 0.0;
+    o.dist = 0.0;
+    return o;
+  }
+  let foam = clamp(pf.w, 0.0, 1.0);
+  let rad = min(0.04 + foam * 0.055 + spd * 0.006, d * 0.0075);
+  let wp = world + F.right * (c.x * rad) + F.upv * (c.y * rad * 0.68);
+  o.clip = F.viewProj * vec4<f32>(wp, 1.0);
+  o.alpha = (0.42 + 0.4 * foam) * far * clamp(vf.w, 0.0, 1.0);
+  o.dist = d;
+  o.foam = foam;
+  return o;
+}
+
+@fragment fn fsBreak(in: SprayV) -> @location(0) vec4<f32> {
+  let r2 = dot(in.uv, in.uv);
+  if (r2 > 1.0 || in.alpha < 0.02) { discard; }
+  let pxScene = vec2<i32>(clamp(in.clip.xy, vec2<f32>(0.0), F.res - 1.0));
+  let scZ = textureLoad(sceneDepth, pxScene, 0);
+  if (in.clip.z >= scZ) { discard; }
+  let core = exp(-r2 * 2.6);
+  let foam = clamp(in.foam, 0.0, 1.0);
+  let water = vec3<f32>(0.42, 0.62, 0.58);
+  let white = vec3<f32>(0.94, 0.97, 0.96);
+  let sunLift = clamp(F.sunDir.y * 1.4 + 0.4, 0.35, 1.15);
+  let col = mix(water, white, smoothstep(0.2, 0.8, foam)) * sunLift;
+  return vec4<f32>(col, core * in.alpha * (1.0 - r2));
 }
 `;
 }
@@ -1466,6 +1536,23 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     primitive: { topology: 'triangle-list', cullMode: 'none' },
     depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'always' }
   });
+  const breakPipe = device.createRenderPipeline({
+    layout: ssfrPL,
+    vertex: { module: ssfrMod, entryPoint: 'vsBreak' },
+    fragment: {
+      module: ssfrMod,
+      entryPoint: 'fsBreak',
+      targets: [{
+        format: swapFmt,
+        blend: {
+          color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+          alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' }
+        }
+      }]
+    },
+    primitive: { topology: 'triangle-list', cullMode: 'none' },
+    depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'always' }
+  });
 
   let ssfrW = 2, ssfrH = 2;
   let ssfrDepthTex = null, ssfrDepthView = null;
@@ -1780,6 +1867,16 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     pass.draw(6, preset.spray);
   }
 
+  // A spread of the solver, not a second sheet. 4096 quads, strided across
+  // the whole buffer. The vertex keeps only the lip, the bore, and the wash.
+  function drawDroplets(pass, geoBG) {
+    if (preset.particles <= 0 || !ssfrBG || debugMode === 3) return;
+    pass.setPipeline(breakPipe);
+    pass.setBindGroup(0, geoBG);
+    pass.setBindGroup(1, ssfrBG);
+    pass.draw(6, 4096);
+  }
+
   function setQuality(level) {
     const next = FLUID_PRESETS[level];
     if (!next) return false;
@@ -1860,6 +1957,7 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     resize: allocateSSFR,
     encodeSSFR: encodeSSFR,
     drawSpray: drawSpray,
+    drawDroplets: drawDroplets,
     setQuality: setQuality,
     getStats: getStats,
     dumpParticles: dumpParticles,

@@ -3039,6 +3039,8 @@ fn islandShoreWave(xz: vec2<f32>, coast: vec4<f32>) -> CoastWave {
   let drain = (1.0 - up) * beach;
   o.eta = mix(o.eta, max(o.eta * mix(1.0, 0.18, drain) + sheetH, sheetH * (1.0 - drain * 0.55)), beach);
   o.dispXZ += seaN * drain * 0.08;
+  // A light onshore shade. A hard tilt on a coarse ring reads as a polygon edge.
+  o.grad += seaN * front * min(0.16, a1 * 0.28);
   // The sheet is water. It does not add a second bright line on the sand.
   o.crest = max(o.crest * 0.72, front * 0.35);
   return o;
@@ -3136,10 +3138,12 @@ fn spectralSurf(xz: vec2<f32>, coast: vec4<f32>, depth: f32) -> vec3<f32> {
   var dxz = (d0.xz * lod.x + d1.xz * lod.y * 0.45) * horizK * geom;
 
   let cw = islandShoreWave(xz, coast);
+  // Open-sea chop stays inside the cell cap. The shore pitch is added after
+  // it, and islandShoreWave already keeps that pitch at or under 0.28 m.
+  let chopCap = max(cell * 0.32, 0.12);
+  let chopLen = length(dxz);
+  if (chopLen > chopCap) { dxz *= chopCap / chopLen; }
   dxz += cw.dispXZ * cw.weight * geom;
-  let maxHoriz = max(cell * 0.32, 0.12);
-  let hLen = length(dxz);
-  if (hLen > maxHoriz) { dxz *= maxHoriz / hLen; }
 
   let y = mix(ySpec, ySpec * 0.42 + cw.eta * 0.88, cw.weight * 0.78)
         + ripAt(xz).x * geom * lod.y * dFade;
@@ -3158,15 +3162,22 @@ fn spectralSurf(xz: vec2<f32>, coast: vec4<f32>, depth: f32) -> vec3<f32> {
   let depth = max(-coast.x, 0.05);
   let disp = spectralSurf(xz, coast, depth);
   let fOwn = fluidZoneOwn(xz);
-  // The solver meets these same vertices in the feather. It does not cover them
-  // with another surface. Open sea (fOwn == 0) is spectralSurf.
+  // One mesh. The column eases this vertex by a few centimetres. It does not
+  // stamp a second surface, and a coarse cell stays on the wave so the grid
+  // does not become a hard edge. The lip itself is the free droplets.
   var ySurf = disp.y;
   var push = vec2<f32>(0.0);
-  if (fOwn > 0.02 && fOwn < 0.92) {
+  if (fOwn > 0.02) {
     let sh = shoreFetch(xz);
-    let meet = smoothstep(0.02, 0.30, fOwn) * (1.0 - smoothstep(0.55, 0.88, fOwn)) * sh.inside;
-    ySurf = mix(ySurf, sh.eta, meet);
-    push = sh.vel * meet * 0.08;
+    let has = smoothstep(0.03, 0.12, sh.h);
+    let cell = seaCell(length(xz - F.camPos.xz));
+    let fine = 1.0 - smoothstep(0.55, 1.7, cell);
+    let meet = smoothstep(0.04, 0.7, fOwn) * sh.inside * has * fine;
+    let eta = clamp(sh.eta, ySurf - 0.16, ySurf + 0.16);
+    ySurf = mix(ySurf, eta, meet * 0.72);
+    push = sh.vel * meet * 0.05;
+    let pLen = length(push);
+    if (pLen > 0.1) { push *= 0.1 / pLen; }
   }
   // Shin-deep water lies down. A steep sample there is a faceted edge on the sand.
   let lay = smoothstep(1.8, 0.12, depth) * smoothstep(7.0, 1.0, coast.z);

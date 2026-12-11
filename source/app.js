@@ -4268,8 +4268,9 @@ async function main() {
           pass.setPipeline(pipes.water);
           pass.setVertexBuffer(0, waterVB); pass.setIndexBuffer(waterIB, 'uint32');
           pass.drawIndexed(water.idx.length);
-          // Spray is droplets off this mesh. It is not a second water surface.
+          // Free FLIP droplets and spray, on this mesh. Not a second water surface.
           if (immersion < 0.82 && !NO.shoresim) {
+            shoreSim.drawDroplets(pass, geoNow);
             shoreSim.drawSpray(pass, geoNow);
           }
         }

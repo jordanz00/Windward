@@ -8,6 +8,7 @@ import { fileURLToPath } from 'url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const shader = readFileSync(join(root, 'source/shaders.js'), 'utf8');
 const app = readFileSync(join(root, 'source/app.js'), 'utf8');
+const shore = readFileSync(join(root, 'source/shore.js'), 'utf8');
 
 test('the shore wave still stops at the open sea and the shared skew', () => {
   assert.match(shader, /if \(sDist >= 26\.0 \|\| sDist <= -1\.4\)/);
@@ -39,10 +40,24 @@ test('the second fluid sheet is not shaded', () => {
   assert.equal(app.includes("entryPoint: 'vsBreaker'"), false);
 });
 
+test('free droplets ride the one mesh', () => {
+  assert.match(shore, /@vertex fn vsBreak/);
+  assert.match(shore, /inst \* 32u/);
+  assert.match(app, /shoreSim\.drawDroplets\(pass, geoNow\)/);
+  assert.equal(app.includes('drawFluid'), false);
+  assert.equal(app.includes('encodeSSFR'), false);
+  assert.equal(shader.includes('fn foldShore'), false);
+  assert.match(shader, /clamp\(sh\.eta, ySurf - 0\.16, ySurf \+ 0\.16\)/);
+  assert.equal(shader.includes('(1.0 - smoothstep(0.55, 0.88, fOwn))'), false);
+});
+
 test('the overturn is spray on the one mesh, not a second surface', () => {
   assert.match(shader, /@vertex fn vsShore/);
   assert.match(shader, /@vertex fn vsBreaker/);
   assert.match(shader, /kind == 0u/);
   assert.equal(app.includes("entryPoint: 'vsShore'"), false);
   assert.equal(app.includes("entryPoint: 'vsBreaker'"), false);
+  assert.equal(shader.includes('fn foldShore'), false);
+  assert.equal(app.includes('drawFluid'), false);
+  assert.match(shader, /dxz \+= cw\.dispXZ \* cw\.weight \* geom/);
 });

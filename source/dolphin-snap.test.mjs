@@ -25,6 +25,7 @@ check('leap stays on wwBreachBallistic', fish.includes('wwBreachBallistic(st, dt
 check('contact is offset by the surface', fish.includes('y: y - surf') && fish.includes('y = st.y + surf'));
 check('species spin uses the fin channel', fish.includes('turns * 6.2832 / airT'));
 check('shader rolls skin 95', fish.includes('spId == 95') && fish.includes('sin(in.i2.w)'));
+check('cetacean pectorals are not clear film', fish.includes('sp.flukeH ? 0.35 : 1') && fish.includes('in.uv.x > 1.5 && sp != 95'));
 check('the folded particle sheet is gone', app.includes('drawFluid') === false && shaders.includes('foldShore') === false);
 check('no second water sheet', app.includes('encodeSSFR') === false);
 check('stable shore still draws spray', app.includes('shoreSim.drawSpray(pass, geoNow)'));
