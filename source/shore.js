@@ -662,28 +662,19 @@ fn g2pAdvect(@builtin(global_invocation_id) id: vec3<u32>) {
   // shoal, leaves the surface on a short throw and then falls. In the air it is
   // not pulled back into the grid, so the lip can pitch and crash.
   let bi0 = bedInfo(p.x, p.z);
-  // The spectrum is evaluated for the crest skin and for a particle already in
-  // the air. The body of the volume keeps the FLIP mix and does not retap it.
-  let rising = vf0.y > 1.5 || vf0.y < -0.9;
-  let inBrk = bi0.y > 0.6 && bi0.y < 13.5 && p.y > bi0.x + 0.08;
-  var ballistic = rising;
-  if (rising || inBrk) {
-    let ow0 = openWaveAt(p.x, p.z, p.y, bi0.x, bi0.y, bi0.z);
-    let airborne = p.y > ow0.x + 0.08 && p.y > bi0.x + 0.22;
-    ballistic = airborne || rising;
-    if (ballistic) {
-      vel.y -= 9.81 * U.dt;
-    } else {
-      vel = mix(vPic, vel + vDel, flipRatio);
-    }
-    let brk = smoothstep(1.2, 3.2, bi0.y) * smoothstep(12.0, 6.5, bi0.y);
-    let skin = smoothstep(-0.04, 0.28, p.y - (ow0.x - 0.20));
-    if (!ballistic && brk * skin > 0.15 && ow0.w > 0.15 && vel.y < 1.2) {
-      vel.y = 3.6;
-      vel.z = min(vel.z, -3.1);
-    }
+  let ow0 = openWaveAt(p.x, p.z, p.y, bi0.x, bi0.y, bi0.z);
+  let airborne = p.y > ow0.x + 0.08 && p.y > bi0.x + 0.22;
+  let ballistic = airborne || vf0.y > 1.5 || vf0.y < -0.9;
+  if (ballistic) {
+    vel.y -= 9.81 * U.dt;
   } else {
     vel = mix(vPic, vel + vDel, flipRatio);
+  }
+  let brk = smoothstep(1.2, 3.2, bi0.y) * smoothstep(12.0, 6.5, bi0.y);
+  let skin = smoothstep(-0.04, 0.28, p.y - (ow0.x - 0.20));
+  if (!ballistic && brk * skin > 0.15 && ow0.w > 0.15 && vel.y < 1.2) {
+    vel.y = 3.6;
+    vel.z = min(vel.z, -3.1);
   }
   if (p.y > U.y0 + U.ly - 0.22) { vel.y = min(vel.y, 0.0); }
   vel = clamp(vel, vec3<f32>(-5.5, -4.5, -5.5), vec3<f32>(5.5, 4.6, 5.5));
@@ -1757,8 +1748,8 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
 
   function encodeStep(enc, time, dt, cam) {
     if (cam) syncCamera(cam.x, cam.y, cam.z, cam.fx, cam.fz, false);
-    // Reach tops out near 85 m. Farther than that the eye is inland and the
-    // coast in view is the heightfield, so the particle solve waits.
+    // Reach tops out near 85 m. Looking at the shore keeps the particle solve
+    // live. Farther inland the coast in view is the heightfield, so it waits.
     const dCam = cam ? Math.hypot(cam.x - curAnchor.x, cam.z - curAnchor.z) : 0;
     const farInland = !!(cam && dCam > 110 && !needsReseed && !needsRemap && !needsClearWet);
     if (preset.particles === 0 || farInland) {

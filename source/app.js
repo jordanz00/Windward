@@ -4268,7 +4268,7 @@ async function main() {
           pass.setPipeline(pipes.water);
           pass.setVertexBuffer(0, waterVB); pass.setIndexBuffer(waterIB, 'uint32');
           pass.drawIndexed(water.idx.length);
-          // The FLIP volume moves this one mesh. Splash spheres are not drawn.
+          // The FLIP column moves this one mesh. Splash spheres stay off.
         }
         // One mesh only: the heightfield above. fsFluidShade is not drawn.
         pass.setBindGroup(1, bgAir);

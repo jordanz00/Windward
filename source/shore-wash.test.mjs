@@ -48,11 +48,17 @@ test('splash spheres are off; the fluid stays on the one mesh', () => {
   assert.equal(shore.includes('cPipes.stepSprays'), false);
   assert.equal(shore.includes('cPipes.seedSprays'), false);
   assert.match(shore, /vel\.y = 3\.6/);
+  // Inland pause stays; crest skin still retaps openWaveAt for every particle.
   assert.match(shore, /dCam > 110/);
+  assert.match(shore, /let ow0 = openWaveAt\(p\.x, p\.z, p\.y, bi0\.x, bi0\.y, bi0\.z\);/);
+  assert.equal(shore.includes('The body of the volume keeps the FLIP mix and does not retap it'), false);
   assert.equal(app.includes('drawFluid'), false);
   assert.equal(app.includes('encodeSSFR'), false);
   assert.equal(shader.includes('fn foldShore'), false);
   assert.match(shader, /clamp\(sh\.eta, ySurf - 0\.28, ySurf \+ 0\.28\)/);
+  assert.match(shader, /ySurf = mix\(ySurf, eta, meet\);/);
+  assert.match(shader, /o\.wash = wash;/);
+  assert.match(shader, /let pN = normalize\(vec3<f32>\(-in\.nrm\.x, 1\.0, -in\.nrm\.z\)\);/);
   assert.match(shader, /let crestLift = front/);
   assert.equal(shader.includes('(1.0 - smoothstep(0.55, 0.88, fOwn))'), false);
 });

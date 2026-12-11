@@ -3166,26 +3166,39 @@ fn spectralSurf(xz: vec2<f32>, coast: vec4<f32>, depth: f32) -> vec3<f32> {
   let depth = max(-coast.x, 0.05);
   let disp = spectralSurf(xz, coast, depth);
   let fOwn = fluidZoneOwn(xz);
-  // One mesh. The column eases this vertex by a few centimetres. It does not
-  // stamp a second surface, and a coarse cell stays on the wave so the grid
-  // does not become a hard edge. The lip itself is the free droplets.
+  // One mesh. Open sea is spectralSurf. Inside the camera's shore volume the
+  // FLIP column drives the same vertices: crash, wash, run-up, backwash.
+  // An empty column stays on the heightfield. The step is clamped to 0.28 m
+  // so the triangles do not fold. A coarse cell fades back to the wave.
+  // Splash spheres stay off; the continuous volume is the visible fluid.
   var ySurf = disp.y;
   var push = vec2<f32>(0.0);
+  var pSlope = vec2<f32>(0.0);
+  var wash = 0.0;
   if (fOwn > 0.02) {
     let sh = shoreFetch(xz);
-    let has = smoothstep(0.03, 0.12, sh.h);
+    let has = smoothstep(0.025, 0.10, sh.h);
     let cell = seaCell(length(xz - F.camPos.xz));
-    let fine = 1.0 - smoothstep(0.55, 1.7, cell);
-    let meet = smoothstep(0.04, 0.7, fOwn) * sh.inside * has * fine;
+    let fine = 1.0 - smoothstep(0.65, 2.1, cell);
+    let meet = smoothstep(0.04, 0.62, fOwn) * sh.inside * has * fine;
     let eta = clamp(sh.eta, ySurf - 0.28, ySurf + 0.28);
-    ySurf = mix(ySurf, eta, meet * 0.85);
-    push = sh.vel * meet * 0.06;
+    ySurf = mix(ySurf, eta, meet);
+    push = sh.vel * meet * 0.08;
     let pLen = length(push);
-    if (pLen > 0.14) { push *= 0.14 / pLen; }
+    if (pLen > 0.16) { push *= 0.16 / pLen; }
+    if (meet > 0.08) {
+      let e = max(SH.dx, 0.45);
+      let hx = shoreFetch(xz + vec2<f32>(e, 0.0)).eta;
+      let hz = shoreFetch(xz + vec2<f32>(0.0, e)).eta;
+      pSlope = vec2<f32>(hx - sh.eta, hz - sh.eta) / e;
+      let sLen = length(pSlope);
+      if (sLen > 0.55) { pSlope *= 0.55 / sLen; }
+    }
+    wash = meet;
   }
-  // Shin-deep water lies down outside the solver. Inside it, the column is
-  // the wash, so it is not flattened into a hard edge on the sand.
-  let lay = smoothstep(1.8, 0.12, depth) * smoothstep(7.0, 1.0, coast.z) * (1.0 - fOwn * 0.85);
+  // Shin-deep water lies down outside the particle sheet. The sheet itself
+  // is the wash, so it is not flattened back into the sand.
+  let lay = smoothstep(1.8, 0.12, depth) * smoothstep(7.0, 1.0, coast.z) * (1.0 - wash);
   ySurf = mix(ySurf, ySurf * 0.6, lay);
   let flat = 1.0 - lay * 0.7;
   var o: WaterV;
@@ -3193,8 +3206,8 @@ fn spectralSurf(xz: vec2<f32>, coast: vec4<f32>, depth: f32) -> vec3<f32> {
   o.xz0 = xz;
   o.sheet = 0.0;
   o.live = 1.0 - fOwn;
-  o.nrm = vec3<f32>(0.0);
-  o.wash = 0.0;
+  o.nrm = vec3<f32>(pSlope.x, 0.0, pSlope.y);
+  o.wash = wash;
   o.clip = F.viewProj * vec4<f32>(o.world, 1.0);
   return o;
 }
@@ -3814,7 +3827,11 @@ fn hidden(clip: vec4<f32>) -> bool {
   let fOwn = fluidZoneOwn(in.xz0);
   // No hard ownership discard — alpha feathers FFT under FLIP so geometry never pops out.
   let gnd = sampleField(in.world.xz).x;
-  if (gnd > 0.08 || gnd > in.world.y + 0.18) { discard; }
+  // Dry land stays hidden. A particle sheet that has climbed the sand (wash)
+  // is still this mesh, so it is not thrown away for standing above 8 cm.
+  let buried = gnd > in.world.y + 0.18;
+  let dry = gnd > 0.08 && in.wash < 0.2;
+  if (buried || dry) { discard; }
 
   let coast = sampleCoast(in.xz0);
   let scale = coast.y;
@@ -3854,6 +3871,10 @@ fn hidden(clip: vec4<f32>) -> bool {
 
   let slopeVar = dot(slopeChop + slopeGlint, slopeChop + slopeGlint);
   var N = normalize(vec3<f32>(-slopeTot.x, 1.0, -slopeTot.y));
+  if (in.wash > 0.02) {
+    let pN = normalize(vec3<f32>(-in.nrm.x, 1.0, -in.nrm.z));
+    N = normalize(mix(N, pN, in.wash * 0.8));
+  }
   let nearShoreKeep = 1.0 - 0.45 * smoothstep(2.8, 0.4, depthW) * band.x;
   N = normalize(vec3<f32>(
     N.x * (1.0 - band.z * 0.52 * nearShoreKeep),
