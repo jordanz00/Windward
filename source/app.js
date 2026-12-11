@@ -4268,25 +4268,21 @@ async function main() {
           pass.setPipeline(pipes.water);
           pass.setVertexBuffer(0, waterVB); pass.setIndexBuffer(waterIB, 'uint32');
           pass.drawIndexed(water.idx.length);
-          // Free FLIP droplets and spray, on this mesh. Not a second water surface.
-          if (immersion < 0.82 && !NO.shoresim) {
-            shoreSim.drawDroplets(pass, geoNow);
-            shoreSim.drawSpray(pass, geoNow);
-          }
+          // The FLIP volume moves this one mesh. Splash spheres are not drawn.
         }
         // One mesh only: the heightfield above. fsFluidShade is not drawn.
         pass.setBindGroup(1, bgAir);
         if (bugDraws.length) drawMeshes(pass, needPipe('bug'), geoNow, bugVB, bugIB, bugInstB, bugDraws);
         if (!under && pipes.drops && !NO.drops) {
-          // Spray always, where waves break; rain and its splashes by how hard it is falling;
-          // motes by how much the damp air and the low sun have to show.
-          pass.setPipeline(pipes.drops); pass.setBindGroup(0, geoNow); pass.setBindGroup(1, bgAir);
-          pass.draw(6, 2304, 0, 60000);
+          // Rain and dust motes only. The shore splash spheres are not drawn.
           const snap = envFrameSnap || envSimHooks();
           const rain = Math.round(snap.rain * q.drops);
-          if (rain > 20) { pass.draw(6, rain, 0, 0); pass.draw(6, rain >> 2, 0, 20000); }
           const motes = Math.round(q.drops * 0.2 * Math.min(1, snap.humid + snap.mist) * (1 - snap.night));
-          if (motes > 20) pass.draw(6, motes, 0, 40000);
+          if (rain > 20 || motes > 20) {
+            pass.setPipeline(pipes.drops); pass.setBindGroup(0, geoNow); pass.setBindGroup(1, bgAir);
+            if (rain > 20) { pass.draw(6, rain, 0, 0); pass.draw(6, rain >> 2, 0, 20000); }
+            if (motes > 20) pass.draw(6, motes, 0, 40000);
+          }
         }
         pass.end();
       };
@@ -4295,23 +4291,23 @@ async function main() {
         && ((frames - READ_AT) % READ_STRIDE) === 0
         && (window.__pngs?.length || 0) < READ_SEQ
         && !window.__reading;
-      if (OFFSCREEN) {
-        // ?perf: every frame (FPS includes full water/shore). ?read: only capture frames —
-        // continuous offscreen+mapAsync on SwiftShader starves GPU readback.
-        // ?read: capture on/after rf once (exact == misses if readTex was null that frame).
-        if (readTex && (qstr.has('perf') || (READ && !window.__png && frames >= READ_AT) || seqHit)) {
-          drawSwap(readViews[0], readViews[1], true);
-        }
-      } else {
-        drawSwap(context.getCurrentTexture().createView(), swapDepthView, true);
-      }
       let doRead = false;
-      if (READ && readTex && lazySettled() && !window.__reading && ((READ_SEQ && seqHit) || (!READ_SEQ && !window.__png && frames >= READ_AT))) {
+      if (READ && readTex && pipes.water && lazySettled() && !window.__reading && ((READ_SEQ && seqHit) || (!READ_SEQ && !window.__png && frames >= READ_AT))) {
         // The copy is a second submit. Putting it in this encoder stalls
         // onSubmittedWorkDone on SwiftShader, so the still never arrives.
         doRead = true;
         window.__reading = true;
         window.__stage = 'copy';
+      }
+      if (OFFSCREEN) {
+        // ?perf draws every frame. ?read draws only the frame it will copy.
+        // Rastering every frame from rf until the copy fills the SwiftShader
+        // queue, and onSubmittedWorkDone of that last submit does not return.
+        if (readTex && (qstr.has('perf') || doRead || seqHit)) {
+          drawSwap(readViews[0], readViews[1], true);
+        }
+      } else {
+        drawSwap(context.getCurrentTexture().createView(), swapDepthView, true);
       }
       // SwiftShader: concurrent timestamp/pass mapAsync with the capture buffer
       // often never resolves. Skip timing maps on the ?read capture frame only.

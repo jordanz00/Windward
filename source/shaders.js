@@ -3031,7 +3031,11 @@ fn islandShoreWave(xz: vec2<f32>, coast: vec4<f32>) -> CoastWave {
   let front = sat(smoothstep(0.05, 0.72, -s1)) * smoothstep(0.22, 0.86, c1) * shoal;
   let lean = min(0.28, a1 * 0.42) * front * smoothstep(1.1, 6.0, sDist);
   o.dispXZ -= seaN * lean;
-  let faceDrop = front * smoothstep(12.0, 1.4, sDist) * min(0.1, a1 * 0.16);
+  // The crest stands up offshore of the collapse. Both ramps are smooth,
+  // and the sideways throw above stays at or under 0.28 m.
+  let crestLift = front * smoothstep(9.0, 2.4, sDist) * smoothstep(1.0, 2.8, sDist) * min(0.24, a1 * 0.4);
+  o.eta += crestLift;
+  let faceDrop = front * smoothstep(12.0, 1.4, sDist) * min(0.12, a1 * 0.2);
   o.eta -= faceDrop * smoothstep(5.5, 0.9, sDist);
   let up = smoothstep(0.1, 0.8, swWave);
   let beach = smoothstep(0.85, -0.08, sDist) * smoothstep(-1.32, -0.18, sDist);
@@ -3042,7 +3046,7 @@ fn islandShoreWave(xz: vec2<f32>, coast: vec4<f32>) -> CoastWave {
   // A light onshore shade. A hard tilt on a coarse ring reads as a polygon edge.
   o.grad += seaN * front * min(0.16, a1 * 0.28);
   // The sheet is water. It does not add a second bright line on the sand.
-  o.crest = max(o.crest * 0.72, front * 0.35);
+  o.crest = max(o.crest * 0.72, front * 0.48);
   return o;
 }
 
@@ -3173,14 +3177,15 @@ fn spectralSurf(xz: vec2<f32>, coast: vec4<f32>, depth: f32) -> vec3<f32> {
     let cell = seaCell(length(xz - F.camPos.xz));
     let fine = 1.0 - smoothstep(0.55, 1.7, cell);
     let meet = smoothstep(0.04, 0.7, fOwn) * sh.inside * has * fine;
-    let eta = clamp(sh.eta, ySurf - 0.16, ySurf + 0.16);
-    ySurf = mix(ySurf, eta, meet * 0.72);
-    push = sh.vel * meet * 0.05;
+    let eta = clamp(sh.eta, ySurf - 0.28, ySurf + 0.28);
+    ySurf = mix(ySurf, eta, meet * 0.85);
+    push = sh.vel * meet * 0.06;
     let pLen = length(push);
-    if (pLen > 0.1) { push *= 0.1 / pLen; }
+    if (pLen > 0.14) { push *= 0.14 / pLen; }
   }
-  // Shin-deep water lies down. A steep sample there is a faceted edge on the sand.
-  let lay = smoothstep(1.8, 0.12, depth) * smoothstep(7.0, 1.0, coast.z);
+  // Shin-deep water lies down outside the solver. Inside it, the column is
+  // the wash, so it is not flattened into a hard edge on the sand.
+  let lay = smoothstep(1.8, 0.12, depth) * smoothstep(7.0, 1.0, coast.z) * (1.0 - fOwn * 0.85);
   ySurf = mix(ySurf, ySurf * 0.6, lay);
   let flat = 1.0 - lay * 0.7;
   var o: WaterV;

@@ -28,7 +28,7 @@ check('shader rolls skin 95', fish.includes('spId == 95') && fish.includes('sin(
 check('cetacean pectorals are not clear film', fish.includes('sp.flukeH ? 0.35 : 1') && fish.includes('in.uv.x > 1.5 && sp != 95'));
 check('the folded particle sheet is gone', app.includes('drawFluid') === false && shaders.includes('foldShore') === false);
 check('no second water sheet', app.includes('encodeSSFR') === false);
-check('stable shore still draws spray', app.includes('shoreSim.drawSpray(pass, geoNow)'));
+check('shore splash spheres are not drawn', app.includes('shoreSim.drawSpray') === false && app.includes('shoreSim.drawDroplets') === false);
 
 const ctx = { Math, Number, console };
 vm.createContext(ctx);

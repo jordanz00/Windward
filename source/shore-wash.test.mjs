@@ -40,14 +40,20 @@ test('the second fluid sheet is not shaded', () => {
   assert.equal(app.includes("entryPoint: 'vsBreaker'"), false);
 });
 
-test('free droplets ride the one mesh', () => {
-  assert.match(shore, /@vertex fn vsBreak/);
-  assert.match(shore, /inst \* 32u/);
-  assert.match(app, /shoreSim\.drawDroplets\(pass, geoNow\)/);
+test('splash spheres are off; the fluid stays on the one mesh', () => {
+  assert.equal(app.includes('shoreSim.drawDroplets'), false);
+  assert.equal(app.includes('shoreSim.drawSpray'), false);
+  assert.equal(app.includes('pass.draw(6, 2304, 0, 60000)'), false);
+  assert.equal(shore.includes('pass.draw(6, 8192)'), false);
+  assert.equal(shore.includes('cPipes.stepSprays'), false);
+  assert.equal(shore.includes('cPipes.seedSprays'), false);
+  assert.match(shore, /vel\.y = 3\.6/);
+  assert.match(shore, /dCam > 110/);
   assert.equal(app.includes('drawFluid'), false);
   assert.equal(app.includes('encodeSSFR'), false);
   assert.equal(shader.includes('fn foldShore'), false);
-  assert.match(shader, /clamp\(sh\.eta, ySurf - 0\.16, ySurf \+ 0\.16\)/);
+  assert.match(shader, /clamp\(sh\.eta, ySurf - 0\.28, ySurf \+ 0\.28\)/);
+  assert.match(shader, /let crestLift = front/);
   assert.equal(shader.includes('(1.0 - smoothstep(0.55, 0.88, fOwn))'), false);
 });
 

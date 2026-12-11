@@ -658,17 +658,39 @@ fn g2pAdvect(@builtin(global_invocation_id) id: vec3<u32>) {
   let vPic = tr[0];
   let vDel = tr[1];
   let flipRatio = 0.78;
-  vel = mix(vPic, vel + vDel, flipRatio);
-  if (p.y > 0.98) {
-    vel.y -= (p.y - 0.98) * 16.0 * U.dt;
-    vel *= exp(-U.dt * 1.4);
+  // Wave pool. The body stays in the FLIP grid. A particle on the crest, in the
+  // shoal, leaves the surface on a short throw and then falls. In the air it is
+  // not pulled back into the grid, so the lip can pitch and crash.
+  let bi0 = bedInfo(p.x, p.z);
+  // The spectrum is evaluated for the crest skin and for a particle already in
+  // the air. The body of the volume keeps the FLIP mix and does not retap it.
+  let rising = vf0.y > 1.5 || vf0.y < -0.9;
+  let inBrk = bi0.y > 0.6 && bi0.y < 13.5 && p.y > bi0.x + 0.08;
+  var ballistic = rising;
+  if (rising || inBrk) {
+    let ow0 = openWaveAt(p.x, p.z, p.y, bi0.x, bi0.y, bi0.z);
+    let airborne = p.y > ow0.x + 0.08 && p.y > bi0.x + 0.22;
+    ballistic = airborne || rising;
+    if (ballistic) {
+      vel.y -= 9.81 * U.dt;
+    } else {
+      vel = mix(vPic, vel + vDel, flipRatio);
+    }
+    let brk = smoothstep(1.2, 3.2, bi0.y) * smoothstep(12.0, 6.5, bi0.y);
+    let skin = smoothstep(-0.04, 0.28, p.y - (ow0.x - 0.20));
+    if (!ballistic && brk * skin > 0.15 && ow0.w > 0.15 && vel.y < 1.2) {
+      vel.y = 3.6;
+      vel.z = min(vel.z, -3.1);
+    }
+  } else {
+    vel = mix(vPic, vel + vDel, flipRatio);
   }
-  vel = clamp(vel, vec3<f32>(-5.5, -4.5, -5.5), vec3<f32>(5.5, 2.8, 5.5));
+  if (p.y > U.y0 + U.ly - 0.22) { vel.y = min(vel.y, 0.0); }
+  vel = clamp(vel, vec3<f32>(-5.5, -4.5, -5.5), vec3<f32>(5.5, 4.6, 5.5));
 
   // Direct beach-slope drainage so thin swash sheets flow smoothly down sand instead of clumping
-  let bi0 = bedInfo(p.x, p.z);
   let above0 = p.y - bi0.x;
-  if (bi0.x > -0.18 && above0 < 0.24) {
+  if (bi0.x > -0.18 && above0 < 0.24 && vel.y < 2.0) {
     let bn0 = bedNormalLocal(p.x, p.z);
     let sandMask = smoothstep(-0.18, 0.05, bi0.x);
     vel.x += bn0.x * 9.81 * sandMask * U.dt;
@@ -678,7 +700,7 @@ fn g2pAdvect(@builtin(global_invocation_id) id: vec3<u32>) {
 
   let mid = p + vel * (0.5 * U.dt);
   let trMid = trilinGrid(mid.x, mid.y, mid.z);
-  let vAdv = mix(vel, trMid[0], 0.35);
+  let vAdv = select(mix(vel, trMid[0], 0.35), vel, ballistic);
   p += vAdv * U.dt;
 
   let bi = bedInfo(p.x, p.z);
@@ -1132,7 +1154,7 @@ struct SprayV {
   o.uv = c;
   o.foam = 0.0;
   let n = arrayLength(&parts);
-  let ii = inst * 32u;
+  let ii = inst * 6u;
   if (ii >= n || F.under > 0.82) {
     o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
     o.alpha = 0.0;
@@ -1142,9 +1164,11 @@ struct SprayV {
   let pf = parts[ii].posFoam;
   let vf = parts[ii].velFlag;
   let spd = length(vf.xyz);
-  let lip = pf.w > 0.34 || vf.y > 0.55 || spd > 1.8;
-  let wash = pf.y > -0.02 && pf.y < 0.38 && spd > 0.85 && pf.w > 0.12;
-  if (!(vf.w > 0.18 && (lip || wash))) {
+  let foam0 = clamp(pf.w, 0.0, 1.0);
+  // The lip is the throw and the fall. The wash is the sheet on the sand.
+  let lip = vf.y > 1.2 || vf.y < -0.9;
+  let wash = pf.y > -0.04 && pf.y < 0.22 && spd > 0.5 && foam0 > 0.25;
+  if (!(vf.w > 0.08 && pf.y > -0.08 && (lip || wash))) {
     o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
     o.alpha = 0.0;
     o.dist = 0.0;
@@ -1153,20 +1177,24 @@ struct SprayV {
   let wxz = S.origin + S.along * pf.x + S.sea * pf.z;
   let world = vec3<f32>(wxz.x, pf.y, wxz.y);
   let d = dot(world - F.camPos, F.fwd);
-  let far = smoothstep(130.0, 22.0, d);
-  if (d < 0.7 || far < 0.02) {
+  let far = smoothstep(150.0, 18.0, d);
+  if (d < 0.6 || far < 0.02) {
     o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
     o.alpha = 0.0;
     o.dist = 0.0;
     return o;
   }
-  let foam = clamp(pf.w, 0.0, 1.0);
-  let rad = min(0.04 + foam * 0.055 + spd * 0.006, d * 0.0075);
-  let wp = world + F.right * (c.x * rad) + F.upv * (c.y * rad * 0.68);
+  let foam = foam0;
+  let lod = smoothstep(55.0, 16.0, d);
+  let air = smoothstep(0.4, 1.6, abs(vf.y));
+  let rad = min(mix(0.16, 0.36, air), d * 0.035) * lod;
+  let flat = mix(0.7, 0.95, air);
+  let wp = world + F.right * (c.x * rad) + F.upv * (c.y * rad * flat);
   o.clip = F.viewProj * vec4<f32>(wp, 1.0);
-  o.alpha = (0.42 + 0.4 * foam) * far * clamp(vf.w, 0.0, 1.0);
+  o.alpha = (0.78 + 0.16 * foam) * far * lod * clamp(vf.w, 0.0, 1.0);
   o.dist = d;
-  o.foam = foam;
+  // The throwing lip stays water. White is the wash on the sand.
+  o.foam = select(foam, foam * 0.2, lip);
   return o;
 }
 
@@ -1351,6 +1379,12 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
   }
   uploadBedForAnchor(curAnchor);
 
+  // One live volume follows the camera across the coast anchors (beaches, coves,
+  // lagoon, islet; about 7.5 m apart). The box is 48 m along the shore and 24 m
+  // across it: about 7 m of beach and 17 m of surf. A short slide remaps the same
+  // particles; a long jump reseeds once. Everywhere else stays the one heightfield
+  // until the eye arrives. Droplet size fades with distance. One volume is the
+  // cost bound; a grid on every anchor at once is not.
   function findBestAnchor(camX, camY, camZ, fwdX, fwdZ) {
     const list = world.shoreAnchors;
     if (!list || !list.length) return curAnchor;
@@ -1432,7 +1466,6 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
   const cPipes = {
     seedParts: mkCP(simMod, 'seedParts', simPL),
     remapParts: mkCP(simMod, 'remapParts', simPL),
-    seedSprays: mkCP(simMod, 'seedSprays', simPL),
     clearWet: mkCP(simMod, 'clearWet', simPL),
     clearGrid: mkCP(simMod, 'clearGrid', simPL),
     p2g: mkCP(simMod, 'p2g', simPL),
@@ -1442,7 +1475,6 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     jacobiBtoA: mkCP(simMod, 'jacobiBtoA', simPL),
     projectVel: mkCP(simMod, 'projectVel', simPL),
     g2pAdvect: mkCP(simMod, 'g2pAdvect', simPL),
-    stepSprays: mkCP(simMod, 'stepSprays', simPL),
     updateWet: mkCP(simMod, 'updateWet', simPL),
     copyWet: mkCP(simMod, 'copyWet', simPL)
   };
@@ -1693,23 +1725,7 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     fuF[28] = oldSeaX; fuF[29] = oldSeaZ; fuF[30] = 0; fuF[31] = 0;
     device.queue.writeBuffer(fluidUBuf, 0, fuBuf);
 
-    const isPosDbg = debugMode === 2;
-    suF[0] = originX; suF[1] = originZ; suF[2] = lu; suF[3] = lv;
-    suF[4] = alongX; suF[5] = alongZ; suF[6] = seaX; suF[7] = seaZ;
-    suF[8] = isPosDbg ? 0.06 : preset.pRad; suF[9] = ssfrW; suF[10] = ssfrH; suF[11] = isPosDbg ? 0 : preset.blurRad;
-    device.queue.writeBuffer(splatUBuf, 0, suF);
-
-    const r1 = isPosDbg ? 0 : preset.blurRad;
-    const r2 = isPosDbg ? 0 : Math.max(3, preset.blurRad - 2);
-    bH1[0] = 1; bH1[1] = 0; bH1[2] = r1; bH1[3] = ssfrW; bH1[4] = ssfrH; bH1[5] = 2;
-    bV1[0] = 0; bV1[1] = 1; bV1[2] = r1; bV1[3] = ssfrW; bV1[4] = ssfrH; bV1[5] = 2;
-    bH2[0] = 1; bH2[1] = 0; bH2[2] = r2; bH2[3] = ssfrW; bH2[4] = ssfrH; bH2[5] = 1;
-    bV2[0] = 0; bV2[1] = 1; bV2[2] = r2; bV2[3] = ssfrW; bV2[4] = ssfrH; bV2[5] = 1;
-    device.queue.writeBuffer(blurUBufH1, 0, bH1);
-    device.queue.writeBuffer(blurUBufV1, 0, bV1);
-    device.queue.writeBuffer(blurUBufH2, 0, bH2);
-    device.queue.writeBuffer(blurUBufV2, 0, bV2);
-
+    // Splat and blur uniforms belong to the unused sphere sheet and are not uploaded.
     shF[0] = originX; shF[1] = originZ; shF[2] = dx; shF[3] = nx;
     shF[4] = alongX; shF[5] = alongZ; shF[6] = seaX; shF[7] = seaZ;
     shF[8] = time; shF[9] = dt; shF[10] = seaAmp; shF[11] = wp.spd;
@@ -1741,7 +1757,11 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
 
   function encodeStep(enc, time, dt, cam) {
     if (cam) syncCamera(cam.x, cam.y, cam.z, cam.fx, cam.fz, false);
-    if (preset.particles === 0) {
+    // Reach tops out near 85 m. Farther than that the eye is inland and the
+    // coast in view is the heightfield, so the particle solve waits.
+    const dCam = cam ? Math.hypot(cam.x - curAnchor.x, cam.z - curAnchor.z) : 0;
+    const farInland = !!(cam && dCam > 110 && !needsReseed && !needsRemap && !needsClearWet);
+    if (preset.particles === 0 || farInland) {
       writeUniforms(time, dt);
       return;
     }
@@ -1761,8 +1781,6 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     if (needsReseed) {
       cp.setPipeline(cPipes.seedParts);
       cp.dispatchWorkgroups(Math.ceil(FLUID_MAX_P / 256));
-      cp.setPipeline(cPipes.seedSprays);
-      cp.dispatchWorkgroups(Math.ceil(FLUID_MAX_SPRAY / 256));
       needsReseed = false;
     } else if (needsRemap) {
       cp.setPipeline(cPipes.remapParts);
@@ -1781,10 +1799,7 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     for (let s = 0; s < nSteps; s++) {
       runOneFlipSubstep(cp, wgCells, wgParts, gx4, gy4, gz4, pairs);
     }
-    if (preset.spray > 0) {
-      cp.setPipeline(cPipes.stepSprays);
-      cp.dispatchWorkgroups(Math.ceil(preset.spray / 256));
-    }
+    // Splash spheres are not emitted. The FLIP step above still feeds the mesh.
     cp.setPipeline(cPipes.updateWet);
     cp.dispatchWorkgroups(nx / 8, nz / 8);
     wetPing = 1 - wetPing;
@@ -1810,8 +1825,6 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     cp.setBindGroup(0, simBGs[0]);
     cp.setPipeline(cPipes.seedParts);
     cp.dispatchWorkgroups(Math.ceil(FLUID_MAX_P / 256));
-    cp.setPipeline(cPipes.seedSprays);
-    cp.dispatchWorkgroups(Math.ceil(FLUID_MAX_SPRAY / 256));
     cp.end();
     needsReseed = false;
   }
@@ -1859,22 +1872,12 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     }
   }
 
-  function drawSpray(pass, geoBG) {
-    if (preset.spray <= 0 || !ssfrBG || debugMode === 3) return;
-    pass.setPipeline(sprayPipe);
-    pass.setBindGroup(0, geoBG);
-    pass.setBindGroup(1, ssfrBG);
-    pass.draw(6, preset.spray);
+  function drawSpray() {
+    // Shore splash spheres are not drawn. The FLIP volume still moves the one mesh.
   }
 
-  // A spread of the solver, not a second sheet. 4096 quads, strided across
-  // the whole buffer. The vertex keeps only the lip, the bore, and the wash.
-  function drawDroplets(pass, geoBG) {
-    if (preset.particles <= 0 || !ssfrBG || debugMode === 3) return;
-    pass.setPipeline(breakPipe);
-    pass.setBindGroup(0, geoBG);
-    pass.setBindGroup(1, ssfrBG);
-    pass.draw(6, 4096);
+  function drawDroplets() {
+    // Crest and wash stay on the mesh. Billboard spheres are not drawn.
   }
 
   function setQuality(level) {
