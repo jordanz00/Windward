@@ -89,9 +89,10 @@ const DOLPHIN_SPEC = {
   tail: [0.52, 0.44, 0.18], dorsal: [0.30, 0.52, 0.145, 2], anal: [0.55, 0.7, 0.0, 0],
   pect: [0.22, -0.02, 0.24, 0.42], eye: [0.085, 0.028, 0.017, 0.08],
   fin: [[0.42, 0.46, 0.50], [0.22, 0.26, 0.30]],
-  flukeH: 1, role: 6, cruise: 2.35, burst: 7.2, turn: 1.45, sep: 2.6, clear: 0.55,
-  top_: 0.28, shy: 5.2, wander: 0.14, idle: 0.88, coh: 0.95, ali: 0.9, wag: 0.95,
-  scull: 0.12, prey: 0, breach: 1
+  // Cruise ~1.4 m/s, modest burst: reads as a living pod, not a chase loop.
+  flukeH: 1, role: 6, cruise: 1.42, burst: 4.9, turn: 0.92, sep: 3.2, clear: 0.55,
+  top_: 0.45, shy: 5.2, wander: 0.07, idle: 0.7, coh: 1.05, ali: 1.15, wag: 1.08,
+  scull: 0.1, prey: 0, breach: 1
 };
 function registerDolphinSpecies() {
   if (DOLPHIN_SP >= 0) return DOLPHIN_SP;
@@ -1156,7 +1157,7 @@ function FishLife(world, reef, q, stacks) {
         const rad = 310 + i * 36 + rnd() * 18;
         const pts = ring(rad, 9, 5.5, -1.35);
         const deep = pts.filter((p) => bedAt(p[0], p[2]) < -4.5);
-        if (deep.length > 3) school(dsp, 3 + ((rnd() * 3) | 0), deep[0], 3.4, deep, 0);
+        if (deep.length > 3) school(dsp, 3 + ((rnd() * 3) | 0), deep[0], 3.8, deep, 5.5);
       }
     }
   }
@@ -1193,8 +1194,8 @@ function FishLife(world, reef, q, stacks) {
       this.phase[i] = rnd() * 6.2832;
       this.amp[i] = 0.05;
       this.timer[i] = rnd() * 4;
-      // Stagger first breach so a pod does not leap in lockstep.
-      if (sp.breach) this.timer[i] = 2.5 + rnd() * 9;
+      // Rare, staggered first breach — most of the time they just cruise.
+      if (sp.breach) this.timer[i] = 18 + rnd() * 28;
       this.breach[i] = 0;
     }
   }
@@ -1225,6 +1226,7 @@ function FishLife(world, reef, q, stacks) {
 
 FishLife.prototype.update = function (dt, time, ex, ey, ez) {
   if (dt <= 0) return;
+  this._splashT = time;
   if (typeof fieldHabitatAt === 'function') {
     const s0 = this.schools[0];
     this.place = fieldHabitatAt(s0 ? s0.cx : ex, s0 ? s0.cz : ez);
@@ -1251,9 +1253,11 @@ FishLife.prototype.update = function (dt, time, ex, ey, ez) {
         if (s.wait > 0) { s.wait -= dt; s.feed = true; }
         else { s.ri = (s.ri + 1) % s.route.length; s.wait = s.linger * (0.6 + 0.8 * Math.abs(Math.sin(s.id * 12.9 + s.ri * 4.1))); }
       } else {
-        const v = sp.cruise * (s.alarm > 0 ? 1.5 : 0.8) * Math.min(1, d / 1.5 + 0.25) * dt / d;
-        mx = dx * v; my = dy * v; mz = dz * v;
-        s.moving = true;
+        // Cetaceans travel the ring slower than reef fish of the same cruise number.
+      const pace = sp.role === 6 ? 0.52 : 0.8;
+      const v = sp.cruise * (s.alarm > 0 ? 1.5 : pace) * Math.min(1, d / 1.5 + 0.25) * dt / d;
+      mx = dx * v; my = dy * v; mz = dz * v;
+      s.moving = true;
       }
     } else {
       // A slow drift about home, so a hovering school is never parked.
@@ -1304,10 +1308,63 @@ FishLife.prototype.update = function (dt, time, ex, ey, ez) {
   }
 };
 
-FishLife.prototype.splashAt = function (x, z, force, radius) {
+FishLife.prototype.splashAt = function (x, z, force, radius, delay) {
   const q = this.splashes;
-  if (q.length > 12) q.shift();
-  q.push({ x: x, z: z, s: force, r: radius });
+  while (q.length >= 24) q.shift();
+  q.push({
+    x: x, z: z, s: force, r: radius,
+    ready: (this._splashT || 0) + (delay || 0)
+  });
+};
+
+// Exit peel / exit crown / reentry impact → ripple impulses + a GPU splash slot.
+// Forces are deliberately strong: the 120 m ripple field needs a punch to read offshore.
+FishLife.prototype.emitBreachSplash = function (x, z, kind, L, vx, vz) {
+  const t = this._splashT || 0;
+  const hs = Math.hypot(vx, vz) + 1e-5;
+  const fx = vx / hs, fz = vz / hs;
+  if (!this.splashEv) {
+    this.splashEv = new Float32Array(32);
+    this.splashEvI = 0;
+  }
+  const slot = (this.splashEvI++ % 8) * 4;
+  if (kind === 'exitPeel') {
+    const f = 0.95 + L * 0.22, r = 1.45 + L * 0.4;
+    this.splashAt(x, z, f, r, 0);
+    this.splashAt(x + fx * 0.45, z + fz * 0.45, f * 0.62, r * 1.25, 0.06);
+    this.splashEv[slot] = x; this.splashEv[slot + 1] = t; this.splashEv[slot + 2] = z;
+    this.splashEv[slot + 3] = -(f * 0.95);
+    return;
+  }
+  if (kind === 'exit') {
+    const f = 1.35 + L * 0.28, r = 1.7 + L * 0.5;
+    this.splashAt(x, z, f, r, 0);
+    this.splashAt(x + fx * 0.65, z + fz * 0.65, f * 0.7, r * 1.2, 0.08);
+    this.splashAt(x, z, f * 0.48, r * 1.85, 0.18);
+    this.splashEv[slot] = x; this.splashEv[slot + 1] = t; this.splashEv[slot + 2] = z;
+    this.splashEv[slot + 3] = -f;
+    return;
+  }
+  // reentry: hard impact, rising crown, expanding rings, forward wake
+  const f = 2.05 + L * 0.42, r = 2.15 + L * 0.6;
+  this.splashAt(x, z, f, r * 0.78, 0);
+  this.splashAt(x, z, f * 0.88, r * 1.4, 0.05);
+  this.splashAt(x, z, f * 0.5, r * 2.15, 0.16);
+  this.splashAt(x + fx * 0.9, z + fz * 0.9, f * 0.38, r * 1.7, 0.3);
+  this.splashAt(x, z, f * 0.28, r * 2.6, 0.48);
+  this.splashEv[slot] = x; this.splashEv[slot + 1] = t; this.splashEv[slot + 2] = z;
+  this.splashEv[slot + 3] = f;
+};
+
+FishLife.prototype.takeSplash = function (now) {
+  const q = this.splashes;
+  if (!q || !q.length) return null;
+  let best = -1;
+  for (let i = 0; i < q.length; i++) {
+    if ((q[i].ready || 0) <= now) { best = i; break; }
+  }
+  if (best < 0) return null;
+  return q.splice(best, 1)[0];
 };
 
 FishLife.prototype.stepFish = function (i, s, sp, dt, time, level, ex, ey, ez) {
@@ -1464,13 +1521,14 @@ FishLife.prototype.stepDolphin = function (i, s, sp, dt, time, level, ex, ey, ez
     const st = { x: x, y: y - surf, z: z, vx: ux, vy: uy, vz: uz };
     const hit = wwBreachBallistic(st, dt, 9.8);
     x = st.x; y = st.y + surf; z = st.z; ux = st.vx; uy = st.vy; uz = st.vz;
-    if (hit.crossedUp) this.splashAt(x, z, 0.55 + L * 0.16, 1.2 + L * 0.4);
+    if (hit.crossedUp) this.emitBreachSplash(x, z, 'exit', L, ux, uz);
     if (hit.crossedDown || (y < surf - 0.35 && uy < 0)) {
-      this.splashAt(x, z, 0.85 + L * 0.22, 1.7 + L * 0.5);
+      this.emitBreachSplash(x, z, 'enter', L, ux, uz);
       this.breach[i] = 0;
-      this.timer[i] = 5.5 + 9 * ((sd * 11.3 + i * 0.17) % 1);
-      uy *= 0.4;
-      if (y > surf - 0.2) y = surf - 0.25;
+      // Long quiet cruise between leaps.
+      this.timer[i] = 26 + 34 * ((sd * 11.3 + i * 0.17) % 1);
+      uy *= 0.35;
+      if (y > surf - 0.35) y = surf - 0.55;
     }
     // Cap absurd hang time if the launch was too steep.
     if (y > surf + wwBreachPeak(sp.burst * 0.95, 9.8) + 0.8) uy = Math.min(uy, 0);
@@ -1478,10 +1536,10 @@ FishLife.prototype.stepDolphin = function (i, s, sp, dt, time, level, ex, ey, ez
     this.yaw[i] = Math.atan2(uz, ux);
     this.pitch[i] = Math.max(-1.15, Math.min(1.25, Math.atan2(uy, nh + 0.08)));
     this.bend[i] *= Math.exp(-dt * 3);
-    this.phase[i] = (this.phase[i] + 6.2832 * 4.2 * dt) % 6283.2;
-    this.amp[i] = 0.11;
+    this.phase[i] = (this.phase[i] + 6.2832 * 3.4 * dt) % 6283.2;
+    this.amp[i] = 0.09;
     const turns = 0.55 + sd * 1.7;
-    const airT = Math.max(0.65, 2 * (4.0 + 2.4 * sd) / 9.8);
+    const airT = Math.max(0.65, 2 * (3.6 + 2.0 * sd) / 9.8);
     const dir = sd > 0.42 ? 1 : -1;
     this.fin[i] += dir * turns * 6.2832 / airT * dt;
     this.px[i] = x; this.py[i] = y; this.pz[i] = z;
@@ -1490,19 +1548,20 @@ FishLife.prototype.stepDolphin = function (i, s, sp, dt, time, level, ex, ey, ez
   }
 
   // Underwater / climb: flock toward the pod slot, stay clear of the bed.
-  const a0 = sp.cruise * 2.4 + 0.4;
+  const a0 = sp.cruise * 1.8 + 0.25;
   let ax = 0, ay = 0, az = 0;
-  const R = s.r * (s.feed ? 0.7 : 1);
-  const w = time * (0.07 + 0.11 * sd) + sd * 40;
-  const rr = 0.35 + 0.65 * ((sd * 6.13) % 1);
+  const R = s.r * (s.feed ? 0.75 : 1);
+  // Slow slot drift — the animal eases into place instead of orbiting nervously.
+  const w = time * (0.032 + 0.05 * sd) + sd * 40;
+  const rr = 0.4 + 0.55 * ((sd * 6.13) % 1);
   let tx = s.cx + Math.sin(w + sd * 33) * R * rr;
-  let ty = s.cy + Math.sin(w * 1.2 + sd * 19) * R * 0.28 * rr;
   let tz = s.cz + Math.cos(w * 0.81 + sd * 21) * R * rr;
-  // Prefer the top of the water column while swimming.
-  ty = Math.min(ty, -0.45 - L * 0.15);
+  // Cruise depth breathes between ~0.6 m and ~1.6 m below the swell.
+  const depthWave = 0.55 + 0.45 * Math.sin(time * (0.11 + 0.04 * sd) + sd * 9);
+  let ty = Math.min(s.cy, -0.55 - L * 0.2 - depthWave);
   const dx = tx - x, dy = ty - y, dz = tz - z, dd = Math.hypot(dx, dy, dz) + 1e-5;
-  const pull = sp.coh * Math.min(dd / Math.max(R, 0.4), 2.8) * a0 / dd;
-  ax += dx * pull; ay += dy * pull; az += dz * pull;
+  const pull = sp.coh * Math.min(dd / Math.max(R, 0.5), 2.2) * a0 / dd;
+  ax += dx * pull; ay += dy * pull * 0.7; az += dz * pull;
   if (level === 0 && s.n > 1) {
     const sep = sp.sep, sep2 = sep * sep;
     for (let j = s.first; j < s.first + s.n; j++) {
@@ -1510,80 +1569,90 @@ FishLife.prototype.stepDolphin = function (i, s, sp, dt, time, level, ex, ey, ez
       const qx = x - this.px[j], qy = y - this.py[j], qz = z - this.pz[j];
       const d2 = qx * qx + qy * qy + qz * qz;
       if (d2 < sep2 && d2 > 1e-8) {
-        const d = Math.sqrt(d2), k = (1 - d / sep) * a0 * 4 / d;
-        ax += qx * k; ay += qy * k; az += qz * k;
+        const d = Math.sqrt(d2), k = (1 - d / sep) * a0 * 3.2 / d;
+        ax += qx * k; ay += qy * k * 0.5; az += qz * k;
       }
     }
-    ax += (s.ax - ux) * sp.ali * 2; az += (s.az - uz) * sp.ali * 2;
+    ax += (s.ax - ux) * sp.ali * 2.4; az += (s.az - uz) * sp.ali * 2.4;
   }
   const hs = Math.hypot(ux, uz) + 1e-5, hx = ux / hs, hz = uz / hs;
-  const wn = Math.sin(time * (0.55 + sd) + sd * 70);
+  const wn = Math.sin(time * (0.28 + 0.2 * sd) + sd * 70);
   ax += -hz * wn * sp.wander * a0; az += hx * wn * sp.wander * a0;
 
-  const bedH = fieldSample(world, x, z), bedA = fieldSample(world, x + hx * 1.4, z + hz * 1.4);
+  const bedH = fieldSample(world, x, z), bedA = fieldSample(world, x + hx * 1.6, z + hz * 1.6);
   const floor = Math.max(bedH, bedA) + sp.clear + L * 0.4;
   const surf = dolphinSurface(x, z, time);
-  if (y < floor) ay += (floor - y) * 14;
+  if (y < floor) ay += (floor - y) * 12;
   // Soft surface ceiling while swimming; climb mode may pierce it.
-  if (br !== 1 && y > surf - 0.35) ay -= (y - (surf - 0.35)) * 12;
+  if (br !== 1 && y > surf - 0.55) ay -= (y - (surf - 0.55)) * 10;
 
   this.timer[i] -= dt;
-  if (br === 0 && this.timer[i] < 0 && level < 2 && y > -2.6 && bedH < -4.0) {
+  // Occasional breach only when the animal is already near the surface and the bed is deep.
+  if (br === 0 && this.timer[i] < 0 && level < 2 && y > -1.8 && bedH < -4.5) {
     this.breach[i] = 1;
     br = 1;
-    this.timer[i] = 0.45 + 0.4 * sd;
-    uy = Math.max(uy, 0.8);
+    this.timer[i] = 0.55 + 0.45 * sd;
+    uy = Math.max(uy, 0.55);
   }
   if (br === 1) {
-    ay += 22;
-    const boost = sp.burst * (0.78 + 0.12 * sd);
+    ay += 14;
+    const boost = sp.burst * (0.72 + 0.14 * sd);
     ux = hx * boost; uz = hz * boost;
-    this.pitch[i] = Math.min(1.15, this.pitch[i] + 2.8 * dt);
+    this.pitch[i] = Math.min(1.05, this.pitch[i] + 1.8 * dt);
     if (y > surf - 0.05 || this.timer[i] < 0) {
       this.breach[i] = 2;
-      const launch = 4.0 + 2.4 * sd;
+      const launch = 3.6 + 2.0 * sd;
       uy = Math.max(launch, uy * 0.35 + launch * 0.65);
-      ux = hx * sp.burst * 0.72; uz = hz * sp.burst * 0.72;
-      this.splashAt(x, z, 0.6 + L * 0.16, 1.35 + L * 0.45);
+      ux = hx * sp.burst * 0.68; uz = hz * sp.burst * 0.68;
+      this.emitBreachSplash(x, z, 'exitPeel', L, ux, uz);
       this.fin[i] = 0;
       this.timer[i] = 0;
     }
   }
 
-  let want = sp.cruise * (s.moving ? 1 : sp.idle);
-  if (dd > R * 1.4) want = Math.max(want, Math.min(sp.burst * 0.55, sp.cruise * (0.7 + dd / Math.max(R, 0.4))));
-  if (br === 1) want = sp.burst * 0.9;
+  // Stroke / coast: a slow surge then a longer glide, like a real fluke cycle group.
+  const stroke = 0.5 + 0.5 * Math.sin(time * (0.55 + 0.12 * sd) + sd * 21);
+  let want = sp.cruise * (s.moving ? 0.92 : sp.idle);
+  want *= 0.62 + 0.5 * stroke;
+  if (dd > R * 1.5) want = Math.max(want, Math.min(sp.burst * 0.45, sp.cruise * (0.65 + dd / Math.max(R, 0.5))));
+  if (br === 1) want = sp.burst * 0.85;
+  if (s.feed) want *= 0.55;
   const spd = Math.hypot(ux, uy, uz) + 1e-5;
-  ax += ux / spd * (want - spd) * 2.6; az += uz / spd * (want - spd) * 2.6;
+  ax += ux / spd * (want - spd) * 1.7; az += uz / spd * (want - spd) * 1.7;
 
   ux += ax * dt; uy += ay * dt; uz += az * dt;
-  if (br !== 1) uy *= Math.exp(-dt * 1.8);
+  if (br !== 1) uy *= Math.exp(-dt * 2.2);
   const ns = Math.hypot(ux, uy, uz);
   if (ns > sp.burst) { ux *= sp.burst / ns; uy *= sp.burst / ns; uz *= sp.burst / ns; }
   x += ux * dt; y += uy * dt; z += uz * dt;
   const bedN = fieldSample(world, x, z);
   const surfN = dolphinSurface(x, z, time);
   if (y < bedN + sp.clear * 0.7) { y = bedN + sp.clear * 0.7; if (uy < 0) uy = 0; }
-  if (br === 0 && y > surfN - 0.12) { y = surfN - 0.12; if (uy > 0) uy = 0; }
+  if (br === 0 && y > surfN - 0.22) { y = surfN - 0.22; if (uy > 0) uy = 0; }
 
   this.px[i] = x; this.py[i] = y; this.pz[i] = z;
   this.vx[i] = ux; this.vy[i] = uy; this.vz[i] = uz;
   const nh = Math.hypot(ux, uz);
   let yawT = this.yaw[i];
-  if (nh > sp.cruise * 0.25) yawT = Math.atan2(uz, ux);
+  if (nh > sp.cruise * 0.2) yawT = Math.atan2(uz, ux);
   let turn = wwWrapAngle(yawT - this.yaw[i]);
   const lim = sp.turn * dt;
-  const stepA = Math.max(-lim, Math.min(lim, turn * Math.min(1, dt * 6)));
+  const stepA = Math.max(-lim, Math.min(lim, turn * Math.min(1, dt * 4.2)));
   this.yaw[i] += stepA;
-  const k5 = Math.min(1, dt * 5);
-  this.bend[i] += (Math.max(-0.45, Math.min(0.45, stepA / dt * 0.12)) - this.bend[i]) * k5;
-  let pitchT = Math.max(-0.55, Math.min(0.85, Math.atan2(uy, nh + 0.15)));
-  if (br === 1) pitchT = Math.max(pitchT, 0.75);
-  this.pitch[i] += (pitchT - this.pitch[i]) * Math.min(1, dt * 4.5);
-  const beat = Math.max(1.2, Math.min(9, ns / (0.55 * L)));
+  const k5 = Math.min(1, dt * 3.5);
+  // Bank into the turn; ease pitch toward the path.
+  this.bend[i] += (Math.max(-0.38, Math.min(0.38, stepA / Math.max(dt, 1e-4) * 0.16)) - this.bend[i]) * k5;
+  let pitchT = Math.max(-0.4, Math.min(0.55, Math.atan2(uy, nh + 0.2)));
+  if (br === 1) pitchT = Math.max(pitchT, 0.65);
+  this.pitch[i] += (pitchT - this.pitch[i]) * Math.min(1, dt * 2.8);
+  // Fluke ~0.7–1.4 Hz at cruise; stronger during the stroke, quieter on the coast.
+  const beat = Math.max(0.55, Math.min(2.8, ns / (1.05 * L)));
   this.phase[i] = (this.phase[i] + 6.2832 * beat * dt) % 6283.2;
-  this.amp[i] += ((0.045 + 0.07 * Math.min(1, ns / (sp.cruise * 1.3))) * sp.wag - this.amp[i]) * Math.min(1, dt * 6);
-  this.fin[i] *= Math.exp(-dt * 3.5);
+  const ampT = (0.03 + 0.09 * stroke * Math.min(1, ns / (sp.cruise * 1.15))) * sp.wag;
+  this.amp[i] += (ampT - this.amp[i]) * Math.min(1, dt * 4);
+  // Ease long-axis roll back upright after a leap; slight bank while turning.
+  const bank = Math.max(-0.22, Math.min(0.22, stepA / Math.max(dt, 1e-4) * 0.08));
+  this.fin[i] = this.fin[i] * Math.exp(-dt * 2.4) + bank * (1 - Math.exp(-dt * 2.4));
 };
 
 function dolphinSurface(x, z, time) {

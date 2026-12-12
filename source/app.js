@@ -1579,6 +1579,13 @@ function goDolphins() {
   present.y = present.pitch = present.roll = 0;
   if (typeof snapCamFeel === 'function') snapCamFeel();
   if (typeof env !== 'undefined' && env) { env.expoSmooth = null; env.jump = 1; }
+  // Keep the touch-ripple domain on the pod so exit / reentry rings land in view.
+  {
+    const half = simDomain * 0.5;
+    simOx = x - half;
+    simOz = z - half;
+    ripClear = 1;
+  }
   showCaption({ title: 'Spinner dolphins', line: 'The pod, where it is now. They leap and come back down.' });
 }
 function goSpot(i) {
@@ -2881,9 +2888,9 @@ async function main() {
       return;
     }
     mark('wgsl');
-    const uf = new Float32Array(300);
-    const ur = new Float32Array(300);
-    const un = new Float32Array(300);
+    const uf = new Float32Array(332);
+    const ur = new Float32Array(332);
+    const un = new Float32Array(332);
     for (let i = 0; i < 8; i++) {
       const w = WAVES[i];
       const L = Math.hypot(w[0], w[1]) || 1;
@@ -2892,9 +2899,9 @@ async function main() {
     }
     ur.set(uf);
 
-    const ubuf = device.createBuffer({ size: 1200, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    const rbuf = device.createBuffer({ size: 1200, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    const nbuf = device.createBuffer({ size: 1200, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const ubuf = device.createBuffer({ size: 1328, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const rbuf = device.createBuffer({ size: 1328, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const nbuf = device.createBuffer({ size: 1328, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
     const htex = device.createTexture({
       size: [q.hres, q.hres],
@@ -3948,6 +3955,12 @@ async function main() {
       const grassEnd = stream.enabled ? (340 + Math.max(0, camY - 4) * 3.4) : 0;
       uf[264] = grassEnd;
       if (stream.body) stream.body(uf, camX, camY, camZ, performance.now() * 0.001);
+      // Breach splash slots sit after the body trail (float 300 = Frame.splash[0]).
+      {
+        const ev = fishLife && fishLife.splashEv;
+        if (ev) uf.set(ev, 300);
+        else uf.fill(0, 300, 332);
+      }
       if (!NO.grass) growLawn(camX, camZ);
       // Skip planar-reflection pass only once fully submerged (Snell does not sample it).
       // Keep it alive through the waterline band so reflections do not hard-cut mid-cross.
@@ -4091,11 +4104,32 @@ async function main() {
       }
 
       // Dolphin breach / reentry contact → same water disturbance path as a touch splat.
+      // Keep the ripple domain on the contact so an offshore leap is not lost at the origin.
+      // When a multi-phase splash is queued, take the strongest ready impulse this frame.
       if (!pendingSplat && fishLife.splashes && fishLife.splashes.length && !wp.paused) {
-        pendingSplat = fishLife.splashes.shift();
+        if (typeof fishLife.takeSplash === 'function') {
+          pendingSplat = fishLife.takeSplash(time);
+          // Merge a second ready impulse into a wider/stronger ring when both are due.
+          const more = fishLife.takeSplash(time);
+          if (pendingSplat && more) {
+            pendingSplat.s = Math.max(pendingSplat.s, more.s) * 1.12;
+            pendingSplat.r = Math.max(pendingSplat.r, more.r) * 1.08;
+            pendingSplat.x = (pendingSplat.x + more.x) * 0.5;
+            pendingSplat.z = (pendingSplat.z + more.z) * 0.5;
+          }
+        } else {
+          pendingSplat = fishLife.splashes.shift();
+        }
       }
       if (pendingSplat && !wp.paused) {
-        simU[0] = pendingSplat.x; simU[1] = pendingSplat.z; simU[2] = pendingSplat.s; simU[3] = pendingSplat.r;
+        const half = simDomain * 0.5;
+        const sx = pendingSplat.x, sz = pendingSplat.z;
+        if (Math.abs(sx - (simOx + half)) > half * 0.85 || Math.abs(sz - (simOz + half)) > half * 0.85) {
+          simOx = sx - half;
+          simOz = sz - half;
+          ripClear = 1;
+        }
+        simU[0] = sx; simU[1] = sz; simU[2] = pendingSplat.s; simU[3] = pendingSplat.r;
         pendingSplat = null;
       } else simU[2] = 0;
       simU[4] = Math.min(0.4, 0.16 * wp.ripSpd * wp.sim);
@@ -4274,14 +4308,17 @@ async function main() {
         pass.setBindGroup(1, bgAir);
         if (bugDraws.length) drawMeshes(pass, needPipe('bug'), geoNow, bugVB, bugIB, bugInstB, bugDraws);
         if (!under && pipes.drops && !NO.drops) {
-          // Rain and dust motes only. The shore splash spheres are not drawn.
+          // Rain and dust motes only for weather. Shore splash spheres stay off.
+          // Dolphin breach crowns use instance band 90000 (not the shore sphere draw).
           const snap = envFrameSnap || envSimHooks();
           const rain = Math.round(snap.rain * q.drops);
           const motes = Math.round(q.drops * 0.2 * Math.min(1, snap.humid + snap.mist) * (1 - snap.night));
-          if (rain > 20 || motes > 20) {
+          const breach = !!(fishLife && fishLife.splashEv);
+          if (rain > 20 || motes > 20 || breach) {
             pass.setPipeline(pipes.drops); pass.setBindGroup(0, geoNow); pass.setBindGroup(1, bgAir);
             if (rain > 20) { pass.draw(6, rain, 0, 0); pass.draw(6, rain >> 2, 0, 20000); }
             if (motes > 20) pass.draw(6, motes, 0, 40000);
+            if (breach) pass.draw(6, 384, 0, 90000);
           }
         }
         pass.end();

@@ -20,6 +20,7 @@ check('digit 9 calls the snap', app.includes("e.code === 'Digit9'") && app.inclu
 const fn = app.slice(app.indexOf('function goDolphins'), app.indexOf('function goSpot'));
 check('snap is one frame', fn.includes('trip = null') && fn.includes('snapCamFeel()') && !fn.includes('goPlace') && !fn.includes('animate'));
 check('scenic fly only with spacecam', fn.includes("setFlyMode(qstr.has('spacecam'))"));
+check('snap recenters the ripple domain', fn.includes('simOx = x - half') && fn.includes('ripClear = 1'));
 check('pod is schooled', fish.includes('school(dsp,') || fish.includes('school(dolphinSp,'));
 check('leap stays on wwBreachBallistic', fish.includes('wwBreachBallistic(st, dt, 9.8)'));
 check('contact is offset by the surface', fish.includes('y: y - surf') && fish.includes('y = st.y + surf'));
@@ -29,6 +30,15 @@ check('cetacean pectorals are not clear film', fish.includes('sp.flukeH ? 0.35 :
 check('the folded particle sheet is gone', app.includes('drawFluid') === false && shaders.includes('foldShore') === false);
 check('no second water sheet', app.includes('encodeSSFR') === false);
 check('shore splash spheres are not drawn', app.includes('shoreSim.drawSpray') === false && app.includes('shoreSim.drawDroplets') === false);
+check('exit and reentry emit multi-phase splash', fish.includes("emitBreachSplash(x, z, 'exit'") && fish.includes("emitBreachSplash(x, z, 'enter'"));
+check('launch peels with exitPeel', fish.includes("emitBreachSplash(x, z, 'exitPeel'"));
+check('splash slots feed the drops pass', shaders.includes('DROP_BREACH') && shaders.includes('F.splash[slot]') && app.includes('pass.draw(6, 384, 0, 90000)'));
+check('ripple domain follows a splash', app.includes('simOx = sx - half') && app.includes('takeSplash'));
+check('shore sphere instance band stays off', !app.includes('pass.draw(6, 2304, 0, 60000)'));
+check('cruise is slower than the first pod', /cruise:\s*1\.4[0-9]/.test(fish));
+check('first breach waits longer', fish.includes('18 + rnd() * 28'));
+check('reentry cooldown is long', fish.includes('26 + 34 *'));
+check('stroke coast swim is present', fish.includes('0.62 + 0.5 * stroke'));
 
 const ctx = { Math, Number, console };
 vm.createContext(ctx);
@@ -51,6 +61,32 @@ for (let n = 0; n < 90; n++) {
   }
 }
 check('splash meets the swell, not y = 0', crossed && Math.abs(at - surf) < 0.12, 'y=' + at.toFixed(3) + ' surf=' + surf);
+
+// Multi-phase splash queue: reentry schedules delayed rings; sign encodes exit vs enter.
+{
+  const start = fish.indexOf('FishLife.prototype.emitBreachSplash = function');
+  const end = fish.indexOf('FishLife.prototype.takeSplash = function');
+  const body = fish.slice(start, end);
+  const life = { splashes: [], _splashT: 10, splashEv: null, splashEvI: 0 };
+  // eslint-disable-next-line no-new-func
+  const ctor = new Function(`
+    const FishLife = function () {};
+    ${body}
+    FishLife.prototype.splashAt = function (x, z, force, radius, delay) {
+      this.splashes.push({ x: x, z: z, s: force, r: radius, ready: (this._splashT || 0) + (delay || 0) });
+    };
+    return FishLife;
+  `);
+  const FishLife = ctor();
+  Object.setPrototypeOf(life, FishLife.prototype);
+  life.emitBreachSplash(12, -4, 'enter', 1.8, 2.5, 0.4);
+  check('reentry queues several ripple impulses', life.splashes.length >= 3, 'n=' + life.splashes.length);
+  check('reentry keeps a delayed ring', life.splashes.some((s) => s.ready > 10.1));
+  check('reentry writes a positive splash slot', life.splashEv && life.splashEv[3] > 0, 'w=' + (life.splashEv && life.splashEv[3]));
+  life.emitBreachSplash(12, -4, 'exit', 1.8, 2.5, 0.4);
+  const o = ((life.splashEvI - 1) % 8) * 4;
+  check('exit writes a negative splash slot', life.splashEv[o + 3] < 0);
+}
 
 if (failed) {
   console.error(failed + ' failed');

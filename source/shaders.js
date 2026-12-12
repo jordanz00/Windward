@@ -74,6 +74,8 @@ struct Frame {
   uwDebug: f32,
   uwPad: f32,
   body: array<vec4<f32>, 8>,
+  // Cetacean breach contacts: xyz = (x, birthTime, z), w = signed force (exit < 0, enter > 0).
+  splash: array<vec4<f32>, 8>,
 }
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var htex: texture_2d<f32>;
@@ -3284,6 +3286,7 @@ struct DropV {
 const DROP_SPLASH: u32 = 20000u;
 const DROP_MOTE: u32 = 40000u;
 const DROP_SPRAY: u32 = 60000u;
+const DROP_BREACH: u32 = 90000u;
 @vertex fn vsDrops(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> DropV {
   var corner = array<vec2<f32>, 6>(vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(-1.0, 1.0), vec2<f32>(-1.0, 1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0));
   let c = corner[vi];
@@ -3296,7 +3299,86 @@ const DROP_SPRAY: u32 = 60000u;
   var pos = vec3<f32>(0.0);
   var a = 0.0;
   var light = F.amb.rgb;
-  if (ii < DROP_SPLASH) {
+  if (ii >= DROP_BREACH) {
+    // Spinner breach splash: wide crown sheet, lofted streaks, mist — not shore spheres.
+    let idx = ii - DROP_BREACH;
+    let slot = min(idx / 48u, 7u);
+    let local = idx % 48u;
+    let b = F.splash[slot];
+    let force = abs(b.w);
+    let isEnter = b.w > 0.0;
+    let age = F.time - b.y;
+    let life = select(0.7, 1.15, isEnter);
+    let t = clamp(age / max(life, 1e-3), 0.0, 1.0);
+    let surf = sin(b.x * 0.085 + F.time * 0.82) * 0.22
+      + sin(b.z * 0.055 - F.time * 0.51 + b.x * 0.02) * 0.12;
+    var alive = force > 0.04 && age >= 0.0 && age < life && sampleField(vec2<f32>(b.x, b.z)).x < 0.2;
+    if (!alive) {
+      a = 0.0;
+      pos = F.camPos;
+      o.form = 2.0;
+      o.dist = 1.0;
+    } else if (local < 18u) {
+      // Expanding white crown / sheet on the contact swell (elongated, not a ball).
+      let ang = (f32(local) + h.x) * 0.349066 + h.y * 6.2832;
+      let radGrow = mix(0.45, select(2.4, 3.6, isEnter), pow(t, 0.5)) * (0.75 + 0.5 * force);
+      let elev = surf + select(0.05, 0.14, isEnter) * (1.0 - t) * force
+        + sin(t * 3.14159) * select(0.12, 0.34, isEnter) * (1.0 - abs(c.y) * 0.25);
+      let home = vec3<f32>(b.x + cos(ang) * radGrow, elev, b.z + sin(ang) * radGrow);
+      let d = length(home - F.camPos);
+      let along = normalize(vec3<f32>(-sin(ang), 0.0, cos(ang)));
+      let out = normalize(vec3<f32>(cos(ang), 0.15, sin(ang)));
+      let span = max(0.1 + 0.16 * (1.0 - t) * force, d * pxw * 1.1);
+      pos = home + along * c.x * span * 1.35 + out * c.y * span * 0.55 + F.upv * c.y * span * 0.35;
+      let back = pow(sat(dot(normalize(home - F.camPos), F.sunDir)), 3.5);
+      light = F.amb.rgb * 0.85 + F.sunCol * (0.35 + 1.6 * back) + vec3<f32>(0.12, 0.14, 0.15);
+      a = force * sin((1.0 - t) * 3.14159) * select(0.42, 0.72, isEnter)
+        * smoothstep(1.2, 9.0, d) * smoothstep(85.0, 12.0, d);
+      o.form = 2.0;
+      o.dist = d;
+    } else if (local < 34u) {
+      // Lofted water streaks (rain-streak form), not round shore droplets.
+      let ang = (f32(local) + h.z * 9.0) * 0.392699;
+      let throwR = mix(0.25, select(1.7, 2.8, isEnter), pow(t, 0.42)) * (0.7 + 0.6 * h.x) * force;
+      let launch = select(1.5, 3.1, isEnter) * force * (0.55 + 0.7 * h.y);
+      let rise = launch * t - 4.9 * t * t;
+      let home = vec3<f32>(
+        b.x + cos(ang) * throwR,
+        surf + max(rise, 0.0) + 0.04,
+        b.z + sin(ang) * throwR
+      );
+      let d = length(home - F.camPos);
+      let vd = normalize(vec3<f32>(cos(ang) * 0.35, max(0.4, 1.1 - t * 1.4), sin(ang) * 0.35));
+      let side = normalize(cross(vd, home - F.camPos));
+      let wid = max(0.01, d * pxw * 0.7);
+      pos = home + vd * c.y * (0.18 + 0.22 * force * (1.0 - t)) + side * c.x * wid;
+      let back = pow(sat(dot(normalize(home - F.camPos), F.sunDir)), 4.5);
+      light = F.amb.rgb * 0.65 + F.sunCol * (0.4 + 2.4 * back);
+      a = force * sat(1.0 - t * 1.02) * select(0.4, 0.7, isEnter)
+        * step(0.0, rise + 0.06) * smoothstep(1.0, 8.0, d) * smoothstep(70.0, 11.0, d);
+      o.form = 0.0;
+      o.dist = d;
+    } else {
+      // Soft mist veil that hangs a moment after the crown.
+      let ang = h.x * 6.2832 + f32(local) * 0.55;
+      let spread = mix(0.55, select(2.4, 3.8, isEnter), t) * (0.7 + 0.5 * h.y);
+      let home = vec3<f32>(
+        b.x + cos(ang) * spread,
+        surf + 0.16 + select(0.35, 0.75, isEnter) * sin(t * 3.14159) * (0.5 + 0.5 * h.z),
+        b.z + sin(ang) * spread
+      );
+      let d = length(home - F.camPos);
+      let rad = (0.18 + 0.5 * t) * (0.7 + 0.55 * force);
+      let bill = max(rad, d * pxw * 1.25);
+      pos = home + (F.right * c.x + F.upv * c.y) * bill;
+      light = F.amb.rgb * 0.95 + F.sunCol * 0.4 + vec3<f32>(0.08, 0.09, 0.1);
+      a = force * sin((1.0 - t) * 3.14159) * select(0.16, 0.28, isEnter)
+        * (rad * rad) / max(bill * bill, 1e-5)
+        * smoothstep(1.5, 11.0, d) * smoothstep(75.0, 14.0, d);
+      o.form = 2.0;
+      o.dist = d;
+    }
+  } else if (ii < DROP_SPLASH) {
     let box = vec3<f32>(22.0, 14.0, 22.0);
     let vel = vec3<f32>(F.wind.x * F.wind.z * 0.8, -(7.5 + 2.5 * h.y), F.wind.y * F.wind.z * 0.8);
     let w = (fract((h * box + vel * F.time - F.camPos) / box) - 0.5) * box + F.camPos;
@@ -3340,7 +3422,7 @@ const DROP_SPRAY: u32 = 60000u;
       * smoothstep(0.02, 0.2, dot(light, vec3<f32>(0.33)));
     o.form = 1.0;
     o.dist = d;
-  } else {
+  } else if (ii < DROP_BREACH) {
     let k = ii - DROP_SPRAY;
     let kind = k % 3u;
     let stormOpen = sat(F.mood.y) * 0.55 + sat(F.wx.x) * 0.35;
@@ -3421,7 +3503,7 @@ const DROP_SPRAY: u32 = 60000u;
     if (kind == 2u) { a *= 0.7; }
     o.form = 2.0;
   }
-  if (F.under > 0.35 && ii >= DROP_SPRAY) {
+  if (F.under > 0.35 && ii >= DROP_SPRAY && ii < DROP_BREACH) {
     let k = ii - DROP_SPRAY;
     let bubOn = select(0u, 1u, (k % 5u) == 0u);
     let cellc = floor(F.camPos.xz / 2.8) + vec2<f32>(f32(k % 28u), f32(k / 28u)) - 14.0;
