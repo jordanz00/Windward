@@ -1345,13 +1345,11 @@ FishLife.prototype.emitBreachSplash = function (x, z, kind, L, vx, vz) {
     this.splashEv[slot + 3] = -f;
     return;
   }
-  // reentry: hard impact, rising crown, expanding rings, forward wake
-  const f = 2.05 + L * 0.42, r = 2.15 + L * 0.6;
-  this.splashAt(x, z, f, r * 0.78, 0);
-  this.splashAt(x, z, f * 0.88, r * 1.4, 0.05);
-  this.splashAt(x, z, f * 0.5, r * 2.15, 0.16);
-  this.splashAt(x + fx * 0.9, z + fz * 0.9, f * 0.38, r * 1.7, 0.3);
-  this.splashAt(x, z, f * 0.28, r * 2.6, 0.48);
+  // reentry: softer than exit — a clean slip-in, not a hard slap.
+  const f = 0.72 + L * 0.16, r = 1.35 + L * 0.35;
+  this.splashAt(x, z, f, r * 0.9, 0);
+  this.splashAt(x, z, f * 0.55, r * 1.35, 0.08);
+  this.splashAt(x + fx * 0.55, z + fz * 0.55, f * 0.32, r * 1.2, 0.2);
   this.splashEv[slot] = x; this.splashEv[slot + 1] = t; this.splashEv[slot + 2] = z;
   this.splashEv[slot + 3] = f;
 };

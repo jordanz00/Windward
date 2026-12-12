@@ -80,12 +80,17 @@ check('splash meets the swell, not y = 0', crossed && Math.abs(at - surf) < 0.12
   const FishLife = ctor();
   Object.setPrototypeOf(life, FishLife.prototype);
   life.emitBreachSplash(12, -4, 'enter', 1.8, 2.5, 0.4);
-  check('reentry queues several ripple impulses', life.splashes.length >= 3, 'n=' + life.splashes.length);
-  check('reentry keeps a delayed ring', life.splashes.some((s) => s.ready > 10.1));
+  const enterN = life.splashes.length;
+  const enterF = Math.max(...life.splashes.map((s) => s.s));
+  check('reentry queues a few ripple impulses', enterN >= 2 && enterN <= 4, 'n=' + enterN);
+  check('reentry keeps a delayed ring', life.splashes.some((s) => s.ready > 10.05));
   check('reentry writes a positive splash slot', life.splashEv && life.splashEv[3] > 0, 'w=' + (life.splashEv && life.splashEv[3]));
+  life.splashes.length = 0;
   life.emitBreachSplash(12, -4, 'exit', 1.8, 2.5, 0.4);
+  const exitF = Math.max(...life.splashes.map((s) => s.s));
   const o = ((life.splashEvI - 1) % 8) * 4;
   check('exit writes a negative splash slot', life.splashEv[o + 3] < 0);
+  check('reentry is softer than exit', enterF < exitF, 'enter=' + enterF.toFixed(2) + ' exit=' + exitF.toFixed(2));
 }
 
 if (failed) {

@@ -3308,7 +3308,8 @@ const DROP_BREACH: u32 = 90000u;
     let force = abs(b.w);
     let isEnter = b.w > 0.0;
     let age = F.time - b.y;
-    let life = select(0.7, 1.15, isEnter);
+    // Exit keeps the longer, stronger sheet; reentry is shorter and quieter.
+    let life = select(0.7, 0.48, isEnter);
     let t = clamp(age / max(life, 1e-3), 0.0, 1.0);
     let surf = sin(b.x * 0.085 + F.time * 0.82) * 0.22
       + sin(b.z * 0.055 - F.time * 0.51 + b.x * 0.02) * 0.12;
@@ -3321,9 +3322,9 @@ const DROP_BREACH: u32 = 90000u;
     } else if (local < 18u) {
       // Expanding white crown / sheet on the contact swell (elongated, not a ball).
       let ang = (f32(local) + h.x) * 0.349066 + h.y * 6.2832;
-      let radGrow = mix(0.45, select(2.4, 3.6, isEnter), pow(t, 0.5)) * (0.75 + 0.5 * force);
-      let elev = surf + select(0.05, 0.14, isEnter) * (1.0 - t) * force
-        + sin(t * 3.14159) * select(0.12, 0.34, isEnter) * (1.0 - abs(c.y) * 0.25);
+      let radGrow = mix(0.45, select(2.4, 1.55, isEnter), pow(t, 0.5)) * (0.75 + 0.5 * force);
+      let elev = surf + select(0.05, 0.04, isEnter) * (1.0 - t) * force
+        + sin(t * 3.14159) * select(0.12, 0.08, isEnter) * (1.0 - abs(c.y) * 0.25);
       let home = vec3<f32>(b.x + cos(ang) * radGrow, elev, b.z + sin(ang) * radGrow);
       let d = length(home - F.camPos);
       let along = normalize(vec3<f32>(-sin(ang), 0.0, cos(ang)));
@@ -3332,15 +3333,15 @@ const DROP_BREACH: u32 = 90000u;
       pos = home + along * c.x * span * 1.35 + out * c.y * span * 0.55 + F.upv * c.y * span * 0.35;
       let back = pow(sat(dot(normalize(home - F.camPos), F.sunDir)), 3.5);
       light = F.amb.rgb * 0.85 + F.sunCol * (0.35 + 1.6 * back) + vec3<f32>(0.12, 0.14, 0.15);
-      a = force * sin((1.0 - t) * 3.14159) * select(0.42, 0.72, isEnter)
+      a = force * sin((1.0 - t) * 3.14159) * select(0.42, 0.22, isEnter)
         * smoothstep(1.2, 9.0, d) * smoothstep(85.0, 12.0, d);
       o.form = 2.0;
       o.dist = d;
     } else if (local < 34u) {
       // Lofted water streaks (rain-streak form), not round shore droplets.
       let ang = (f32(local) + h.z * 9.0) * 0.392699;
-      let throwR = mix(0.25, select(1.7, 2.8, isEnter), pow(t, 0.42)) * (0.7 + 0.6 * h.x) * force;
-      let launch = select(1.5, 3.1, isEnter) * force * (0.55 + 0.7 * h.y);
+      let throwR = mix(0.25, select(1.7, 1.05, isEnter), pow(t, 0.42)) * (0.7 + 0.6 * h.x) * force;
+      let launch = select(1.5, 1.05, isEnter) * force * (0.55 + 0.7 * h.y);
       let rise = launch * t - 4.9 * t * t;
       let home = vec3<f32>(
         b.x + cos(ang) * throwR,
@@ -3354,17 +3355,17 @@ const DROP_BREACH: u32 = 90000u;
       pos = home + vd * c.y * (0.18 + 0.22 * force * (1.0 - t)) + side * c.x * wid;
       let back = pow(sat(dot(normalize(home - F.camPos), F.sunDir)), 4.5);
       light = F.amb.rgb * 0.65 + F.sunCol * (0.4 + 2.4 * back);
-      a = force * sat(1.0 - t * 1.02) * select(0.4, 0.7, isEnter)
+      a = force * sat(1.0 - t * 1.02) * select(0.4, 0.22, isEnter)
         * step(0.0, rise + 0.06) * smoothstep(1.0, 8.0, d) * smoothstep(70.0, 11.0, d);
       o.form = 0.0;
       o.dist = d;
     } else {
       // Soft mist veil that hangs a moment after the crown.
       let ang = h.x * 6.2832 + f32(local) * 0.55;
-      let spread = mix(0.55, select(2.4, 3.8, isEnter), t) * (0.7 + 0.5 * h.y);
+      let spread = mix(0.55, select(2.4, 1.5, isEnter), t) * (0.7 + 0.5 * h.y);
       let home = vec3<f32>(
         b.x + cos(ang) * spread,
-        surf + 0.16 + select(0.35, 0.75, isEnter) * sin(t * 3.14159) * (0.5 + 0.5 * h.z),
+        surf + 0.16 + select(0.35, 0.18, isEnter) * sin(t * 3.14159) * (0.5 + 0.5 * h.z),
         b.z + sin(ang) * spread
       );
       let d = length(home - F.camPos);
@@ -3372,7 +3373,7 @@ const DROP_BREACH: u32 = 90000u;
       let bill = max(rad, d * pxw * 1.25);
       pos = home + (F.right * c.x + F.upv * c.y) * bill;
       light = F.amb.rgb * 0.95 + F.sunCol * 0.4 + vec3<f32>(0.08, 0.09, 0.1);
-      a = force * sin((1.0 - t) * 3.14159) * select(0.16, 0.28, isEnter)
+      a = force * sin((1.0 - t) * 3.14159) * select(0.16, 0.09, isEnter)
         * (rad * rad) / max(bill * bill, 1e-5)
         * smoothstep(1.5, 11.0, d) * smoothstep(75.0, 14.0, d);
       o.form = 2.0;
