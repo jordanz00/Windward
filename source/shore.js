@@ -1,14 +1,16 @@
 // Real 3D GPU FLIP/PIC Shoreline Fluid Solver + Continuous Multi-Pass SSFR Surface
-// + Fine Sea-Mist Spray + Camera-Following Whole-Island Shoreline Anchor.
-// Coupled seamlessly via universal world-space coastal phase to the whole-island surf band
-// and 3-cascade spectral open-sea ocean.
+// + Fine Sea-Mist Spray + Shoreline Anchor Remap (all beaches / coves).
+// Restores the #114-era (185f114) crashing SSFR feel with denser/finer particles than #114,
+// a longer active volume than the #116 48×24 postage stamp, and Tier-B whole-island surf
+// handoff into 3-cascade spectral open-sea ocean.
 
 const SHORE_NX = 128;
 const SHORE_NZ = 64;
-const FLUID_LU = 48.0;
-const FLUID_LV = 24.0;
-const FLUID_Y0 = -0.90;
-const FLUID_Y1 = 1.30;
+// Active FLIP volume: longer than #116's 48×24 stamp; at/above #114's 64×28 beach volume.
+const FLUID_LU = 80.0;
+const FLUID_LV = 30.0;
+const FLUID_Y0 = -0.95;
+const FLUID_Y1 = 1.45;
 const FLUID_LY = FLUID_Y1 - FLUID_Y0;
 const FLUID_MAX_P = 131072;
 const FLUID_MAX_SPRAY = 4096;
@@ -17,11 +19,12 @@ const FLUID_MAX_GY = 30;
 const FLUID_MAX_GZ = 56;
 const FLUID_MAX_CELLS = FLUID_MAX_GX * FLUID_MAX_GY * FLUID_MAX_GZ;
 
+// Denser/finer than #114 (pRad 0.21–0.30 / ≤49k). Med default shows live fluid on load.
 const FLUID_PRESETS = {
   off:  { name: 'off',  particles: 0,      spray: 0,    gx: 0,   gy: 0,  gz: 0,  iters: 0, ssfrScale: 0,    blurRad: 0, pRad: 0.104 },
-  low:  { name: 'low',  particles: 49152,  spray: 1536, gx: 80,  gy: 22, gz: 40, iters: 4, ssfrScale: 0.60, blurRad: 7, pRad: 0.118 },
-  med:  { name: 'med',  particles: 81920,  spray: 2560, gx: 104, gy: 26, gz: 48, iters: 6, ssfrScale: 0.75, blurRad: 8, pRad: 0.094 },
-  high: { name: 'high', particles: 131072, spray: 4096, gx: 120, gy: 30, gz: 56, iters: 8, ssfrScale: 0.85, blurRad: 9, pRad: 0.080 }
+  low:  { name: 'low',  particles: 49152,  spray: 2048, gx: 88,  gy: 24, gz: 44, iters: 5, ssfrScale: 0.65, blurRad: 7, pRad: 0.110 },
+  med:  { name: 'med',  particles: 81920,  spray: 3072, gx: 104, gy: 26, gz: 48, iters: 7, ssfrScale: 0.78, blurRad: 8, pRad: 0.090 },
+  high: { name: 'high', particles: 131072, spray: 4096, gx: 120, gy: 30, gz: 56, iters: 9, ssfrScale: 0.88, blurRad: 9, pRad: 0.078 }
 };
 
 function fluidSimWgsl() {
@@ -1294,8 +1297,8 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
   let curAnchor = anchor || { x: -193, z: 0, fx: -1, fz: 0, exp: 1.0, h: 0 };
   let seaX = curAnchor.fx, seaZ = curAnchor.fz;
   let alongX = -seaZ, alongZ = seaX;
-  let originX = curAnchor.x - alongX * (lu * 0.5) - seaX * 7.0;
-  let originZ = curAnchor.z - alongZ * (lu * 0.5) - seaZ * 7.0;
+  let originX = curAnchor.x - alongX * (lu * 0.5) - seaX * 9.0;
+  let originZ = curAnchor.z - alongZ * (lu * 0.5) - seaZ * 9.0;
   let oldOriginX = originX, oldOriginZ = originZ;
   let oldAlongX = alongX, oldAlongZ = alongZ;
   let oldSeaX = seaX, oldSeaZ = seaZ;
@@ -1316,8 +1319,9 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     curAnchor = anc;
     seaX = anc.fx; seaZ = anc.fz;
     alongX = -seaZ; alongZ = seaX;
-    originX = anc.x - alongX * (lu * 0.5) - seaX * 7.0;
-    originZ = anc.z - alongZ * (lu * 0.5) - seaZ * 7.0;
+    // ~9 m of beach inland + ~21 m of surf (matches #114 beach bias on a longer strip).
+    originX = anc.x - alongX * (lu * 0.5) - seaX * 9.0;
+    originZ = anc.z - alongZ * (lu * 0.5) - seaZ * 9.0;
 
     for (let j = 0; j < nz; j++) {
       for (let i = 0; i < nx; i++) {
@@ -1370,12 +1374,12 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
   }
   uploadBedForAnchor(curAnchor);
 
-  // One live volume follows the camera across the coast anchors (beaches, coves,
-  // lagoon, islet; about 7.5 m apart). The box is 48 m along the shore and 24 m
-  // across it: about 7 m of beach and 17 m of surf. A short slide remaps the same
-  // particles; a long jump reseeds once. Everywhere else stays the one heightfield
-  // until the eye arrives. Droplet size fades with distance. One volume is the
-  // cost bound; a grid on every anchor at once is not.
+  // One live FLIP+SSFR volume follows coast anchors (~7.5 m apart: beaches, coves,
+  // lagoon, islet). Box is 80 m along × 30 m across (~9 m beach + ~21 m surf) —
+  // larger than the #116 postage stamp, longer than #114's 64×28. Short slides
+  // remap the same fine particles (zero pop); long jumps reseed. Tier B carries
+  // breaking on every other beach until the eye remaps here. One volume is the
+  // cost bound; a dense grid on every anchor at once is not.
   function findBestAnchor(camX, camY, camZ, fwdX, fwdZ) {
     const list = world.shoreAnchors;
     if (!list || !list.length) return curAnchor;
@@ -1457,6 +1461,7 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
   const cPipes = {
     seedParts: mkCP(simMod, 'seedParts', simPL),
     remapParts: mkCP(simMod, 'remapParts', simPL),
+    seedSprays: mkCP(simMod, 'seedSprays', simPL),
     clearWet: mkCP(simMod, 'clearWet', simPL),
     clearGrid: mkCP(simMod, 'clearGrid', simPL),
     p2g: mkCP(simMod, 'p2g', simPL),
@@ -1466,6 +1471,7 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     jacobiBtoA: mkCP(simMod, 'jacobiBtoA', simPL),
     projectVel: mkCP(simMod, 'projectVel', simPL),
     g2pAdvect: mkCP(simMod, 'g2pAdvect', simPL),
+    stepSprays: mkCP(simMod, 'stepSprays', simPL),
     updateWet: mkCP(simMod, 'updateWet', simPL),
     copyWet: mkCP(simMod, 'copyWet', simPL)
   };
@@ -1677,12 +1683,13 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
       holdRemap = false;
       return;
     }
+    // Wider hysteresis than the #116 stamp so an 80 m patch slides instead of popping.
     // Enter reseed only on a large jump / reverse look; exit once settled.
     // Enter remap on a moderate slide; keep remapping until back inside the deadband.
-    if (dist > 34.0 || cosA < 0.42) holdReseed = true;
-    else if (dist < 14.0 && cosA > 0.78) holdReseed = false;
-    if (dist > 7.0) holdRemap = true;
-    else if (dist < 3.5) holdRemap = false;
+    if (dist > 42.0 || cosA < 0.42) holdReseed = true;
+    else if (dist < 18.0 && cosA > 0.78) holdReseed = false;
+    if (dist > 9.0) holdRemap = true;
+    else if (dist < 4.5) holdRemap = false;
 
     if (holdReseed) {
       uploadBedForAnchor(best);
@@ -1716,7 +1723,24 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     fuF[28] = oldSeaX; fuF[29] = oldSeaZ; fuF[30] = 0; fuF[31] = 0;
     device.queue.writeBuffer(fluidUBuf, 0, fuBuf);
 
-    // Splat and blur uniforms belong to the unused sphere sheet and are not uploaded.
+    // SSFR splat + dual-pass bilateral blur (#114-era particle surface).
+    const isPosDbg = debugMode === 2;
+    suF[0] = originX; suF[1] = originZ; suF[2] = lu; suF[3] = lv;
+    suF[4] = alongX; suF[5] = alongZ; suF[6] = seaX; suF[7] = seaZ;
+    suF[8] = isPosDbg ? 0.06 : preset.pRad; suF[9] = ssfrW; suF[10] = ssfrH; suF[11] = isPosDbg ? 0 : preset.blurRad;
+    device.queue.writeBuffer(splatUBuf, 0, suF);
+
+    const r1 = isPosDbg ? 0 : preset.blurRad;
+    const r2 = isPosDbg ? 0 : Math.max(3, preset.blurRad - 2);
+    bH1[0] = 1; bH1[1] = 0; bH1[2] = r1; bH1[3] = ssfrW; bH1[4] = ssfrH; bH1[5] = 2;
+    bV1[0] = 0; bV1[1] = 1; bV1[2] = r1; bV1[3] = ssfrW; bV1[4] = ssfrH; bV1[5] = 2;
+    bH2[0] = 1; bH2[1] = 0; bH2[2] = r2; bH2[3] = ssfrW; bH2[4] = ssfrH; bH2[5] = 1;
+    bV2[0] = 0; bV2[1] = 1; bV2[2] = r2; bV2[3] = ssfrW; bV2[4] = ssfrH; bV2[5] = 1;
+    device.queue.writeBuffer(blurUBufH1, 0, bH1);
+    device.queue.writeBuffer(blurUBufV1, 0, bV1);
+    device.queue.writeBuffer(blurUBufH2, 0, bH2);
+    device.queue.writeBuffer(blurUBufV2, 0, bV2);
+
     shF[0] = originX; shF[1] = originZ; shF[2] = dx; shF[3] = nx;
     shF[4] = alongX; shF[5] = alongZ; shF[6] = seaX; shF[7] = seaZ;
     shF[8] = time; shF[9] = dt; shF[10] = seaAmp; shF[11] = wp.spd;
@@ -1748,10 +1772,10 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
 
   function encodeStep(enc, time, dt, cam) {
     if (cam) syncCamera(cam.x, cam.y, cam.z, cam.fx, cam.fz, false);
-    // Reach tops out near 85 m. Looking at the shore keeps the particle solve
-    // live. Farther inland the coast in view is the heightfield, so it waits.
+    // Keep FLIP+SSFR live while the eye is near any beach. Far inland the coast
+    // in view is Tier B + FFT until remapped; pause only deep inland.
     const dCam = cam ? Math.hypot(cam.x - curAnchor.x, cam.z - curAnchor.z) : 0;
-    const farInland = !!(cam && dCam > 110 && !needsReseed && !needsRemap && !needsClearWet);
+    const farInland = !!(cam && dCam > 140 && !needsReseed && !needsRemap && !needsClearWet);
     if (preset.particles === 0 || farInland) {
       writeUniforms(time, dt);
       return;
@@ -1772,6 +1796,10 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     if (needsReseed) {
       cp.setPipeline(cPipes.seedParts);
       cp.dispatchWorkgroups(Math.ceil(FLUID_MAX_P / 256));
+      if (preset.spray > 0) {
+        cp.setPipeline(cPipes.seedSprays);
+        cp.dispatchWorkgroups(Math.ceil(FLUID_MAX_SPRAY / 256));
+      }
       needsReseed = false;
     } else if (needsRemap) {
       cp.setPipeline(cPipes.remapParts);
@@ -1790,7 +1818,10 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     for (let s = 0; s < nSteps; s++) {
       runOneFlipSubstep(cp, wgCells, wgParts, gx4, gy4, gz4, pairs);
     }
-    // Splash spheres are not emitted. The FLIP step above still feeds the mesh.
+    if (preset.spray > 0) {
+      cp.setPipeline(cPipes.stepSprays);
+      cp.dispatchWorkgroups(Math.ceil(preset.spray / 256));
+    }
     cp.setPipeline(cPipes.updateWet);
     cp.dispatchWorkgroups(nx / 8, nz / 8);
     wetPing = 1 - wetPing;
@@ -1816,6 +1847,10 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     cp.setBindGroup(0, simBGs[0]);
     cp.setPipeline(cPipes.seedParts);
     cp.dispatchWorkgroups(Math.ceil(FLUID_MAX_P / 256));
+    if (preset.spray > 0) {
+      cp.setPipeline(cPipes.seedSprays);
+      cp.dispatchWorkgroups(Math.ceil(FLUID_MAX_SPRAY / 256));
+    }
     cp.end();
     needsReseed = false;
   }
@@ -1863,12 +1898,17 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     }
   }
 
-  function drawSpray() {
-    // Shore splash spheres are not drawn. The FLIP volume still moves the one mesh.
+  function drawSpray(pass, geoBG) {
+    // #114-era fine sea-mist spray from plunging lips (not shore splash spheres).
+    if (preset.spray <= 0 || !ssfrBG || debugMode === 3) return;
+    pass.setPipeline(sprayPipe);
+    pass.setBindGroup(0, geoBG);
+    pass.setBindGroup(1, ssfrBG);
+    pass.draw(6, preset.spray);
   }
 
   function drawDroplets() {
-    // Crest and wash stay on the mesh. Billboard spheres are not drawn.
+    // Crest overturn is SSFR + spray. Billboard droplet spheres stay off.
   }
 
   function setQuality(level) {

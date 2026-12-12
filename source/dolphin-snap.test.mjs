@@ -28,8 +28,8 @@ check('species spin uses the fin channel', fish.includes('turns * 6.2832 / airT'
 check('shader rolls skin 95', fish.includes('spId == 95') && fish.includes('sin(in.i2.w)'));
 check('cetacean pectorals are not clear film', fish.includes('sp.flukeH ? 0.35 : 1') && fish.includes('in.uv.x > 1.5 && sp != 95'));
 check('the folded particle sheet is gone', app.includes('drawFluid') === false && shaders.includes('foldShore') === false);
-check('no second water sheet', app.includes('encodeSSFR') === false);
-check('shore splash spheres are not drawn', app.includes('shoreSim.drawSpray') === false && app.includes('shoreSim.drawDroplets') === false);
+check('SSFR encode is restored', app.includes('encodeSSFR') === true);
+check('fine spray draws; droplet spheres stay off', app.includes('shoreSim.drawSpray') === true && app.includes('shoreSim.drawDroplets') === false);
 check('exit and reentry emit multi-phase splash', fish.includes("emitBreachSplash(x, z, 'exit'") && fish.includes("emitBreachSplash(x, z, 'enter'"));
 check('launch peels with exitPeel', fish.includes("emitBreachSplash(x, z, 'exitPeel'"));
 check('splash slots feed the drops pass', shaders.includes('DROP_BREACH') && shaders.includes('F.splash[slot]') && app.includes('pass.draw(6, 384, 0, 90000)'));

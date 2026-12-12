@@ -3031,24 +3031,26 @@ fn islandShoreWave(xz: vec2<f32>, coast: vec4<f32>) -> CoastWave {
   // A thin sheet then runs up and drains back. The throw stays under 0.28 m
   // so the triangles do not fold. The lip that would overturn is spray.
   let front = sat(smoothstep(0.05, 0.72, -s1)) * smoothstep(0.22, 0.86, c1) * shoal;
-  let lean = min(0.28, a1 * 0.42) * front * smoothstep(1.1, 6.0, sDist);
+  let lean = min(0.32, a1 * 0.48) * front * smoothstep(1.1, 6.0, sDist);
   o.dispXZ -= seaN * lean;
-  // The crest stands up offshore of the collapse. Both ramps are smooth,
-  // and the sideways throw above stays at or under 0.28 m.
-  let crestLift = front * smoothstep(9.0, 2.4, sDist) * smoothstep(1.0, 2.8, sDist) * min(0.24, a1 * 0.4);
+  // Whole-island Tier B: stronger crest pitch / bore so every beach reads as
+  // crashing when the camera FLIP+SSFR patch is elsewhere. Open sea (sDist>=26)
+  // still returns zero above. Throw stays under 0.32 m for mesh stability.
+  let crestLift = front * smoothstep(9.0, 2.4, sDist) * smoothstep(1.0, 2.8, sDist) * min(0.30, a1 * 0.48);
   o.eta += crestLift;
-  let faceDrop = front * smoothstep(12.0, 1.4, sDist) * min(0.12, a1 * 0.2);
+  let faceDrop = front * smoothstep(12.0, 1.4, sDist) * min(0.14, a1 * 0.24);
   o.eta -= faceDrop * smoothstep(5.5, 0.9, sDist);
   let up = smoothstep(0.1, 0.8, swWave);
   let beach = smoothstep(0.85, -0.08, sDist) * smoothstep(-1.32, -0.18, sDist);
-  let sheetH = up * beach * min(0.16, 0.06 + a1 * 0.2) * shoreExp;
+  let sheetH = up * beach * min(0.20, 0.07 + a1 * 0.24) * shoreExp;
   let drain = (1.0 - up) * beach;
   o.eta = mix(o.eta, max(o.eta * mix(1.0, 0.18, drain) + sheetH, sheetH * (1.0 - drain * 0.55)), beach);
-  o.dispXZ += seaN * drain * 0.08;
+  o.dispXZ += seaN * drain * 0.10;
   // A light onshore shade. A hard tilt on a coarse ring reads as a polygon edge.
-  o.grad += seaN * front * min(0.16, a1 * 0.28);
+  o.grad += seaN * front * min(0.20, a1 * 0.34);
   // The sheet is water. It does not add a second bright line on the sand.
-  o.crest = max(o.crest * 0.72, front * 0.48);
+  o.crest = max(o.crest * 0.78, front * 0.58);
+  o.bore = max(o.bore, front * 0.35 * smoothstep(10.0, 2.5, sDist));
   return o;
 }
 
@@ -3063,8 +3065,9 @@ fn fluidZoneOwn(xz: vec2<f32>) -> f32 {
   let v = dot(d, SH.sea);
   let lu = SH.nx * SH.dx;
   let lv = SH.nz * SH.dx;
-  let uIn = smoothstep(0.2, 8.5, u) * smoothstep(lu - 0.2, lu - 8.5, u);
-  let vIn = smoothstep(lv - 2.0, lv - 12.5, v) * smoothstep(-2.4, 2.8, v);
+  // Wide feathers so the 80×30 FLIP+SSFR patch remaps and meets Tier B / FFT with no pop.
+  let uIn = smoothstep(0.2, 10.0, u) * smoothstep(lu - 0.2, lu - 10.0, u);
+  let vIn = smoothstep(lv - 2.0, lv - 14.0, v) * smoothstep(-2.8, 3.2, v);
   let bed = sampleCoast(xz).x;
   let shallowIn = smoothstep(-1.45, -0.05, bed);
   return uIn * vIn * shallowIn;

@@ -1856,7 +1856,8 @@ async function main() {
     pipe('shadowGrass', groundPL, 'vsShadowGrass', null, { buffers: [vbuf(24, [[0, 0, 3], [1, 16, 2]]), oneVec4], depth: shadowZGrass });
     // The finished scene goes to the screen through the water's own two groups.
     pipe('blit', waterPL, 'vsSky', 'fsBlit', { format: format, depth: noZ });
-    // fsFluidShade stays in the shader. It is a second water sheet, so it is not compiled.
+    // #114-era SSFR composite: fine-particle shoreline fluid over the FFT/FLIP mesh.
+    pipe('fluidShade', waterPL, 'vsSky', 'fsFluidShade', { format: format, blend: over, depth: noZ });
     // Grass and air are in the opening view. Drops is the same pipeline as the wave spray
     // and the dust motes, and the first above-water frame always draws the spray batch.
     pipe('grass', geoPL, 'vsGrass', 'fsGrass', { buffers: [vbuf(24, [[0, 0, 3], [1, 16, 2]]), oneVec4], depth: sceneZ });
@@ -3143,7 +3144,12 @@ async function main() {
     let savedFluid = '';
     try { savedFluid = localStorage.getItem('ww-fluid') || ''; } catch (e) {}
     const qFluidParam = (qstr.get('fluid') || '').toLowerCase();
-    const initFluidQ = FLUID_PRESETS[qFluidParam] ? qFluidParam : (FLUID_PRESETS[savedFluid] ? savedFluid : qName);
+    // Default load must show fluid (not Surf Off). Only ?fluid=off disables; ignore stored off.
+    const initFluidQ = FLUID_PRESETS[qFluidParam]
+      ? qFluidParam
+      : (FLUID_PRESETS[savedFluid] && savedFluid !== 'off'
+        ? savedFluid
+        : (FLUID_PRESETS[qName] ? qName : 'med'));
     const qFDebugRaw = (qstr.get('fdebug') || '').toLowerCase();
     const qFDebug = qFDebugRaw === 'depth' ? 1 : (qFDebugRaw === 'pos' ? 2 : (qFDebugRaw === 'cov' ? 3 : 0));
     const shoreSim = await createShore(
@@ -4263,8 +4269,10 @@ async function main() {
       const sp = enc.beginRenderPass(scenePass);
       drawWorld(sp, bgUB, geoNow, true, mainDraws, !!under);
       sp.end();
-      // The screen-space fluid pass builds the second sheet. It is not encoded.
-      // shoreSim.encode still runs above and writes velocity, foam, and wet sand.
+      // #114 SSFR: splat fine FLIP particles → bilateral blur → fsFluidShade composite.
+      if (!under && !NO.water && !NO.shoresim) {
+        shoreSim.encodeSSFR(enc, geoNow);
+      }
       // The flash is a few frames long. March it into the sky only while it is on.
       if (bolt.now > 0.004 && bgBolt && !under && !NO.sky && needPipe('bolt')) {
         const bp = enc.beginRenderPass(boltPass);
@@ -4302,9 +4310,14 @@ async function main() {
           pass.setPipeline(pipes.water);
           pass.setVertexBuffer(0, waterVB); pass.setIndexBuffer(waterIB, 'uint32');
           pass.drawIndexed(water.idx.length);
-          // The FLIP column moves this one mesh. Splash spheres stay off.
+          // FLIP drives mesh η + SSFR particle surface (#114 feel) + fine spray.
+          if (!under && !NO.shoresim && pipes.fluidShade) {
+            pass.setPipeline(pipes.fluidShade);
+            pass.setBindGroup(0, geoNow); pass.setBindGroup(1, bgWater);
+            pass.draw(3);
+            shoreSim.drawSpray(pass, geoNow);
+          }
         }
-        // One mesh only: the heightfield above. fsFluidShade is not drawn.
         pass.setBindGroup(1, bgAir);
         if (bugDraws.length) drawMeshes(pass, needPipe('bug'), geoNow, bugVB, bugIB, bugInstB, bugDraws);
         if (!under && pipes.drops && !NO.drops) {
