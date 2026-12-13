@@ -10,15 +10,16 @@ const shader = readFileSync(join(root, 'source/shaders.js'), 'utf8');
 const app = readFileSync(join(root, 'source/app.js'), 'utf8');
 const shore = readFileSync(join(root, 'source/shore.js'), 'utf8');
 
-test('the shore wave still stops at the open sea and the shared skew', () => {
+test('the shore wave still stops at the open sea and uses a C∞ cnoidal train', () => {
   assert.match(shader, /if \(sDist >= 26\.0 \|\| sDist <= -1\.4\)/);
-  assert.match(shader, /0\.54 \* shoal/);
-  assert.match(shader, /ph1 - skew \* sin\(ph1\)/);
-  assert.match(shader, /0\.18 \* shoal/);
+  assert.match(shader, /let mCn = mix\(1\.38, 2\.62, shoal\)/);
+  assert.match(shader, /pow\(raised, mCn\)/);
+  assert.equal(shader.includes('ph1 - skew * sin(ph1)'), false);
+  assert.equal(shader.includes('0.54 * shoal'), false);
 });
 
 test('the face pitches, the sheet runs up, and the throw stays bounded', () => {
-  assert.match(shader, /min\(0\.32, a1 \* 0\.48\)/);
+  assert.match(shader, /min\(0\.22, a1 \* 0\.36\)/);
   assert.match(shader, /o\.dispXZ -= seaN \* lean/);
   assert.match(shader, /o\.dispXZ \+= seaN \* drain/);
   assert.match(shader, /sheetH/);
@@ -56,6 +57,9 @@ test('FLIP spray sim runs; domain is larger than the #116 postage stamp', () => 
   assert.match(shader, /o\.wash = wash;/);
   assert.match(shader, /let pN = normalize\(vec3<f32>\(-in\.nrm\.x, 1\.0, -in\.nrm\.z\)\);/);
   assert.match(shader, /let crestLift = front/);
+  assert.match(shore, /let mCn = mix\(1\.38, 2\.62, shoal\)/);
+  assert.match(app, /r1 < 90/);
+  assert.match(app, /0\.16/);
 });
 
 test('default fluid is not Surf Off unless ?fluid=off', () => {

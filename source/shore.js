@@ -149,8 +149,11 @@ fn openWaveAt(u: f32, v: f32, y: f32, bed: f32, sDist: f32, shoreExp: f32) -> ve
   let frq = clamp(U.frq, 0.5, 1.8);
   let D = clamp(-bed, 0.35, 6.0);
 
-  let alongMod = 0.045 * (xz.x * 0.62 + xz.y * 0.78) + 0.55 * sin(xz.x * 0.038 - xz.y * 0.031);
-  let alongMod2 = -0.055 * (xz.x * 0.78 - xz.y * 0.62) + 0.45 * cos(xz.x * 0.043 + xz.y * 0.037);
+  let alongMod = 0.42 * sin(xz.x * 0.041 - xz.y * 0.033)
+    + 0.28 * sin(xz.x * 0.073 + xz.y * 0.058 + 1.1)
+    + 0.16 * sin(xz.x * 0.118 - xz.y * 0.092 + 2.4);
+  let alongMod2 = -0.22 * sin(xz.x * 0.056 + xz.y * 0.047)
+    + 0.18 * cos(xz.x * 0.089 - xz.y * 0.071);
 
   let k1 = 0.44 * frq;
   let w1 = sqrt(9.81 * k1 * tanh(min(k1 * max(D, 1.3), 6.0))) * spd;
@@ -163,26 +166,25 @@ fn openWaveAt(u: f32, v: f32, y: f32, bed: f32, sDist: f32, shoreExp: f32) -> ve
   let a2 = 0.14 * amp;
   let ph2 = k2 * sDist + alongMod2 + w2 * U.time + 1.4;
 
-  // Same shoal skew and Stokes pair as islandShoreWave. The crest stays at ph1 = 0;
-  // the face steepens. Spectral fft.y is added after, so it does not slide the phase
-  // and the open-sea sheet (sDist >= 26 m) is not rewritten here.
+  // Same C∞ cnoidal train as islandShoreWave. No Stokes saw / phase-skew kink.
+  // Spectral fft.y is added after so it does not slide the phase.
   let shoal = smoothstep(18.0, 4.5, sDist) * smoothstep(-0.2, 2.2, sDist);
-  let skew = 0.54 * shoal;
-  let phSkew = ph1 - skew * sin(ph1);
-  let c1 = cos(phSkew);
-  let s1 = sin(phSkew);
+  let c1 = cos(ph1);
+  let s1 = sin(ph1);
   let c2 = cos(ph2);
   let s2 = sin(ph2);
-
-  let stokesK = 0.28 + 0.18 * shoal;
-  let etaSwell = a1 * (c1 + stokesK * (c1 * c1 - s1 * s1)) + a2 * c2;
+  let mCn = mix(1.38, 2.62, shoal);
+  let raised = max(0.5 + 0.5 * c1, 1e-4);
+  let cn = pow(raised, mCn);
+  let etaSwell = a1 * (1.68 * cn - 0.50) + a2 * c2 * 0.42;
   let eta = clamp(etaSwell + fft.y * 0.24, -0.52, 0.88);
 
   let relH = clamp((y - bed) / max(eta - bed, 0.35), 0.0, 1.25);
   let orbDecay = mix(0.45, 1.25, relH);
-  let vvOrb = -(a1 * w1 * (c1 + 0.38 * max(c1, 0.0) * c1) + a2 * w2 * c2) * orbDecay * 1.26;
+  let dCn = mCn * pow(raised, mCn - 1.0) * (-0.5 * s1);
+  let vvOrb = -(a1 * 1.68 * dCn * w1 + a2 * w2 * c2 * 0.42) * orbDecay * 1.18;
   let vyOrb = -(a1 * w1 * s1 + a2 * w2 * s2) * orbDecay * 0.85;
-  let crest = smoothstep(0.25, 0.88, c1) * smoothstep(1.0, 12.5, sDist);
+  let crest = smoothstep(0.22, 0.92, cn) * smoothstep(1.0, 12.5, sDist);
   return vec4<f32>(eta, vyOrb, vvOrb, crest);
 }
 

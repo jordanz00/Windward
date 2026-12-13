@@ -76,8 +76,10 @@ assert(shaderSrc.includes('return 0.02 + 0.98 * pow(1.0 - n, p) / (1.0 + 22.7 * 
 }
 assert(shaderSrc.includes('smoothstep(0.15, 0.62, jacFold)'), 'open-sea foam ramp meets the crest fold');
 assert(shaderSrc.includes('if (sDist >= 26.0 || sDist <= -1.4)'), 'open sea beyond 26 m stays outside the shore wave');
-assert(shaderSrc.includes('0.54 * shoal'), 'mesh shore keeps the shared skew');
-assert(shoreSrc.includes('0.54 * shoal'), 'FLIP shore keeps the shared skew');
+assert(shaderSrc.includes('let mCn = mix(1.38, 2.62, shoal)'), 'mesh shore uses the shared cnoidal peak');
+assert(shoreSrc.includes('let mCn = mix(1.38, 2.62, shoal)'), 'FLIP shore uses the shared cnoidal peak');
+assert(!shaderSrc.includes('ph1 - skew * sin(ph1)'), 'mesh shore no longer uses phase-skew kinks');
+assert(!shoreSrc.includes('ph1 - skew * sin(ph1)'), 'FLIP shore no longer uses phase-skew kinks');
 assert(shoreSrc.includes('fft.y * 0.24'), 'FLIP still adds the FFT height after the phase');
 assert(oceanSrc.includes('select(w, -w, half) * U.time'), 'FFT evolve phase is unchanged');
 assert(!oceanSrc.includes('h0n.x, -h0n.y'), 'FFT evolve is still not a standing wave');

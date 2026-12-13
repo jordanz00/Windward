@@ -220,12 +220,12 @@ function swellFold(h0, size, chop) {
 
 function shoreWave(sDist, ph1, ph2, a1, a2) {
   const shoal = smooth(18, 4.5, sDist) * smooth(-0.2, 2.2, sDist);
-  const skew = 0.54 * shoal;
-  const ph = ph1 - skew * Math.sin(ph1);
-  const c1 = Math.cos(ph);
-  const s1 = Math.sin(ph);
+  const c1 = Math.cos(ph1);
   const c2 = Math.cos(ph2);
-  return a1 * (c1 + (0.28 + 0.18 * shoal) * (c1 * c1 - s1 * s1)) + a2 * c2;
+  const mCn = 1.38 + (2.62 - 1.38) * shoal;
+  const raised = Math.max(0.5 + 0.5 * c1, 1e-4);
+  const cn = Math.pow(raised, mCn);
+  return a1 * (1.68 * cn - 0.50) + a2 * c2 * 0.42;
 }
 function legacyShore(sDist, ph1, ph2, a1, a2) {
   const c1 = Math.cos(ph1);
@@ -278,7 +278,7 @@ assert(foam.troughFrac < foam.frac * 0.05, `whitecaps miss troughs (trough share
 assert(aligned.rmse < 1e-9, `shared shore waveform is one formula (rmse ${aligned.rmse})`);
 assert(legacyS.rmse > 0.1, `legacy FLIP waveform disagreed with the mesh (rmse ${legacyS.rmse.toFixed(3)} m, max ${legacyS.max.toFixed(3)} m)`);
 
-const shared = ['0.54 * shoal', 'ph1 - skew * sin(ph1)', '0.18 * shoal'];
+const shared = ['let mCn = mix(1.38, 2.62, shoal)', 'pow(raised, mCn)', '1.68 * cn - 0.50'];
 for (const token of shared) {
   assert(shaderSrc.includes(token), `mesh shore keeps ${token}`);
   assert(shoreSrc.includes(token), `FLIP shore uses ${token}`);

@@ -6,8 +6,8 @@ const PRESETS = {
   // Forest understory budgets raised so BB-02/03 read dense floor + mid-layer (Crytek P0 RETURN).
   // Hostile image RETURN: BB stills must read unmistakable canopy + living floor at q=low.
   low:  { name: 'low',  hres: 384, span: 560, terrain: 240, textent: 548, water: 200, shore: 320, breaker: [64, 8],  grass: 7200, weed: 720, palms: 120, broad: 220, forest: 1300, rocks: 40, vines: 420, moss: 780, stacks: 6,  birds: 6,  fish: 0.6, reef: 26, seagrass: 760,  shadow: 4, clouds: 1, sky: [1536, 384, 16, 256], drops: 5000, refl: 1, scale: 0.85, dpr: 1,    maxPx: 1100000 },
-  med:  { name: 'med',  hres: 512, span: 560, terrain: 210, textent: 552, water: 248, shore: 384, breaker: [96, 10], grass: 9999, weed: 1600, palms: 180, broad: 260, forest: 2000, rocks: 70, vines: 600, moss: 1100, stacks: 9,  birds: 9,  fish: 1,   reef: 40, seagrass: 1720, shadow: 6, clouds: 2, sky: [2048, 512, 16, 384], drops: 9000, refl: 1, scale: 0.9,  dpr: 1.1,  maxPx: 1500000 },
-  high: { name: 'high', hres: 640, span: 560, terrain: 300, textent: 556, water: 288, shore: 448, breaker: [128, 12], grass: 9999, weed: 2400, palms: 240, broad: 320, forest: 2800, rocks: 100, vines: 800, moss: 1500, stacks: 12, birds: 14, fish: 1.5, reef: 56, seagrass: 2800, shadow: 10, clouds: 3, sky: [2560, 640, 32, 512], drops: 14000, refl: 1, scale: 1,   dpr: 1.25, maxPx: 2073600 }
+  med:  { name: 'med',  hres: 512, span: 560, terrain: 210, textent: 552, water: 268, shore: 384, breaker: [96, 10], grass: 9999, weed: 1600, palms: 180, broad: 260, forest: 2000, rocks: 70, vines: 600, moss: 1100, stacks: 9,  birds: 9,  fish: 1,   reef: 40, seagrass: 1720, shadow: 6, clouds: 2, sky: [2048, 512, 16, 384], drops: 9000, refl: 1, scale: 0.9,  dpr: 1.1,  maxPx: 1500000 },
+  high: { name: 'high', hres: 640, span: 560, terrain: 300, textent: 556, water: 304, shore: 448, breaker: [128, 12], grass: 9999, weed: 2400, palms: 240, broad: 320, forest: 2800, rocks: 100, vines: 800, moss: 1500, stacks: 12, birds: 14, fish: 1.5, reef: 56, seagrass: 2800, shadow: 10, clouds: 3, sky: [2560, 640, 32, 512], drops: 14000, refl: 1, scale: 1,   dpr: 1.25, maxPx: 2073600 }
 };
 
 const WAVES = [
@@ -217,7 +217,7 @@ function seaK(n) {
   }
   return k;
 }
-// Split every nearshore ring so an edge inside 50 m is at most 0.28 m.
+// Split every nearshore ring so an edge inside 90 m is at most 0.16 m.
 // Rings past that stay on the original disk, so offshore waves keep their grid.
 function seaMesh(n) {
   const k = seaK(n), ek = Math.exp(k);
@@ -227,9 +227,9 @@ function seaMesh(n) {
   for (let j = 0; j < n; j++) {
     const t1 = j / (n - 1);
     const r1 = rad(Math.min(t1, 0.72));
-    if (j > 0 && r1 < 50) {
+    if (j > 0 && r1 < 90) {
       const r0 = rad((j - 1) / (n - 1));
-      const parts = Math.max(1, Math.ceil((r1 - r0) / 0.28));
+      const parts = Math.max(1, Math.ceil((r1 - r0) / 0.16));
       for (let s = 1; s < parts; s++) ts.push(tOf(r0 + (r1 - r0) * s / parts));
     }
     ts.push(t1);

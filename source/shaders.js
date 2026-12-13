@@ -2993,8 +2993,12 @@ fn islandShoreWave(xz: vec2<f32>, coast: vec4<f32>) -> CoastWave {
   let frq = clamp(SH.frq, 0.5, 1.8);
   let D = clamp(-bed, 0.35, 6.0);
 
-  let alongMod = 0.045 * (xz.x * 0.62 + xz.y * 0.78) + 0.55 * sin(xz.x * 0.038 - xz.y * 0.031);
-  let alongMod2 = -0.055 * (xz.x * 0.78 - xz.y * 0.62) + 0.45 * cos(xz.x * 0.043 + xz.y * 0.037);
+  // Along-shore groupiness so crests are not a perfect SDF ring of identical peaks.
+  let alongMod = 0.42 * sin(xz.x * 0.041 - xz.y * 0.033)
+    + 0.28 * sin(xz.x * 0.073 + xz.y * 0.058 + 1.1)
+    + 0.16 * sin(xz.x * 0.118 - xz.y * 0.092 + 2.4);
+  let alongMod2 = -0.22 * sin(xz.x * 0.056 + xz.y * 0.047)
+    + 0.18 * cos(xz.x * 0.089 - xz.y * 0.071);
 
   let k1 = 0.44 * frq;
   let w1 = sqrt(G * k1 * tanh(min(k1 * max(D, 1.3), 6.0))) * spd;
@@ -3007,44 +3011,36 @@ fn islandShoreWave(xz: vec2<f32>, coast: vec4<f32>) -> CoastWave {
   let a2 = 0.14 * amp;
   let ph2 = k2 * sDist + alongMod2 + w2 * F.time + 1.4;
 
-  // Shoaling forward-leaning crest skew inside the coastal breaker band (sDist 0.4..16m)
+  // Cnoidal-style train (C∞). No Stokes 2nd-harmonic saw and no phase-skew kinks:
+  // those read as a repeating triangle wave on the polar sea disk. Shoaling only
+  // raises the peak power; the trough stays round.
   let shoal = smoothstep(18.0, 4.5, sDist) * smoothstep(-0.2, 2.2, sDist);
-  let skew = 0.54 * shoal;
-  let phSkew = ph1 - skew * sin(ph1);
-  let c1 = cos(phSkew);
-  let s1 = sin(phSkew);
+  let c1 = cos(ph1);
+  let s1 = sin(ph1);
   let c2 = cos(ph2);
   let s2 = sin(ph2);
+  let mCn = mix(1.38, 2.62, shoal);
+  let raised = max(0.5 + 0.5 * c1, 1e-4);
+  let cn = pow(raised, mCn);
+  let eta = clamp(a1 * (1.68 * cn - 0.50) + a2 * c2 * 0.42, -0.32, 0.80);
 
-  let stokes = c1 + (0.28 + 0.18 * shoal) * (c1 * c1 - s1 * s1);
-  // The sharpened crest is a few tall triangles on a coarse ring. Near shore
-  // the mesh uses a rounder mix of the same wave, so the face stays one sheet.
-  let etaSharp = clamp(a1 * stokes + a2 * c2, -0.45, 0.88);
-  let etaSoft = clamp(a1 * (0.72 * c1 + 0.28 * stokes) + a2 * c2 * 0.4, -0.3, 0.5);
-  let eta = mix(etaSharp, etaSoft, smoothstep(16.0, 3.2, sDist));
-
-  // Analytical onshore-steepened slope along the true local seaward normal
   let seaN = coastNormal(xz);
-  let dPhSkew = 1.0 - skew * cos(ph1);
-  let dEta1 = -a1 * (s1 + (0.56 + 0.36 * shoal) * 2.0 * c1 * s1) * k1 * dPhSkew;
-  let dEta2 = -a2 * s2 * k2;
-  let gradS = clamp(dEta1 + dEta2, -1.65, 1.65);
-  let gradUse = mix(gradS, clamp(gradS, -0.38, 0.38), smoothstep(12.0, 2.2, sDist));
+  let dCn = mCn * pow(raised, mCn - 1.0) * (-0.5 * s1);
+  let dEta1 = a1 * 1.68 * dCn * k1;
+  let dEta2 = -a2 * 0.42 * s2 * k2;
+  let gradS = clamp(dEta1 + dEta2, -1.15, 1.15);
+  let gradUse = mix(gradS, clamp(gradS, -0.42, 0.42), smoothstep(12.0, 2.2, sDist));
 
   let swashFade = smoothstep(-0.6, 1.6, sDist);
   o.eta = eta * swashFade;
   o.grad = seaN * gradUse * swashFade;
-  // The sideways throw fades in the last few metres. A hard lip on a coarse
-  // cell is a polygon edge, not a wave.
-  o.dispXZ = -seaN * (a1 * 0.36 * shoal * s1) * smoothstep(0.9, 6.5, sDist);
+  // Gentle onshore Stokes drift. A large throw on a coarse cell is a polygon lip.
+  o.dispXZ = -seaN * (a1 * 0.22 * shoal * s1) * smoothstep(0.9, 6.5, sDist);
   o.weight = surfW;
 
-  // Plunging/spilling breaker crest line and the turbulent bore behind it.
-  // The bore stays in the water. The sheet on the sand is not foam: o.swash
-  // is the aerated tip, which climbs with this crest and falls between crests.
-  // eta and grad above are unchanged, so open-sea η is the same.
+  // Plunging/spilling breaker: foam and a smooth roller, not a kinked face.
   let brkEnv = smoothstep(15.5, 4.8, sDist) * smoothstep(0.3, 2.4, sDist);
-  o.crest = smoothstep(0.28, 0.88, c1) * brkEnv * smoothstep(0.25, 0.72, amp);
+  o.crest = smoothstep(0.22, 0.92, cn) * brkEnv * smoothstep(0.25, 0.72, amp);
   o.bore = smoothstep(0.08, 0.76, cos(ph1 + 0.72)) * smoothstep(9.5, 2.2, sDist) * smoothstep(0.35, 1.7, sDist) * shoreExp;
   let swPhase = cos(ph1 + 1.25);
   let swWave = smoothstep(-0.05, 0.78, swPhase);
@@ -3052,31 +3048,21 @@ fn islandShoreWave(xz: vec2<f32>, coast: vec4<f32>) -> CoastWave {
   let tip = exp(-abs(sDist - tipAt) * mix(1.8, 4.2, swWave));
   let sheet = smoothstep(2.6, 0.25, sDist) * smoothstep(-0.9, 0.06, sDist);
   o.swash = sheet * tip * swWave * shoreExp;
-  o.sss = smoothstep(0.15, 0.82, c1) * brkEnv * (0.45 + 0.55 * shoal);
-  // One height. The face pitches onshore and drops as it meets the beach.
-  // A thin sheet then runs up and drains back. The throw stays under 0.28 m
-  // so the triangles do not fold. The lip that would overturn is spray.
-  let front = sat(smoothstep(0.05, 0.72, -s1)) * smoothstep(0.22, 0.86, c1) * shoal;
-  let lean = min(0.32, a1 * 0.48) * front * smoothstep(1.1, 6.0, sDist);
+  o.sss = smoothstep(0.12, 0.88, cn) * brkEnv * (0.45 + 0.55 * shoal);
+  let front = sat(smoothstep(0.02, 0.62, -s1)) * smoothstep(0.12, 0.78, c1) * shoal;
+  let lean = min(0.22, a1 * 0.36) * front * smoothstep(1.1, 6.0, sDist);
   o.dispXZ -= seaN * lean;
-  // Whole-island Tier B: stronger crest pitch / bore so every beach reads as
-  // crashing when the camera FLIP+SSFR patch is elsewhere. Open sea (sDist>=26)
-  // still returns zero above. Throw stays under 0.32 m for mesh stability.
-  let crestLift = front * smoothstep(9.0, 2.4, sDist) * smoothstep(1.0, 2.8, sDist) * min(0.30, a1 * 0.48);
+  let crestLift = front * smoothstep(9.0, 2.4, sDist) * smoothstep(1.0, 2.8, sDist) * min(0.16, a1 * 0.28);
   o.eta += crestLift;
-  let faceDrop = front * smoothstep(12.0, 1.4, sDist) * min(0.14, a1 * 0.24);
-  o.eta -= faceDrop * smoothstep(5.5, 0.9, sDist);
   let up = smoothstep(0.1, 0.8, swWave);
   let beach = smoothstep(0.85, -0.08, sDist) * smoothstep(-1.32, -0.18, sDist);
   let sheetH = up * beach * min(0.20, 0.07 + a1 * 0.24) * shoreExp;
   let drain = (1.0 - up) * beach;
   o.eta = mix(o.eta, max(o.eta * mix(1.0, 0.18, drain) + sheetH, sheetH * (1.0 - drain * 0.55)), beach);
-  o.dispXZ += seaN * drain * 0.10;
-  // A light onshore shade. A hard tilt on a coarse ring reads as a polygon edge.
-  o.grad += seaN * front * min(0.20, a1 * 0.34);
-  // The sheet is water. It does not add a second bright line on the sand.
-  o.crest = max(o.crest * 0.78, front * 0.58);
-  o.bore = max(o.bore, front * 0.35 * smoothstep(10.0, 2.5, sDist));
+  o.dispXZ += seaN * drain * 0.08;
+  o.grad += seaN * front * min(0.16, a1 * 0.26);
+  o.crest = max(o.crest * 0.82, front * 0.62);
+  o.bore = max(o.bore, front * 0.42 * smoothstep(10.0, 2.5, sDist));
   return o;
 }
 
@@ -3174,7 +3160,7 @@ fn spectralSurf(xz: vec2<f32>, coast: vec4<f32>, depth: f32) -> vec3<f32> {
 
   let cw = islandShoreWave(xz, coast);
   // Open-sea chop stays inside the cell cap. The shore pitch is added after
-  // it, and islandShoreWave already keeps that pitch at or under 0.28 m.
+  // it, and islandShoreWave already keeps that pitch at or under 0.22 m.
   let chopCap = max(cell * 0.32, 0.12);
   let chopLen = length(dxz);
   if (chopLen > chopCap) { dxz *= chopCap / chopLen; }
@@ -3182,11 +3168,11 @@ fn spectralSurf(xz: vec2<f32>, coast: vec4<f32>, depth: f32) -> vec3<f32> {
 
   let y = mix(ySpec, ySpec * 0.42 + cw.eta * 0.88, cw.weight * 0.78)
         + ripAt(xz).x * geom * lod.y * dFade;
-  // Overhead rings are wider than the face. Ease that sample so the shore
-  // reads as one sheet instead of a row of sharp edges.
-  let coarse = smoothstep(0.42, 1.8, cell) * cw.weight;
-  let yOut = mix(y, y * 0.58, coarse);
-  let dxzOut = dxz * mix(1.0, 0.32, coarse);
+  // Overhead rings are wider than the face. Ease residual cell edges; the
+  // cnoidal train already has no sawtooth kink, so keep more of the height.
+  let coarse = smoothstep(0.85, 2.4, cell) * cw.weight;
+  let yOut = mix(y, y * 0.78, coarse);
+  let dxzOut = dxz * mix(1.0, 0.55, coarse);
   return vec3<f32>(dxzOut.x, yOut, dxzOut.y);
 }
 
@@ -4145,8 +4131,8 @@ fn hidden(clip: vec4<f32>) -> bool {
   }
   // A coarse overhead sample shades as a hard edge even after the height is
   // rounded. Ease the lighting normal on this same mesh.
-  let coarseLit = smoothstep(0.4, 1.6, foot) * cw.weight;
-  N = normalize(mix(N, vec3<f32>(0.0, 1.0, 0.0), coarseLit * 0.55));
+  let coarseLit = smoothstep(0.9, 2.2, foot) * cw.weight;
+  N = normalize(mix(N, vec3<f32>(0.0, 1.0, 0.0), coarseLit * 0.32));
 
   let V = normalize(F.camPos - in.world);
   let ndv = max(dot(N, V), 0.02);
