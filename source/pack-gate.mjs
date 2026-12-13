@@ -1,14 +1,13 @@
 #!/usr/bin/env node
 // Proves the page packer keeps runnable JavaScript and WGSL text.
 // Does not rebuild index.html. A mismatch means the shipped page was packed
-// by different code than source/pack.mjs.
+// by different code than source/build.mjs.
 import { readFileSync } from 'fs';
 import { gzipSync } from 'zlib';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
-import { packCode, packCss } from './pack.mjs';
+import { CRITICAL_MODULES, DEFERRED_MODULES, packCode, packCss } from './build.mjs';
 import { ACTIVE } from './budget-caps.mjs';
-import { CRITICAL_FILES, DEFERRED_FILES } from './page-parts.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (name) => readFileSync(join(root, 'source', name), 'utf8');
@@ -62,8 +61,7 @@ ok('dev mode leaves source whole', packCode('const a = 1; // stay', true).includ
   ok('css comment stripped', !packed.includes('gone') && packed.includes('color:red') && packed.includes('color:blue'));
 }
 
-const parts = CRITICAL_FILES;
-const deferred = DEFERRED_FILES.map((d) => [d.id, d.files]);
+const parts = CRITICAL_MODULES.map((part) => part.file);
 const html = readFileSync(join(root, 'index.html'), 'utf8');
 const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
 let critical = '';
@@ -73,7 +71,8 @@ for (const [, attrs, body] of scripts) {
   if (id && id.startsWith('ww-deferred-')) foundDeferred.add(id);
   else if (!/text\/plain/i.test(attrs)) critical += body;
 }
-for (const [id, files] of deferred) {
+ok('shipped page has exactly the declared deferred chunk IDs', foundDeferred.size === DEFERRED_MODULES.length);
+for (const { id, files } of DEFERRED_MODULES) {
   ok('shipped page has ' + id, foundDeferred.has(id));
   const expect = packCode(files.map(read).join('\n'));
   const block = scripts.find(([, attrs]) => attrs.includes(id));

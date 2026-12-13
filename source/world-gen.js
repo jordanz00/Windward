@@ -1521,9 +1521,6 @@ Scatter.prototype.finish = function () {
   this.data = new Float32Array(this.data);
   this.slotOf = new Int16Array(this.n);
   this.fadeQ = new Uint8Array(this.n);
-  // Sticky fine-LOD index per plant (−1 unset). Hysteresis kills band-boundary flicker.
-  this.lodHold = new Int8Array(this.n);
-  this.lodHold.fill(-1);
   this.counts = new Int32Array(meshes.length);
   this.starts = new Int32Array(meshes.length);
   this.cursor = new Int32Array(meshes.length);
@@ -1581,9 +1578,10 @@ Scatter.prototype.collect = function (out, at, vp, ex, ey, ez, reach, coarser, i
       const mz = SC_OZ + (cz + 0.5) * SC_CW - ez;
       if (mx * mx + mz * mz > (pad + SC_CW) * (pad + SC_CW)) continue;
       const a0 = cellStart[cell], a1 = cellStart[cell + 1];
-      // Far stream rings start one LOD coarser. Distance cuts still run, so a plant
-      // that is close does not lose its fine mesh just because the cell is wide.
-      const cellBias = (this.stream && this.stream.enabled) ? this.stream.vegBias(SC_OX + (cx + 0.5) * SC_CW, SC_OZ + (cz + 0.5) * SC_CW) : 0;
+      // Only shadow collectors use stream ring bias. Both opaque views
+      // (main and mirror) must enter their distance-based dissolve first.
+      const cellBias = !vp && coarser && this.stream?.enabled
+        ? this.stream.vegBias(SC_OX + (cx + 0.5) * SC_CW, SC_OZ + (cz + 0.5) * SC_CW) : 0;
       for (let k = a0; k < a1; k++) {
         const i = order[k];
         const o = i * ISTRIDE, p = this.protos[this.kind[i]];
@@ -1610,56 +1608,37 @@ Scatter.prototype.collect = function (out, at, vp, ex, ey, ez, reach, coarser, i
             }
             if (ok) {
               let lod = (!vp && coarser === 1 && r <= 5.0 && dist < 20.0 ? 0 : coarser) + (cellBias > 0 ? cellBias : 0);
-              const bias = Math.min(28, r * 1.8), last = p.lods.length - 1, cuts = coarser ? p.far : p.cuts;
-              // Screen-space contribution: plant radius in pixels. Meter cuts still drive
-              // bands, but the canvas scale (pxw) decides when a crown is under a pixel.
-              const pxw = this.pxw || 0.0008;
-              const screenPx = r / Math.max(dist * pxw, 1e-6);
+              const last = p.lods.length - 1, cuts = coarser ? p.far : p.cuts;
+              const bias = Math.min(28, r * 1.8);
               // The view's cuts are set for a canvas some 1400 pixels high. On a smaller one a
               // blade is under a pixel sooner, and the level with wider blades takes over sooner.
-              const near = coarser ? 1 : Math.max(0.4, Math.min(1, 0.0008 / pxw));
+              const near = coarser ? 1 : Math.max(0.4, Math.min(1, 0.0008 / (this.pxw || 0.0008)));
               // From altitude, keep finer crowns a little longer.
               const airBias = ey > 35 ? Math.min(55, (ey - 35) * 0.45) : 0;
               // Cluster stagger: neighbors do not sync-flip at the same distance.
               const stagger = ((i * 1103515245 + 12345) >>> 0) % 1000 / 1000;
-              // Wanted fine-LOD without hysteresis (for sticky compare).
-              let lodWant = lod;
-              while (lodWant < cuts.length && lodWant < last) {
-                const cW = cuts[lodWant] * near + bias + airBias;
-                const bandW = Math.min(Math.max(cW * 0.55, 22), 72);
-                // Screen-space gate: stay finer while the plant still spans ~1.6 px+.
-                if (dist <= cW || (vp && screenPx > 1.6 && dist <= cW + bandW * 0.35)) break;
-                lodWant++;
-              }
-              // Sticky LOD with hysteresis so walking the band does not flicker identity.
-              let hold = this.lodHold[i];
-              if (hold < 0 || hold > last) hold = lodWant;
-              // Sticky band: keep fine LOD across mid/near travel (hostile collapseSuspect).
-              const hyst = 40 + stagger * 20;
-              if (lodWant > hold) {
-                const cH = cuts[Math.min(hold, cuts.length - 1)] * near + bias + airBias;
-                if (dist > cH + hyst) hold = lodWant;
-              } else if (lodWant < hold) {
-                const prev = Math.max(0, hold - 1);
-                const cH = (cuts[prev] || 0) * near + bias + airBias;
-                if (dist < cH - hyst * 0.9) hold = lodWant;
-              }
-              lod = hold;
-              this.lodHold[i] = hold;
+              // The same distance yields the same pair/weight in either travel
+              // direction. Shadow and reflection collection cannot change it.
               while (lod < cuts.length && lod < last) {
                 const c = cuts[lod] * near + bias + airBias;
                 if (dist <= c) break;
-                // Long cross-fade: both LODs draw while the finer share falls with distance.
-                // Band scales with the cut so high-quality crowns ease out, never snap.
-                // Stagger shifts the band so a grove dissolves as a cluster, not a ring.
-                const band = Math.min(Math.max(c * 0.85, 48), 150) * (1.0 + 0.18 * stagger);
-                const t = (dist - (c - band * 0.12 * stagger)) / band;
-                if (vp && t < 1 && this.fade !== false) {
-                  // Smoothstep so the midpoint is soft, not a linear half-ghost.
-                  const u = Math.max(0, Math.min(1, t));
-                  const s = u * u * (3 - 2 * u);
-                  q = Math.max(1, Math.min(63, Math.round((1 - s) * 64)));
-                  break;
+                // Transparent underwater vegetation opts out: its fragment
+                // shader does not decode LOD coverage.
+                if (vp && this.fade !== false) {
+                  let band = Math.min(Math.max(c * 0.85, 48), 150) * (1.0 + 0.18 * stagger);
+                  // Finish one dissolve before starting the next (also on small canvases).
+                  if (lod + 1 < last && lod + 1 < cuts.length) {
+                    band = Math.min(band, (cuts[lod + 1] - cuts[lod]) * near);
+                  }
+                  const u = (dist - c) / band;
+                  if (u < 1) {
+                    const s = u * u * (3 - 2 * u);
+                    q = Math.round((1 - s) * 64);
+                    if (q > 0) {
+                      if (q === 64) q = 0; // Fine-only, no extra batch at full coverage.
+                      break;
+                    }
+                  }
                 }
                 lod++;
               }

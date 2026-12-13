@@ -12,19 +12,20 @@ const FLUID_LV = 30.0;
 const FLUID_Y0 = -0.95;
 const FLUID_Y1 = 1.45;
 const FLUID_LY = FLUID_Y1 - FLUID_Y0;
-const FLUID_MAX_P = 131072;
-const FLUID_MAX_SPRAY = 4096;
+const FLUID_MAX_P = 196608;
+const FLUID_MAX_SPRAY = 6144;
 const FLUID_MAX_GX = 120;
 const FLUID_MAX_GY = 30;
 const FLUID_MAX_GZ = 56;
 const FLUID_MAX_CELLS = FLUID_MAX_GX * FLUID_MAX_GY * FLUID_MAX_GZ;
 
-// Denser/finer than #114 (pRad 0.21–0.30 / ≤49k). Med default shows live fluid on load.
+// Dense fine kernels: more particles + smaller radii fuse into a continuous water sheet
+// instead of readable translucent spheres. FLIP/PIC solver identity is unchanged.
 const FLUID_PRESETS = {
-  off:  { name: 'off',  particles: 0,      spray: 0,    gx: 0,   gy: 0,  gz: 0,  iters: 0, ssfrScale: 0,    blurRad: 0, pRad: 0.104 },
-  low:  { name: 'low',  particles: 49152,  spray: 2048, gx: 88,  gy: 24, gz: 44, iters: 5, ssfrScale: 0.65, blurRad: 7, pRad: 0.110 },
-  med:  { name: 'med',  particles: 81920,  spray: 3072, gx: 104, gy: 26, gz: 48, iters: 7, ssfrScale: 0.78, blurRad: 8, pRad: 0.090 },
-  high: { name: 'high', particles: 131072, spray: 4096, gx: 120, gy: 30, gz: 56, iters: 9, ssfrScale: 0.88, blurRad: 9, pRad: 0.078 }
+  off:  { name: 'off',  particles: 0,      spray: 0,    gx: 0,   gy: 0,  gz: 0,  iters: 0, ssfrScale: 0,    blurRad: 0, pRad: 0.072 },
+  low:  { name: 'low',  particles: 73728,  spray: 3072, gx: 88,  gy: 24, gz: 44, iters: 5, ssfrScale: 0.72, blurRad: 8, pRad: 0.078 },
+  med:  { name: 'med',  particles: 122880, spray: 4608, gx: 104, gy: 26, gz: 48, iters: 7, ssfrScale: 0.86, blurRad: 9, pRad: 0.062 },
+  high: { name: 'high', particles: 196608, spray: 6144, gx: 120, gy: 30, gz: 56, iters: 9, ssfrScale: 0.96, blurRad: 10, pRad: 0.050 }
 };
 
 function fluidSimWgsl() {
@@ -798,9 +799,9 @@ fn stepSprays(@builtin(global_invocation_id) id: vec3<u32>) {
       let wVelXZ = U.along * (vf.x + (r0 - 0.5) * 1.4) + U.sea * (vf.z * 0.72 - 0.45 - r1 * 0.9);
       let wy = max(pf.y + 0.06, bi.x + 0.10);
       let wvy = 1.05 + r2 * 1.7 + max(-vf.y, 0.0) * 0.4;
-      pl = vec4<f32>(wxz.x, wy, wxz.y, 0.28 + r1 * 0.42);
-      // Fine sea-mist droplet radius (1.5-3.6 cm) instead of large snowballs
-      vs = vec4<f32>(wVelXZ.x, wvy, wVelXZ.y, 0.015 + r0 * 0.021);
+      pl = vec4<f32>(wxz.x, wy, wxz.y, 0.22 + r1 * 0.34);
+      // Fine mist droplets (~0.8–1.8 cm). Larger billboards read as translucent spheres.
+      vs = vec4<f32>(wVelXZ.x, wvy, wVelXZ.y, 0.008 + r0 * 0.010);
     }
   }
   sprays[i].posLife = pl;
@@ -971,12 +972,12 @@ struct SplatV {
     o.radV = 0.0;
     return o;
   }
-  // Fine oblate fluid kernels: wider horizontally & flattened vertically so adjacent particles
-  // fuse into a silky continuous liquid sheet rather than protruding marbles/spheres.
-  let baseR = min(S.pRad * mix(0.72, 1.0, coh) * (1.0 + clamp(dist * 0.0045, 0.0, 0.42)), dist * 0.026);
+  // Dense fine oblate kernels: keep them short and wide so neighbors fuse into a liquid
+  // sheet. Large round kernels read as translucent spheres in open water.
+  let baseR = min(S.pRad * mix(0.78, 1.0, coh) * (1.0 + clamp(dist * 0.0032, 0.0, 0.28)), dist * 0.018);
   let thinSwash = smoothstep(0.20, 0.02, abs(pf.y));
-  let radH = baseR * 1.32;
-  let radV = baseR * mix(0.84, 0.56, thinSwash);
+  let radH = baseR * 1.48;
+  let radV = baseR * mix(0.70, 0.44, thinSwash);
   let wp = worldC + F.right * (c.x * radH) + F.upv * (c.y * radV);
   o.clip = F.viewProj * vec4<f32>(wp, 1.0);
   o.worldC = worldC;
@@ -1001,8 +1002,8 @@ struct SplatOut {
   let nz = sqrt(1.0 - r2);
   let radH = in.info.x;
   let radV = in.radV;
-  // Shallow parabolic surface offset (0.22 * nz) eliminates individual spherical bumps
-  let wSurf = in.worldC + F.right * (in.uv.x * radH) + F.upv * (in.uv.y * radV) - F.fwd * (nz * radV * 0.22);
+  // Near-flat surface offset: round depth bumps read as individual water spheres.
+  let wSurf = in.worldC + F.right * (in.uv.x * radH) + F.upv * (in.uv.y * radV) - F.fwd * (nz * radV * 0.08);
   let cp = F.viewProj * vec4<f32>(wSurf, 1.0);
   if (cp.w <= 0.05) { discard; }
   let zNdc = cp.z / cp.w;
@@ -1049,10 +1050,10 @@ struct SplatOut {
     o.radV = 0.0;
     return o;
   }
-  let baseR = min(S.pRad * 1.18 * mix(0.72, 1.0, coh) * (1.0 + clamp(dist * 0.0045, 0.0, 0.42)), dist * 0.030);
+  let baseR = min(S.pRad * 1.12 * mix(0.78, 1.0, coh) * (1.0 + clamp(dist * 0.0032, 0.0, 0.28)), dist * 0.020);
   let thinSwash = smoothstep(0.20, 0.02, abs(pf.y));
-  let radH = baseR * 1.36;
-  let radV = baseR * mix(0.86, 0.60, thinSwash);
+  let radH = baseR * 1.52;
+  let radV = baseR * mix(0.72, 0.46, thinSwash);
   let wp = worldC + F.right * (c.x * radH) + F.upv * (c.y * radV);
   o.clip = F.viewProj * vec4<f32>(wp, 1.0);
   o.worldC = worldC;
@@ -1075,8 +1076,9 @@ struct SplatOut {
   let scZ = textureLoad(sceneDepth, pxScene, 0);
   if (zNdc >= scZ) { discard; }
   let k = (1.0 - r2);
-  let w = k * k;
-  let thick = w * in.info.x * 0.52;
+  // Soft center weight so thickness builds from many overlapping fine kernels.
+  let w = k * k * (0.65 + 0.35 * k);
+  let thick = w * in.info.x * 0.68;
   return vec4<f32>(thick, thick * in.info.y, thick * in.info.w, w);
 }
 
@@ -1114,11 +1116,12 @@ struct SprayV {
     o.foam = 0.0;
     return o;
   }
-  let lifeFade = clamp(pl.w * 2.4, 0.0, 1.0) * smoothstep(0.0, 0.25, pl.w);
-  let rad = min(vs.w * (1.0 + (1.0 - clamp(pl.w, 0.0, 1.0)) * 0.9), d * 0.008);
-  let wp = pl.xyz + F.right * (c.x * rad) + F.upv * (c.y * rad);
+  let lifeFade = clamp(pl.w * 2.8, 0.0, 1.0) * smoothstep(0.0, 0.18, pl.w);
+  // Keep mist sprites tiny and slightly flattened so they read as spray, not glass beads.
+  let rad = min(vs.w * (1.0 + (1.0 - clamp(pl.w, 0.0, 1.0)) * 0.45), d * 0.0048);
+  let wp = pl.xyz + F.right * (c.x * rad * 1.15) + F.upv * (c.y * rad * 0.72);
   o.clip = F.viewProj * vec4<f32>(wp, 1.0);
-  o.alpha = lifeFade * 0.5 * smoothstep(160.0, 22.0, d);
+  o.alpha = lifeFade * 0.28 * smoothstep(140.0, 18.0, d);
   o.dist = d;
   return o;
 }
@@ -1129,10 +1132,11 @@ struct SprayV {
   let pxScene = vec2<i32>(clamp(in.clip.xy, vec2<f32>(0.0), F.res - 1.0));
   let scZ = textureLoad(sceneDepth, pxScene, 0);
   if (in.clip.z >= scZ) { discard; }
-  let core = exp(-r2 * 4.4) * (1.0 - r2);
+  // Soft mist falloff — a hard bright core looks like a floating sphere.
+  let core = exp(-r2 * 6.2) * (1.0 - r2 * r2);
   let sunLift = clamp(F.sunDir.y * 1.8 + 0.35, 0.25, 1.15);
-  let litCol = mix(F.horiz * 0.9, vec3<f32>(0.97, 0.99, 1.0) * (0.65 + 0.45 * F.sunCol), 0.72) * sunLift;
-  let col = clamp(litCol / (vec3<f32>(1.0) + litCol * 0.45), vec3<f32>(0.0), vec3<f32>(1.0));
+  let waterMist = mix(F.horiz * 0.85, vec3<f32>(0.72, 0.86, 0.90) * (0.55 + 0.40 * F.sunCol), 0.58) * sunLift;
+  let col = clamp(waterMist / (vec3<f32>(1.0) + waterMist * 0.35), vec3<f32>(0.0), vec3<f32>(1.0));
   return vec4<f32>(col, core * in.alpha);
 }
 
@@ -1249,11 +1253,12 @@ fn blurAxis(@builtin(global_invocation_id) id: vec3<u32>) {
   }
   let rad = B.rad;
   let stepPx = select(1, B.stride, B.stride > 1 && z0 < 16.0);
-  let sigS = max(f32(rad) * 0.58, 1.4);
+  // Slightly wider spatial kernel fuses dense fine particles into one liquid surface.
+  let sigS = max(f32(rad) * 0.66, 1.55);
   let inv2S2 = 0.5 / (sigS * sigS);
-  let sigZ = clamp(0.18 + z0 * 0.016, 0.18, 0.52);
+  let sigZ = clamp(0.20 + z0 * 0.018, 0.20, 0.58);
   let inv2Z2 = 0.5 / (sigZ * sigZ);
-  let maxJump = sigZ * 2.4;
+  let maxJump = sigZ * 2.6;
 
   var sumZ = z0;
   var sumA = a0;

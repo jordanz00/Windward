@@ -76,6 +76,7 @@ struct Frame {
   body: array<vec4<f32>, 8>,
   // Cetacean breach contacts: xyz = (x, birthTime, z), w = signed force (exit < 0, enter > 0).
   splash: array<vec4<f32>, 8>,
+  prevVP: mat4x4<f32>,
 }
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var htex: texture_2d<f32>;
@@ -116,6 +117,7 @@ struct ShoreU {
 @group(1) @binding(5) var fluidZTex: texture_2d<f32>;
 @group(1) @binding(6) var fluidAttrTex: texture_2d<f32>;
 @group(1) @binding(7) var airTex: texture_2d<f32>;
+@group(1) @binding(8) var histTex: texture_2d<f32>;
 @group(1) @binding(13) var cloudTex: texture_2d<f32>;
 @group(1) @binding(14) var fluidThickTex: texture_2d<f32>;
 @group(1) @binding(8) var noiseTex: texture_3d<f32>;
@@ -376,7 +378,9 @@ fn airKeep(dist: f32, dy: f32) -> vec3<f32> {
 }
 fn airMix(col: vec3<f32>, dir: vec3<f32>, dist: f32) -> vec3<f32> {
   let keep = airKeep(dist, dir.y * dist);
-  return col * keep + hazeColor(dir) * (1.0 - keep);
+  // Hillaire 2020-style isotropic multiple scatter: in-scattered air is not a single bounce.
+  let ms = 1.0 + 0.16 * (1.0 - keep) * max(F.sunDir.y, 0.0);
+  return col * keep + hazeColor(dir) * (1.0 - keep) * ms;
 }
 fn underK() -> f32 { return smoothstep(0.04, 0.88, F.under); }
 fn applyFog(col: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
@@ -711,7 +715,9 @@ fn matPresetSand(alb: vec3<f32>, gloss: f32) -> Material {
   return materialLook(alb, 0.0, gloss, sat(gloss));
 }
 fn matPresetWetSand(alb: vec3<f32>) -> Material {
-  return materialLook(alb, 0.0, 0.55, 0.85);
+  // WPR-03 / OpenPBR-inspired wet dielectric: darker pores, water-film F0, tighter gloss.
+  // Energy stays in dielectricRough/F0 — not a second coat lobe.
+  return materialLook(alb, 0.0, 0.62, 0.92);
 }
 fn matPresetRock(alb: vec3<f32>, gloss: f32) -> Material {
   return materialLook(alb, 0.0, gloss, 0.0);
@@ -759,8 +765,14 @@ fn evalBRDF(
   var col = alb * (1.0 - Fs) * light;
   let specGain = select(mix(2.15, 0.04, leafK), 1.05, leaf < 0.05);
   let skyGain = select(mix(1.12, 0.03, leafK), 0.55, leaf < 0.05);
-  col += sunR * microSpec(N, V, L, rough, F0) * sh * specGain;
-  col += skyDim(reflect(-V, N)) * Fs * skyVis * sat(N.y * 1.5 + 0.35) * skyGain;
+  // Kulla–Conty-style GGX leftover energy (OpenPBR / Fdez-Agüera cheap form; no LUT).
+  let ess = 1.0 + rough * (0.62 - 0.48 * ndv) * (1.0 - leafK);
+  col += sunR * microSpec(N, V, L, rough, F0) * sh * specGain * ess;
+  // WPR-06 Phase A: roughness-aware env (split-sum without a probe) — sharp sky vs hemi.
+  let envSharp = skyDim(reflect(-V, N));
+  let envBlur = hemiRadiance(N);
+  let envK = sat((1.0 - rough) * (1.0 - rough));
+  col += mix(envBlur, envSharp, envK) * Fs * skyVis * sat(N.y * 1.5 + 0.35) * skyGain;
   // Crytek-style leaf SSS (GPU Gems 3 Ch16): (-N·L) × (E·L) × thickness.
   // Center thicker / rim thinner + view alignment — must read as transmission, not opaque cards.
   let edge = pow(1.0 - ndv, 1.45);
@@ -776,6 +788,14 @@ fn evalBRDF(
   // Vein / structure leak on the lit face — keeps SSS from reading as a flat wax coat.
   let leak = edge * edge * leafK * max(nl, 0.0) * 0.32;
   col += alb * vec3<f32>(0.48, 1.12, 0.36) * sunR * leak * sh;
+  // OpenPBR Charlie sheen — wet dielectric fuzz, not a second coat lobe.
+  if (leaf < 0.05 && m.wet > 0.08) {
+    let H = normalize(V + L);
+    let ndh = max(dot(N, H), 0.0);
+    let invR = 1.0 / max(rough * 0.85, 0.08);
+    let charlie = (2.0 + invR) * pow(ndh, invR) * (1.0 / (2.0 * PI));
+    col += alb * sunR * charlie * sat(nl) * sh * m.wet * 0.11;
+  }
   return col;
 }
 
@@ -812,11 +832,15 @@ fn shade(world: vec3<f32>, nrm: vec3<f32>, albedo: vec3<f32>, leaf: f32, gloss: 
   let gndBounce = vec3<f32>(0.28, 0.22, 0.14) * dayK * max(-n.y, 0.0) * 0.42
     + vec3<f32>(0.22, 0.2, 0.15) * dayK * sat(n.y) * 0.12 * (1.0 - roof)
     + vec3<f32>(0.2, 0.17, 0.11) * dayK * sat(1.0 - abs(n.y)) * 0.14 * skyVis;
-  var light = (sunR * sunDiff * sh
-    + hemiRadiance(n) * skyVis
-    + gndBounce * skyVis
-    + boltOnSurf(world, n, 1.05) * mix(0.62, 1.0, skyVis)
-    + sunR * vec3<f32>(0.28, 0.44, 0.12) * (0.14 * roof * max(L.y, 0.0) * cs)) * contactAO * mix(1.0, mix(0.55, 0.94, sunDiff), leafK);
+  // GTAO compositing rule (Jimenez 2016 / three.js WebGPU AO): attenuate indirect, keep sun.
+  let contactDir = mix(1.0, contactAO, 0.28);
+  let contactInd = contactAO;
+  var light = (sunR * sunDiff * sh * contactDir
+    + hemiRadiance(n) * skyVis * contactInd
+    + gndBounce * skyVis * contactInd
+    + boltOnSurf(world, n, 1.05) * mix(0.62, 1.0, skyVis) * contactInd
+    + sunR * vec3<f32>(0.28, 0.44, 0.12) * (0.14 * roof * max(L.y, 0.0) * cs) * contactDir)
+    * mix(1.0, mix(0.55, 0.94, sunDiff), leafK);
   let onFloor = 1.0 - smoothstep(0.35, 2.6, world.y - fld.x);
   let floorLit = sat((sh - 0.42) * 2.2) * roof * onFloor * max(L.y, 0.03) * (1.0 - 0.55 * sat(F.wx.x));
   light += sunR * vec3<f32>(1.02, 0.9, 0.58) * floorLit * 0.36;
@@ -1335,6 +1359,7 @@ struct GeoV {
     alb *= mix(1.0, 0.82, washFilm * aboveTide);
   }
   // Phase 1: terrain routes through Material presets (look-space albedo; no texture packs).
+  // WPR-03 / EXP-M01: live wash uses wet-sand preset so film F0 matches the FLIP thin-sheet handoff.
   var terrainMat: Material;
   if (usedSeabed > 0.5 && in.world.y < 0.02) {
     terrainMat = matPresetSeabed(alb, seabedRough);
@@ -1342,9 +1367,20 @@ struct GeoV {
     terrainMat = matPresetCliff(alb);
     terrainMat.gloss = max(terrainMat.gloss, matGloss);
   } else if (sandy > 0.45) {
-    terrainMat = matPresetSand(alb, matGloss);
+    if (washFilm > 0.10 || washDamp > 0.22) {
+      terrainMat = matPresetWetSand(alb);
+      terrainMat.gloss = max(terrainMat.gloss, matGloss);
+      terrainMat.wet = max(terrainMat.wet, sat(washFilm * 1.15 + washDamp * 0.55));
+    } else {
+      terrainMat = matPresetSand(alb, matGloss);
+    }
   } else {
     terrainMat = matPresetRock(alb, matGloss);
+    // WPR-03 EXP-M01: damp rock picks up a thin wet response without inventing a coat lobe.
+    if (washDamp > 0.18 || washFilm > 0.08) {
+      terrainMat.wet = max(terrainMat.wet, sat(washDamp * 0.7 + washFilm * 0.9));
+      terrainMat.gloss = max(terrainMat.gloss, matGloss * 0.85);
+    }
   }
   var col = shadeMaterial(in.world, n, terrainMat);
   let Vt = normalize(F.camPos - in.world);
@@ -1356,14 +1392,15 @@ struct GeoV {
   if (washFilm > 0.04 && underK() < 0.5) {
     // The tongue above the static tide. shade() already has the film's F0, so
     // this is only the sky the water would mirror, and only where tideGloss is not.
+    // WPR-03/07: Cox–Munk dual-lobe glitter (same family as FFT/FLIP sheets), not Blinn wash.
     let Vw = normalize(F.camPos - in.world);
     let nw = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), 0.78));
     let frWet = 0.02 + 0.98 * pow5(1.0 - sat(dot(nw, Vw)));
     let aboveTide = smoothstep(0.04, 0.2, in.world.y);
     let shL = sunShadowN(in.world, n) * cloudShade(in.world.xz, in.world.y);
-    let H = normalize(F.sunDir + Vw);
-    let spec = pow(sat(dot(nw, H)), mix(80.0, 220.0, washFilm)) * washFilm * shL * aboveTide * (1.0 - tideGloss);
-    col += F.sunCol * spec * 0.35 * (1.0 - washFoam * 0.7);
+    let filmK = washFilm * aboveTide * (1.0 - tideGloss) * (1.0 - washFoam * 0.7);
+    let glRough = mix(0.09, 0.028, washFilm);
+    col += coxMunkGlint(nw, Vw, glRough * glRough, frWet * filmK) * shL;
     col = mix(col, applyFog(skyReflect(reflect(-Vw, nw)), in.world), sat(frWet * washFilm * 0.78 * (1.0 - tideGloss)));
   }
   if (washFoam > 0.02) {
@@ -1400,7 +1437,6 @@ struct MeshV {
   @location(4) @interpolate(perspective, centroid) uv: vec2<f32>,
   @location(5) @interpolate(perspective, centroid) rest: vec3<f32>,
   @location(6) @interpolate(flat) fade: f32,
-  @location(7) @interpolate(flat) leaf: f32,
 }
 struct MeshIn {
   @location(0) p: vec3<f32>,
@@ -1652,7 +1688,6 @@ fn bodyPush(w: vec3<f32>, rad: f32) -> vec3<f32> {
   o.kind = in.n.w;
   o.uv = in.uv;
   o.fade = floor(in.i1.z * 0.5);
-  o.leaf = fract(in.n.w) * 2.5;
   o.clip = F.viewProj * vec4<f32>(o.world, 1.0);
   return o;
 }
@@ -1797,32 +1832,17 @@ struct MeshOut {
   if (in.fade > 0.5) {
     let coarse = in.fade > 64.5;
     let share = (in.fade - select(0.0, 64.0, coarse)) / 64.0;
-    let keep = select(share, 1.0 - share, coarse);
-    if (in.kind > 1.5 && in.kind < 2.5) {
-      let gate = sat((keep - in.leaf * 0.5) / 0.55);
-      if (gate < 0.02) { discard; }
-      if (${samples} > 1) {
-        let n = u32(gate * 4.0 + 0.5);
-        mask = select(sampleSet(n), 15u ^ sampleSet(4u - min(n, 4u)), coarse);
-        if (mask == 0u) { discard; }
-      } else if (gate < lodBayer(vec2<u32>(in.clip.xy))) {
-        // Screen-space ordered dissolve (same family as bark/crown) — no midpoint pop.
-        discard;
-      }
+    // Both meshes use the same threshold: wherever their geometry overlaps,
+    // precisely one LOD owns the pixel/sample. Leaf silhouettes are cut below.
+    if (${samples} > 1) {
+      let px = vec2<u32>(in.clip.xy);
+      let jit = (f32(((px.x & 1u) * 2u) ^ ((px.y & 1u) * 3u)) + 0.5) * 0.25;
+      mask = sampleSet(u32(share * 4.0 + jit));
+      if (coarse) { mask = 15u ^ mask; }
+      if (mask == 0u) { discard; }
     } else {
-      if (${samples} > 1) {
-        // MSAA path: coverage via sample mask (ordered, not hashed stipple).
-        let px = vec2<u32>(in.clip.xy);
-        let jit = (f32(((px.x & 1u) * 2u) ^ ((px.y & 1u) * 3u)) + 0.5) * 0.25;
-        mask = sampleSet(u32(share * 4.0 + jit));
-        if (coarse) { mask = 15u ^ mask; }
-        if (mask == 0u) { discard; }
-      } else {
-        // No MSAA: stable screen-space ordered dissolve (4×4 Bayer on clip pixels).
-        // Replaces the hard midpoint pop. Not world-space hash (foliage haze), not
-        // naive alpha blend — coverage is binary per fragment, silhouette-preserving.
-        if (keep < lodBayer(vec2<u32>(in.clip.xy))) { discard; }
-      }
+      let fine = share >= lodBayer(vec2<u32>(in.clip.xy));
+      if (coarse == fine) { discard; }
     }
   }
   var n = normalize(in.nrm);
@@ -2399,12 +2419,12 @@ fn seaBands(dist: f32, foot: f32) -> vec4<f32> {
   return vec4<f32>(fine, midK, farK, roughLift);
 }
 
-// roughness still kills far chop fireflies.
+// Vapor 2026 / Cox–Munk RMS slope: grazing chrome damps as sigma rises (not flat Schlick).
 fn waterFresnel(ndv: f32, rough: f32) -> f32 {
-  let f0 = 0.02;
-  let grazing = max(1.0 - rough * 1.05, f0);
-  let schlick = f0 + (grazing - f0) * pow5(1.0 - ndv);
-  return mix(schlick * 0.82, schlick, smoothstep(0.12, 0.78, 1.0 - ndv));
+  let sigma = clamp(rough, 0.002, 0.45);
+  let n = max(ndv, 0.001);
+  let p = 5.0 * exp(-2.69 * sigma);
+  return 0.02 + 0.98 * pow(1.0 - n, p) / (1.0 + 22.7 * pow(sigma, 1.5));
 }
 
 // One optical model for the FFT sheet and the FLIP sheet. The solvers stay where they are.
@@ -2419,7 +2439,10 @@ fn waterBody(sunLit: f32) -> WaterLit {
     + hazeColor(vec3<f32>(-0.7, 0.35, 0.0)) * 0.12
     + hazeColor(vec3<f32>(0.0, 0.35, 0.7)) * 0.12
     + hazeColor(vec3<f32>(0.0, 0.35, -0.7)) * 0.12;
-  let hemi = skyHemi * (1.4 + 0.7 * max(F.sunDir.y, 0.0));
+  // WPR-08: one lighting state — moon fills hemi at night so shore water matches the sky bake.
+  let night = sat(F.sunTrue.w);
+  let moonLift = night * sat(F.astroB.w * 16.0);
+  let hemi = skyHemi * (1.4 + 0.7 * max(F.sunDir.y, 0.0) + moonLift * 0.55);
   let hemiNorm = hemi / max(max(hemi.r, hemi.g), max(hemi.b, 1e-3));
   let bodyK = mix(0.45, 1.0, sunLit);
   var o: WaterLit;
@@ -2454,13 +2477,16 @@ fn foamShade(N: vec3<f32>, cover: f32, sunLit: f32, hemi: vec3<f32>) -> vec3<f32
   let alb = vec3<f32>(0.94, 0.95, 0.92);
   let sky = hemi * 0.22;
   let sun = F.sunCol * ndl * mix(0.55, 1.08, sunLit);
-  return alb * (sky + sun * mix(0.45, 1.0, sat(cover)));
+  // Dupuy–Bruneton: bubble multiple-scatter wrap so foam is not a Lambert slab.
+  let wrap = sat((-dot(N, F.sunDir)) * 0.35 + 0.12) * sat(cover);
+  return alb * (sky + sun * mix(0.45, 1.0, sat(cover)) + F.sunCol * wrap * 0.28 * sunLit);
 }
 // A crest a few decimetres thick. The same W_KD: red dies, green-blue comes through.
 fn crestGlow(V: vec3<f32>, amount: f32, sunLit: f32) -> vec3<f32> {
   let back = pow(sat(dot(normalize(vec3<f32>(F.sunDir.x, max(F.sunDir.y, 0.06), F.sunDir.z)), -V)), 2.6);
   let tint = exp(-W_KD * 28.0);
-  return F.sunCol * tint * sat(amount) * (0.25 + 0.75 * back) * sunLit;
+  // Vapor / Beer SSS: emerald scatter toward the eye through a thin crest.
+  return F.sunCol * tint * vec3<f32>(0.62, 1.12, 1.08) * sat(amount) * (0.25 + 0.75 * back) * sunLit;
 }
 
 // Unpolarized dielectric. eta = n_incident / n_transmitted. Returns 1 inside total internal reflection.
@@ -2474,19 +2500,19 @@ fn fresnelDielectric(cosI: f32, eta: f32) -> f32 {
   return 0.5 * (rs * rs + rp * rp);
 }
 
-// and the glitter on it.
-fn ggxGlint(N: vec3<f32>, V: vec3<f32>, rough: f32, fres: f32) -> vec3<f32> {
-  let a = max(rough, 0.002);
-  let a2 = a * a;
+// Cox–Munk 1954 glitter (Vapor WebGPU 2026): Beckmann slope PDF + wind sheen. Dual GGX was a stand-in.
+fn coxMunkGlint(N: vec3<f32>, V: vec3<f32>, sigma2: f32, fres: f32) -> vec3<f32> {
   let H = normalize(V + F.sunDir);
-  let ndh = max(dot(N, H), 0.0);
-  let ndv = max(dot(N, V), 0.001);
+  let wind = normalize(F.wind.xy + vec2<f32>(1e-5, 0.0));
+  let slope = H.xz / max(H.y, 0.08);
+  let along = sat(dot(normalize(slope + wind * 1e-4), wind));
+  let s2 = max(sigma2 * mix(1.32, 0.70, along * along), 0.0015);
+  let c = max(dot(N, H), 0.05);
+  let c2 = c * c;
+  let lobe = exp(-(1.0 - c2) / (c2 * s2)) / (PI * s2 * c2 * c2);
+  let sheen = exp(-(1.0 - c2) / (c2 * s2 * 7.0));
   let ndl = max(dot(N, F.sunDir), 0.0);
-  let d = ndh * ndh * (a2 - 1.0) + 1.0;
-  let D = a2 / max(PI * d * d, 1e-6);
-  let k = a2 * 0.5;
-  let G = (ndv / (ndv * (1.0 - k) + k)) * (ndl / (ndl * (1.0 - k) + k));
-  return F.sunCol * (D * G * fres * ndl) / (4.0 * ndv);
+  return F.sunCol * (min(lobe, 30.0) + sheen * 0.32) * fres * ndl;
 }
 
 fn capillary(xz: vec2<f32>, dist: f32) -> vec2<f32> {
@@ -2684,7 +2710,7 @@ fn farOcean(xz: vec2<f32>) -> vec3<f32> {
   let cs = cloudShade(xz, 0.0);
   base *= mix(0.55, 1.0, cs);
   var col = mix(base, reflCol, fres * (1.0 - foam * 0.5) * (1.0 - band.z * 0.15));
-  col += ggxGlint(N, V, max(rough, 0.032), fres) * mix(0.09, 0.03, band.z) * (1.0 - foam) * cs;
+  col += coxMunkGlint(N, V, max(rough, 0.032) * max(rough, 0.032), fres) * mix(0.09, 0.03, band.z) * (1.0 - foam) * cs;
   col += boltOnSurf(world, N, 0.2);
   return airMix(col, -V, distS);
 }
@@ -3246,6 +3272,138 @@ fn worldAt(frag: vec2<f32>, depth: f32) -> vec3<f32> {
   let ndc = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
   let w = F.invViewProj * ndc;
   return w.xyz / max(w.w, 1e-4);
+}
+
+fn depthNormal(px: vec2<i32>, dep: f32) -> vec3<f32> {
+  let lim = vec2<i32>(F.res) - vec2<i32>(1);
+  let o = worldAt(vec2<f32>(px) + 0.5, dep);
+  let pxR = min(px + vec2<i32>(1, 0), lim);
+  let pxU = min(px + vec2<i32>(0, 1), lim);
+  let r = worldAt(vec2<f32>(pxR) + 0.5, textureLoad(sceneDepth, pxR, 0));
+  let u = worldAt(vec2<f32>(pxU) + 0.5, textureLoad(sceneDepth, pxU, 0));
+  return normalize(cross(r - o, u - o));
+}
+
+// Jimenez GTAO + screen-space bounce (SSGI). Temporal slice rotation. rgb = bounce, a = AO.
+fn giGather(px: vec2<i32>, dep: f32) -> vec4<f32> {
+  if (dep >= 0.9995) { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
+  let origin = worldAt(vec2<f32>(px) + 0.5, dep);
+  let n = depthNormal(px, dep);
+  let lim = vec2<i32>(F.res) - vec2<i32>(1);
+  let spin = fract(F.time * 0.37) * 2.0944;
+  var occ = 0.0;
+  var bounce = vec3<f32>(0.0);
+  for (var s = 0; s < 3; s++) {
+    let a = f32(s) * 1.0472 + 0.31 + spin;
+    let dir = vec2<f32>(cos(a), sin(a));
+    var h = 0.0;
+    var b = vec3<f32>(0.0);
+    for (var k = 1; k <= 4; k++) {
+      let sp = clamp(vec2<i32>(vec2<f32>(px) + dir * f32(k) * 4.0), vec2<i32>(0), lim);
+      let sd = textureLoad(sceneDepth, sp, 0);
+      if (sd >= 0.9995) { continue; }
+      let sw = worldAt(vec2<f32>(sp) + 0.5, sd);
+      let v = sw - origin;
+      let dist = length(v);
+      let w = sat(dot(n, v / max(dist, 1e-3))) * exp(-dist * 0.07);
+      h = max(h, w);
+      b += textureLoad(sceneTex, sp, 0).rgb * w;
+    }
+    occ += h;
+    bounce += b;
+  }
+  let ao = mix(1.0, 1.0 - occ * 0.28, 0.82);
+  return vec4<f32>(bounce * 0.22, ao);
+}
+fn gtao(px: vec2<i32>, dep: f32) -> f32 {
+  return giGather(px, dep).a;
+}
+
+// Screen-space contact shadows along the sun (depth march). Complements the shadow maps.
+fn ssShadow(px: vec2<i32>, dep: f32) -> f32 {
+  if (dep >= 0.9995 || F.sunDir.y < 0.02) { return 1.0; }
+  let origin = worldAt(vec2<f32>(px) + 0.5, dep);
+  let lim = vec2<i32>(F.res) - vec2<i32>(1);
+  var p = origin + F.sunDir * 0.07;
+  var occ = 0.0;
+  for (var i = 0; i < 6; i++) {
+    p += F.sunDir * (0.11 + f32(i) * 0.07);
+    let clip = F.viewProj * vec4<f32>(p, 1.0);
+    if (clip.w <= 1e-4) { break; }
+    let ndc = clip.xy / clip.w;
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if (min(uv.x, uv.y) < 0.002 || max(uv.x, uv.y) > 0.998) { break; }
+    let sp = clamp(vec2<i32>(uv * F.res), vec2<i32>(0), lim);
+    let sd = textureLoad(sceneDepth, sp, 0);
+    if (sd >= 0.9995) { continue; }
+    let sw = worldAt(vec2<f32>(sp) + 0.5, sd);
+    let along = dot(sw - origin, F.sunDir);
+    if (along > 0.04 && length(sw - p) < 0.38 + f32(i) * 0.06) {
+      occ = max(occ, exp(-along * 0.35));
+    }
+  }
+  return 1.0 - occ * 0.72;
+}
+
+// Karis TAA: reproject with prevVP, neighborhood-clamp history. Sky/stars skip (WPR-02 opaque).
+fn taaResolve(px: vec2<i32>, col: vec3<f32>, dep: f32) -> vec3<f32> {
+  if (dep >= 0.9995) { return col; }
+  let world = worldAt(vec2<f32>(px) + 0.5, dep);
+  let prev = F.prevVP * vec4<f32>(world, 1.0);
+  let ndc = prev.xy / max(prev.w, 1e-4);
+  let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+  if (min(uv.x, uv.y) < 0.0 || max(uv.x, uv.y) > 1.0) { return col; }
+  let lim = vec2<i32>(F.res) - vec2<i32>(1);
+  let hp = clamp(vec2<i32>(uv * F.res), vec2<i32>(0), lim);
+  var hist = textureLoad(histTex, hp, 0).rgb;
+  if (dot(hist, vec3<f32>(0.2126, 0.7152, 0.0722)) < 1e-4) { return col; }
+  var mn = col;
+  var mx = col;
+  for (var y = -1; y <= 1; y++) {
+    for (var x = -1; x <= 1; x++) {
+      let s = textureLoad(sceneTex, clamp(px + vec2<i32>(x, y), vec2<i32>(0), lim), 0).rgb;
+      mn = min(mn, s);
+      mx = max(mx, s);
+    }
+  }
+  hist = clamp(hist, mn, mx);
+  let still = sat(1.0 - length(vec2<f32>(hp - px)) * 0.12);
+  // Reactive: large luma jumps (leaves/waves) drop history — Yang TAA survey.
+  let dL = abs(dot(col, vec3<f32>(0.2126, 0.7152, 0.0722)) - dot(hist, vec3<f32>(0.2126, 0.7152, 0.0722)));
+  let react = 1.0 - sat(dL * 2.4);
+  return mix(col, hist, 0.86 * still * react);
+}
+
+// Stochastic-style SSR against scene depth (pmndrs reflections / FFX SSSR idea, no Hi-Z).
+// rgb = hit color, a = confidence. Miss → 0 so caller keeps sky/planar.
+fn ssrHit(origin: vec3<f32>, R: vec3<f32>, rough: f32) -> vec4<f32> {
+  // Roughness cone: GGX-style jitter of the reflection ray (stochastic SSR).
+  let jx = n2(origin.xz * 0.31 + vec2<f32>(F.time * 0.7, 3.1)) - 0.5;
+  let jy = n2(origin.xz * 0.27 + vec2<f32>(F.time * 0.51, 8.2)) - 0.5;
+  var Rd = normalize(R + vec3<f32>(jx, 0.0, jy) * rough * 0.55);
+  var p = origin + Rd * 0.18;
+  let lim = vec2<i32>(F.res) - vec2<i32>(1);
+  for (var i = 0; i < 10; i++) {
+    p += Rd * (0.28 + f32(i) * 0.14);
+    let clip = F.viewProj * vec4<f32>(p, 1.0);
+    if (clip.w <= 1e-4) { break; }
+    let ndc = clip.xy / clip.w;
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if (min(uv.x, uv.y) < 0.004 || max(uv.x, uv.y) > 0.996) { break; }
+    let sp = clamp(vec2<i32>(uv * F.res), vec2<i32>(0), lim);
+    let sd = textureLoad(sceneDepth, sp, 0);
+    if (sd >= 0.9995) { continue; }
+    let sw = worldAt(vec2<f32>(sp) + 0.5, sd);
+    let along = dot(sw - origin, Rd);
+    if (along < 0.08) { continue; }
+    let err = length(sw - p);
+    if (err < 0.55 + f32(i) * 0.1) {
+      let edge = 1.0 - smoothstep(0.92, 0.998, max(abs(uv.x - 0.5), abs(uv.y - 0.5)) * 2.0);
+      let conf = sat(1.0 - rough * 2.4) * sat(1.0 - f32(i) / 10.0) * edge;
+      return vec4<f32>(textureLoad(sceneTex, sp, 0).rgb, conf);
+    }
+  }
+  return vec4<f32>(0.0);
 }
 
 @fragment fn fsBoltVol(in: SkyV) -> @location(0) vec4<f32> {
@@ -3862,19 +4020,27 @@ fn silhouetteAA(px: vec2<i32>, col: vec3<f32>) -> vec3<f32> {
 }
 // Spatial glow for energy above the same 1.15 knee present() already shoulders.
 // Linear only — not a second grade. P0-A: keep bloom modest; it is not photorealism.
+// WPR night look: reject lone-tap star ghosts (8-dot flashing octagons). Stars stay in nightSky.
 fn bloomAdd(px: vec2<i32>, center: vec3<f32>) -> vec3<f32> {
   let stepPx = max(i32(min(F.res.x, F.res.y) / 110.0), 2);
   let centerL = dot(center, vec3<f32>(0.2126, 0.7152, 0.0722));
   var acc = center * (max(centerL - 1.15, 0.0) / max(centerL, 1e-3));
+  var tapAcc = vec3<f32>(0.0);
+  var brightN = 0.0;
   for (var i = 0; i < 8; i++) {
     let a = f32(i) * 0.785398 + 0.392699;
     let rad = f32(stepPx) * select(1.15, 2.35, i > 3);
     let o = vec2<i32>(i32(cos(a) * rad), i32(sin(a) * rad));
     let s = textureLoad(sceneTex, clamp(px + o, vec2<i32>(0), vec2<i32>(F.res) - vec2<i32>(1)), 0).rgb;
     let luma = dot(s, vec3<f32>(0.2126, 0.7152, 0.0722));
-    acc += s * (max(luma - 1.15, 0.0) / max(luma, 1e-3));
+    let w = max(luma - 1.15, 0.0) / max(luma, 1e-3);
+    tapAcc += s * w;
+    brightN += select(0.0, 1.0, w > 0.0);
   }
-  return acc * (0.12 / 9.0);
+  if (centerL <= 1.15 && brightN < 2.5) {
+    return vec3<f32>(0.0);
+  }
+  return (acc + tapAcc) * (0.12 / 9.0);
 }
 @fragment fn fsBlit(in: SkyV) -> @location(0) vec4<f32> {
   let px = vec2<i32>(in.clip.xy);
@@ -3889,7 +4055,13 @@ fn bloomAdd(px: vec2<i32>, center: vec3<f32>) -> vec3<f32> {
     return vec4<f32>(clamp(select(raw, tonemap(raw * 1.35), F.uwDebug < 1.5), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
   }
   let sceneCol = textureLoad(sceneTex, px, 0).rgb;
-  let linear = airOver(silhouetteAA(px, sceneCol), in.clip.xy) + bloomAdd(px, sceneCol);
+  let dep = textureLoad(sceneDepth, px, 0);
+  var lit = silhouetteAA(px, sceneCol);
+  let gi = giGather(px, dep);
+  lit = lit * mix(1.0, gi.a, 0.45) + gi.rgb * 0.14;
+  lit *= mix(1.0, ssShadow(px, dep), 0.34);
+  var linear = airOver(lit, in.clip.xy) + bloomAdd(px, sceneCol);
+  linear = taaResolve(px, linear, dep);
   return vec4<f32>(present(linear, in.clip.xy), 1.0);
 }
 
@@ -4099,6 +4271,8 @@ fn hidden(clip: vec4<f32>) -> bool {
     let c2 = textureSampleLevel(reflTex, reflSamp, uv - vec2<f32>(blur * 0.1, blur * 1.7), 0.0);
     let rs = (c0 + c1 + c2) * 0.3333;
     reflCol = mix(reflCol, rs.rgb / max(rs.a, 1e-3), sat(rs.a) * conf * (1.0 - foam * 0.65) * reflK);
+    let ssr = ssrHit(in.world, Rdir, rough);
+    reflCol = mix(reflCol, ssr.rgb, ssr.a * (1.0 - foam * 0.7) * reflK);
   }
 
   let lit = sunShadow(in.world);
@@ -4164,13 +4338,12 @@ fn hidden(clip: vec4<f32>) -> bool {
   let foamMix = mix(foam * 0.86, laceMix, shoreK);
   col = mix(col, foamCol, foamMix);
 
-  // Dual-lobe GGX sun glitter (tight specular sparkles + softer wind-roughened sheen)
+  // Cox–Munk sun glitter (tight sparkle + wind sheen in one PDF; FFT sheet).
   let foamK = 1.0 - foam * 0.88;
   let glK = open * ww.w * (1.0 - band.z * 0.82);
   let glRough = mix(0.016, 0.068, band.w) + clamp(foot * 0.04 + toksvig * 0.04, 0.0, 0.08);
   let glN = normalize(N + vec3<f32>(-gl.x, 0.0, -gl.y) * glK * 0.85);
-  var spec = ggxGlint(glN, V, glRough, fresShore * reflK * 0.9);
-  spec += ggxGlint(N, V, min(glRough * 2.6 + 0.035, 0.26), fresShore * reflK * 0.35);
+  let spec = coxMunkGlint(glN, V, glRough * glRough, fresShore * reflK);
   col += spec * foamK * sunLit * mix(0.95, 0.45, band.z) * (1.0 - fresK * 0.18);
   col += boltOnSurf(in.world, N, 0.22);
 
@@ -4411,7 +4584,9 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   let sunLit = lit * cloudShade(W.xz, W.y);
   let wb = waterBody(sunLit);
   let overSea = smoothstep(-0.02, -0.35, bedY);
-  let optPath = max(thick * 0.78, aboveBed * 0.55 * overSea);
+  // Dense fine kernels accumulate less thickness per splat — lean on path length so the sheet
+  // still reads as absorbing water rather than clear glass beads.
+  let optPath = max(thick * 0.92, aboveBed * 0.62 * overSea);
   var base = wb.deep;
   if (dep < 0.99999) {
     let bend = N.xz * clamp(optPath, 0.02, 1.6) * 6.5 * F.mat.z;
@@ -4435,8 +4610,11 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   let reflK = sat(F.mat.y);
   let rough = clamp(0.018 + sat(F.mat.x) * 0.045 + foam * 0.18 + spd * 0.025, 0.016, 0.28);
   let fres = waterFresnel(ndv, rough);
+  // WPR-07: same thin-sand Fresnel ease as the FFT sheet (P0-C) so FLIP/terrain meet.
   let sandSheetF = smoothstep(-0.06, 0.16, bedY) * smoothstep(0.62, 0.1, thick);
-  let fresUse = fres * mix(1.0, 0.62, sandSheetF);
+  let thinSand = smoothstep(0.32, 0.05, aboveBed) * smoothstep(-0.1, 0.08, bedY);
+  let fresShore = mix(fres, 0.02 + (fres - 0.02) * 0.38, thinSand * 0.7);
+  let fresUse = fresShore * mix(1.0, 0.68, sandSheetF);
   var Rdir = reflect(-V, N);
   Rdir.y = abs(Rdir.y) * 0.35 + max(Rdir.y, 0.0) * 0.65;
   Rdir = normalize(Rdir);
@@ -4447,7 +4625,11 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
     ruv.x += clamp(N.z * 0.05, -0.06, 0.06) * reflK;
     ruv = clamp(ruv, vec2<f32>(0.004), vec2<f32>(0.996));
     let rs = textureSampleLevel(reflTex, reflSamp, ruv, 0.0);
-    reflCol = mix(reflCol, rs.rgb / max(rs.a, 1e-3), sat(rs.a) * 0.65 * (1.0 - foam * 0.7) * reflK);
+    // Confidence-weighted planar blend (WPR research: miss → sky, not a hard cut).
+    let reflConf = sat(rs.a) * (1.0 - foam * 0.7) * reflK * mix(1.0, 0.55, sandSheetF);
+    reflCol = mix(reflCol, rs.rgb / max(rs.a, 1e-3), reflConf * 0.65);
+    let ssr = ssrHit(W, Rdir, rough);
+    reflCol = mix(reflCol, ssr.rgb, ssr.a * (1.0 - foam * 0.7) * reflK);
   }
 
   let foamCol = foamShade(N, foam, sunLit, wb.hemi);
@@ -4457,23 +4639,25 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   let foamMix = mix(foam * 0.92, foam * smoothstep(0.08, 0.72, foam), onSand);
   col = mix(col, foamCol, foamMix);
 
-  // Crisp GGX sun highlights on wet curving wave face
-  let spec = ggxGlint(N, V, max(rough, 0.020), fres * reflK * 0.95);
-  col += spec * (1.0 - foam * 0.88) * sunLit;
+  // WPR-07 / Cox–Munk: same glitter PDF as the FFT sheet (wind-anisotropic Beckmann).
+  let glRough = clamp(rough * 0.85 + spd * 0.02, 0.016, 0.12);
+  col += coxMunkGlint(N, V, glRough * glRough, fresUse * reflK) * (1.0 - foam * 0.88) * sunLit;
   col += boltOnSurf(W, N, 0.22);
 
   col = airMix(col, -V, distS);
-  // Require real multi-particle thickness so isolated stray droplets never pop as discrete blobs,
-  // and feather thin swash smoothly into an organic liquid shoreline sheet on wet sand.
+  // Kill sparse translucent spheres: only draw where enough fine kernels overlap into a sheet.
+  // Feather thin swash into wet sand; open-water loners stay discarded.
   let onDrySand = smoothstep(-0.08, 0.14, bedY);
   let edgeOrg = (n2(W.xz * 2.1 + vec2<f32>(F.time * 0.14, -F.time * 0.10)) - 0.5) * 0.11 * onDrySand;
-  let thickFloor = mix(0.14, 0.25, onDrySand);
-  let thickCeil = mix(0.32, 0.52, onDrySand);
-  let sheetAlpha = smoothstep(thickFloor, thickCeil, thick + edgeOrg + foam * 0.07 * (1.0 - onDrySand * 0.72));
+  let thickFloor = mix(0.18, 0.30, onDrySand);
+  let thickCeil = mix(0.38, 0.58, onDrySand);
+  let sheetAlpha = smoothstep(thickFloor, thickCeil, thick + edgeOrg + foam * 0.06 * (1.0 - onDrySand * 0.72));
   let sandFade = smoothstep(0.40, 0.05, bedY);
   let underFade = 1.0 - smoothstep(0.48, 0.85, F.under);
-  let alpha = sat(sheetAlpha * edgeFade * clear * mix(1.0, sandFade, onDrySand) * underFade);
-  if (alpha < 0.015) { discard; }
+  // Once the sheet is thick enough, keep it nearly opaque so it reads as water body, not glass.
+  let bodyAlpha = mix(0.72, 1.0, smoothstep(thickFloor, thickCeil + 0.18, thick));
+  let alpha = sat(sheetAlpha * bodyAlpha * edgeFade * clear * mix(1.0, sandFade, onDrySand) * underFade);
+  if (alpha < 0.02) { discard; }
   return vec4<f32>(present(airOver(col, in.clip.xy), in.clip.xy), alpha);
 }
 

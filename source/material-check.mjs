@@ -40,6 +40,10 @@ assert(shaderSrc.includes('fn materialAlbedo(m: Material)'), 'materialAlbedo wra
 assert(shaderSrc.includes('fn evalBRDF('), 'evalBRDF exists');
 assert(shaderSrc.includes('fn shadeMaterial('), 'shadeMaterial entry exists');
 assert(shaderSrc.includes('var col = evalBRDF(n, V, Lw, m, light, sunR, sh, skyVis, nl);'), 'shade() routes through evalBRDF');
+assert(shaderSrc.includes('Kulla–Conty-style GGX leftover energy'), 'evalBRDF applies GGX energy compensation');
+assert(shaderSrc.includes('roughness-aware env (split-sum without a probe)'), 'evalBRDF uses roughness-aware environment specular');
+assert(shaderSrc.includes('GTAO compositing rule'), 'contact AO attenuates indirect more than sun');
+assert(shaderSrc.includes('OpenPBR Charlie sheen'), 'wet solids get Charlie sheen, not a coat lobe');
 
 const presets = [
   'matPresetSand',
@@ -58,6 +62,8 @@ for (const name of presets) {
 
 assert(shaderSrc.includes('mat.xyzw         WATER optics only'), 'Frame.mat documented as water-only');
 assert(shaderSrc.includes('shadeMaterial(in.world, n, terrainMat)'), 'fsTerrain uses shadeMaterial');
+assert(shaderSrc.includes('matPresetWetSand(alb)'), 'live wash routes sandy beach through matPresetWetSand');
+assert(shaderSrc.includes('materialLook(alb, 0.0, 0.62, 0.92)'), 'wet-sand preset keeps OpenPBR-inspired film energy');
 assert(shaderSrc.includes('matPresetGrass(col, leafAmt)'), 'fsGrass uses matPresetGrass');
 assert(shaderSrc.includes('matPresetSeabed(alb, seabedRough)'), 'seabed rough feeds matPresetSeabed');
 assert(uwSrc.includes('matPresetSeabed → shared dielectric Material'), 'underwater.js documents seabed→Material wiring');

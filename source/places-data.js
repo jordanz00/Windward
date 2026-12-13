@@ -50,7 +50,7 @@ var nShots = function (world) {
   const fly = (x, y, z, yaw, pitch) => ({ x: x, y: y, z: z, yaw: yaw, pitch: pitch, fly: true, dive: 0 });
   // 1. Palm beach. On the sand a few strides back from the wash, palms framing the left
   // edge and the shore running away as a leading line toward the turquoise.
-  const shot1 = walk(-176, -36, -2.094, -0.04);
+  const shot1 = walk(-171, -42, -2.05, -0.04);
   // 2. Horseshoe from the high bank. The horizon sits on the upper third, the lagoon
   // fills the middle, and the palms of the near shore close the lower right.
   const shot2 = walk(33.99, 21.73, 1.198, -0.22);
@@ -72,7 +72,7 @@ var nShots = function (world) {
   const shot6 = fly(235, -4.52, 20, -2.618, -0.1);
   // 7. Headland clearing. Out of the trees onto the grass, broadleaf trees framing
   // both sides, the sea open ahead.
-  const shot7 = walk(1, -56, -0.262, -0.15);
+  const shot7 = walk(1, -56, -0.5, -0.15);
   // 8. The wreck. Underwater, 12 m down and 25 m off the hull's open flank (the bed falls away behind the lens):
   // the whole hull stands behind the half-buried chest, with boulders and weed
   // either side and the water column above.

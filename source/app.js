@@ -110,6 +110,16 @@ function perspective(out, fovy, aspect, near, far) {
   out[8] = 0; out[9] = 0; out[10] = far * ri; out[11] = -1;
   out[12] = 0; out[13] = 0; out[14] = near * far * ri; out[15] = 0;
 }
+// Karis 2014 Halton-23 subpixel jitter. Applied only to the display projection, never shadows.
+const HALTON23 = [
+  [0.5, 1 / 3], [0.25, 2 / 3], [0.75, 1 / 9], [0.125, 4 / 9],
+  [0.625, 7 / 9], [0.375, 2 / 9], [0.875, 5 / 9], [0.0625, 8 / 9]
+];
+function jitterProjection(out, w, h, frame) {
+  const hlt = HALTON23[frame & 7];
+  out[8] += (hlt[0] * 2 - 1) / Math.max(w, 1);
+  out[9] += (hlt[1] * 2 - 1) / Math.max(h, 1);
+}
 function viewFrom(eye, right, up, fwd, out) {
   const zx = -fwd[0], zy = -fwd[1], zz = -fwd[2];
   out[0] = right[0]; out[1] = up[0]; out[2] = zx; out[3] = 0;
@@ -1712,6 +1722,8 @@ async function main() {
     const simLayout = layoutOf(device, FS, 'tu');
     const zLetter = MS > 1 ? 'm' : 'd';
     const waterLayout = layoutOf(device, VS | FS, 't' + zLetter + 'fs-ttf------t');
+    // Blit-only group: scene, depth, air, history. FS-only so we stay under the 16-texture cap.
+    const blitLayout = layoutOf(device, FS, 't' + zLetter + '-s---ft');
     // The air pass reads the scene's depth and nothing else from the second group.
     // Binding 13 is the cloud buffer. The air pass folds it in so water stays under 16 sampled textures.
     const airLayout = layoutOf(device, FS, zLetter + '-----------f', 1);
@@ -1731,6 +1743,7 @@ async function main() {
     const boltLayout = layoutOf(device, FS, '-' + zLetter + '------vsf');
     const boltPL = device.createPipelineLayout({ bindGroupLayouts: [ubLayout, boltLayout] });
     const waterPL = device.createPipelineLayout({ bindGroupLayouts: [geoLayout, waterLayout] });
+    const blitPL = device.createPipelineLayout({ bindGroupLayouts: [ubLayout, blitLayout] });
     const cloudPL = device.createPipelineLayout({ bindGroupLayouts: [ubLayout, cloudLayout] });
 
     // A vertex buffer layout from [location, byte offset, float count] triples.
@@ -1855,7 +1868,7 @@ async function main() {
     const shadowZGrass = { ...shadowZ, depthBias: 0, depthBiasSlopeScale: 0.35, depthBiasClamp: 0.0008 };
     pipe('shadowGrass', groundPL, 'vsShadowGrass', null, { buffers: [vbuf(24, [[0, 0, 3], [1, 16, 2]]), oneVec4], depth: shadowZGrass });
     // The finished scene goes to the screen through the water's own two groups.
-    pipe('blit', waterPL, 'vsSky', 'fsBlit', { format: format, depth: noZ });
+    pipe('blit', blitPL, 'vsSky', 'fsBlit', { format: format, depth: noZ });
     // #114-era SSFR composite: fine-particle shoreline fluid over the FFT/FLIP mesh.
     pipe('fluidShade', waterPL, 'vsSky', 'fsFluidShade', { format: format, blend: over, depth: noZ });
     // Grass and air are in the opening view. Drops is the same pipeline as the wave spray
@@ -2132,7 +2145,7 @@ async function main() {
       // pandanus 5
       59, 11, 35, 41, 65
     ];
-    // Forest trees: longer mid cut so canopy LOD eases under hysteresis + ordered dissolve.
+    // Forest trees: longer mid cut so canopy LOD eases through the ordered dissolve.
     const treeIds = treeSeeds.map((sd) => scatter.proto([makeTree(sd, 0), makeTree(sd, 1), makeTree(sd, 2)], 7.5, [120, 260], [70, 190]));
     let trees = 0;
     const treeSites = [];
@@ -2889,9 +2902,11 @@ async function main() {
       return;
     }
     mark('wgsl');
-    const uf = new Float32Array(332);
-    const ur = new Float32Array(332);
-    const un = new Float32Array(332);
+    const uf = new Float32Array(348);
+    const ur = new Float32Array(348);
+    const un = new Float32Array(348);
+    const prevVP = new Float32Array(16);
+    let havePrevVP = false;
     for (let i = 0; i < 8; i++) {
       const w = WAVES[i];
       const L = Math.hypot(w[0], w[1]) || 1;
@@ -2900,9 +2915,9 @@ async function main() {
     }
     ur.set(uf);
 
-    const ubuf = device.createBuffer({ size: 1328, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    const rbuf = device.createBuffer({ size: 1328, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    const nbuf = device.createBuffer({ size: 1328, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const ubuf = device.createBuffer({ size: 1392, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const rbuf = device.createBuffer({ size: 1392, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const nbuf = device.createBuffer({ size: 1392, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
     const htex = device.createTexture({
       size: [q.hres, q.hres],
@@ -3169,7 +3184,7 @@ async function main() {
     PERF.pipeBoot = PERF.pipeMs ? { ...PERF.pipeMs } : null;
     PERF.pipeBootMax = PERF.pipeMax || null;
     const shadowPass = passOf(undefined, null, shadowView);
-    let sceneTex = null, sceneDepth = null, swapDepth = null, reflTex = null, reflDepth = null, airTex = null, cloudTex = null, bgAir = null, bgBolt = null, bgCloud = null;
+    let sceneTex = null, sceneDepth = null, swapDepth = null, reflTex = null, reflDepth = null, airTex = null, cloudTex = null, histTex = null, bgAir = null, bgBolt = null, bgCloud = null, bgBlit = null;
     let sceneMS = null, reflMS = null;
     let readTex = null, readDepth = null, readBuf = null, readBpr = 0;
     let bgGeoSet = [null, null], bgGeoR, bgUB, bgUBR, bgWater;
@@ -3214,9 +3229,13 @@ async function main() {
       w = Math.max(2, (w * dynScale) | 0); h = Math.max(2, (h * dynScale) | 0);
       canvas.width = w; canvas.height = h;
       context.configure({ device: device, format: format, alphaMode: 'opaque' });
-      destroyTex(sceneTex); destroyTex(sceneDepth); destroyTex(swapDepth); destroyTex(reflTex); destroyTex(reflDepth); destroyTex(airTex); destroyTex(cloudTex);
+      destroyTex(sceneTex); destroyTex(sceneDepth); destroyTex(swapDepth); destroyTex(reflTex); destroyTex(reflDepth); destroyTex(airTex); destroyTex(cloudTex); destroyTex(histTex);
       destroyTex(sceneMS); destroyTex(reflMS);
-      sceneTex = targetOf(device, w, h, sceneFmt);
+      sceneTex = targetOf(device, w, h, sceneFmt, GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC);
+      histTex = device.createTexture({
+        size: [w, h], format: sceneFmt,
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC
+      });
       // The depth keeps every sample, since the passes after the scene read it. The colour's
       // samples are averaged into sceneTex as the pass ends and are not kept.
       sceneDepth = targetOf(device, w, h, 'depth32float', null, MS);
@@ -3239,7 +3258,7 @@ async function main() {
         readBuf = device.createBuffer({ size: readBpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
         readViews = [readTex.createView(), readDepth.createView()];
       }
-      const sv = sceneTex.createView(), sd = sceneDepth.createView(), rv = reflTex.createView(), av = airTex.createView(), cv = cloudTex.createView();
+      const sv = sceneTex.createView(), sd = sceneDepth.createView(), rv = reflTex.createView(), av = airTex.createView(), cv = cloudTex.createView(), hv = histTex.createView();
       // Views are made here, once per size, not once per frame.
       airPass.colorAttachments[0].view = av;
       boltPass.colorAttachments[0].view = sv;
@@ -3268,6 +3287,7 @@ async function main() {
         sv, sd, rv, samp, null, shoreSim.zView, shoreSim.attrView, av,
         null, null, null, null, null, null, shoreSim.thickView
       ]);
+      bgBlit = groupOf(device, blitLayout, [sv, sd, null, samp, null, null, null, av, hv]);
       paceFresh = 2;
     }
     let lastWaterViews = null;
@@ -3280,6 +3300,9 @@ async function main() {
           sv, sd, rv, samp, null, shoreSim.zView, shoreSim.attrView, av,
           null, null, null, null, null, null, shoreSim.thickView
         ]);
+        if (histTex) {
+          bgBlit = groupOf(device, blitLayout, [sv, sd, null, samp, null, null, null, av, histTex.createView()]);
+        }
       }
       try { localStorage.setItem('ww-fluid', level); } catch (e) {}
       document.querySelectorAll('[data-fluid]').forEach((b) => b.classList.toggle('on', b.dataset.fluid === level));
@@ -3475,6 +3498,7 @@ async function main() {
       }
       viewFrom([eyeX, eyeYv, eyeZ], right, up, fwd, V);
       perspective(P, fov, viewW / viewH, near, far);
+      jitterProjection(P, viewW, viewH, frames);
       matmul(P, V, VP);
       invert(VP, INV);
       arr.set(VP, 0); arr.set(INV, 16);
@@ -3954,6 +3978,9 @@ async function main() {
       stepPresent(dt);
       stepCamFeel(dt);
       fillCam(uf, camFeel.x, camFeel.y, camFeel.z, yaw, pitch, 0, immersion);
+      if (!havePrevVP) { prevVP.set(uf.subarray(0, 16)); havePrevVP = true; }
+      uf.set(prevVP, 332);
+      prevVP.set(uf.subarray(0, 16));
       uf[80] = seaOx; uf[81] = seaOz; uf[82] = reach; uf[83] = fieldDamp(world, camX, camZ);
       uf[87] = kSea;
       // Geometric grass fades before a cell stops submitting it. 0 keeps every tuft (?stream=0).
@@ -4052,8 +4079,6 @@ async function main() {
       const tCull0 = performance.now();
       if (needCull) {
         scatter.pxw = uf[63] * 2 / viewH;
-        // LOD cross-fade always — sample-mask when MSAA is on, stable leaf dissolve when not.
-        scatter.fade = true;
         mainDraws = scatter.collect(instArr, 0, uf, camX, camY, camZ, plantReach, 0);
         instEnd = mainDraws.end;
         if (reflOn) {
@@ -4304,9 +4329,10 @@ async function main() {
         swapPass.depthStencilAttachment.view = depthView;
         swapPass.timestampWrites = stampEnd && tsSlot ? tsEnd : undefined;
         const pass = enc.beginRenderPass(swapPass);
-        pass.setBindGroup(0, geoNow); pass.setBindGroup(1, bgWater);
+        pass.setBindGroup(0, bgUB); pass.setBindGroup(1, bgBlit);
         pass.setPipeline(pipes.blit); pass.draw(3);
         if (!NO.water) {
+          pass.setBindGroup(0, geoNow); pass.setBindGroup(1, bgWater);
           pass.setPipeline(pipes.water);
           pass.setVertexBuffer(0, waterVB); pass.setIndexBuffer(waterIB, 'uint32');
           pass.drawIndexed(water.idx.length);
@@ -4372,6 +4398,9 @@ async function main() {
         enc.copyBufferToBuffer(passResolve, 0, passBuf, 0, passQi * 8);
         passBusy = true;
         passRead = { names: passNames.slice() };
+      }
+      if (sceneTex && histTex) {
+        enc.copyTextureToTexture({ texture: sceneTex }, { texture: histTex }, [viewW, viewH]);
       }
       submitList[0] = enc.finish();
       device.queue.submit(submitList);

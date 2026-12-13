@@ -60,7 +60,7 @@ test('FLIP spray sim runs; domain is larger than the #116 postage stamp', () => 
 
 test('default fluid is not Surf Off unless ?fluid=off', () => {
   assert.match(app, /savedFluid !== 'off'/);
-  assert.match(shore, /particles: 81920/);
+  assert.match(shore, /particles: 122880/);
 });
 
 test('vsShore / vsBreaker stay in the shader but are not the drawn free surface', () => {

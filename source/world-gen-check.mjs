@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// Plant meshes and the forest mask, after they left app.js.
-// Same seeds as the pre-split fingerprint. No GPU and no picture.
+// Plant mesh fingerprints, forest mask, and scatter LOD. No GPU and no picture.
 import { readFileSync } from 'fs';
 import vm from 'vm';
 
@@ -47,15 +46,15 @@ vm.createContext(ctx);
 vm.runInContext(readFileSync(new URL('./island.js', root), 'utf8'), ctx, { filename: 'island.js' });
 vm.runInContext(readFileSync(new URL('./world-gen.js', root), 'utf8'), ctx, { filename: 'world-gen.js' });
 
-// Counts are the geometry lock. The hash includes albedo, so it moved with the
-// tropical leaf colours. Rocks, grass, and the skiff stay on the previous hash.
+// Counts and hashes lock geometry and albedo. Tree LODs 0/1 include the denser
+// crown sprays landed in 3721e02; LOD 2 and the other meshes keep their hashes.
 const expected = [
   'palm3-0|77415|70158|82aae6ad9753878d',
   'palm3-1|21915|16872|f5bbe96a05508781',
   'palm3-2|5265|3375|53e0bc32ce951321',
   'palm8-0|55110|51453|66126db48bb56b26',
-  'tree31-0|11787|10440|5b181fcdda312d00',
-  'tree31-1|8496|6336|a6ca0a654ef64439',
+  'tree31-0|24327|17178|0027fa313397f9dc',
+  'tree31-1|18204|11508|f9e67eef46803afc',
   'tree31-2|1176|1404|65eacd827076b033',
   'fern7|2403|1590|bbab2506c6db758c',
   'rock4-0|1926|3840|f577020842128bdc',
@@ -78,7 +77,7 @@ const made = [
   ['skiff', ctx.makeSkiff()],
 ];
 made.forEach((pair, i) => {
-  check(pair[0] + ' matches the pre-split mesh', meshKey(pair[0], pair[1]) === expected[i], meshKey(pair[0], pair[1]));
+  check(pair[0] + ' matches the mesh fingerprint', meshKey(pair[0], pair[1]) === expected[i], meshKey(pair[0], pair[1]));
 });
 
 const ball = ctx.makeVolleyball();
@@ -167,7 +166,6 @@ const id = sc.proto([ctx.makePalm(3, 0), ctx.makePalm(3, 1)], 10.5, [95, 240], [
 sc.add(id, 12, 1.5, -8, 0.4, 1.1, [1, 0.9, 0.8], 1, 0.7, 0.5);
 sc.add(id, 400, 2, 400, 0, 1, null, 1);
 sc.finish();
-check('Scatter allocates lodHold for hysteresis', sc.lodHold && sc.lodHold.length === 2);
 const out = new Float32Array(64 * 12);
 const draws = sc.collect(out, 0, null, 12, 2, -8, 80, 0, []);
 check('one near palm draws, the far one does not', draws.end === 1 && draws.length === 5 && draws[0] === 0 && draws[1] === 70158 && draws[4] === 1);
@@ -175,17 +173,73 @@ const want = [12, 1.5, -8, 0.4, 1.1, 1, 0, 0.7, 1, 0.9, 0.8, 0.5];
 let instOk = true;
 for (let i = 0; i < want.length; i++) if (Math.abs(out[i] - want[i]) > 1e-5) instOk = false;
 check('the drawn instance is the near palm', instOk);
-// Frustum + fade path: sticky LOD should retain fine mesh when eye oscillates near a cut.
-sc.pxw = 0.0008;
-sc.fade = true;
-const vpId = new Float32Array(16);
-// Identity-ish clip matrix so near palm stays in frustum (cw≈1, cxi≈0, cv≈0).
-vpId[0] = 1; vpId[5] = 1; vpId[10] = 1; vpId[15] = 1;
-const out2 = new Float32Array(128 * 12);
-sc.collect(out2, 0, vpId, 12, 2, -8, 200, 0, []);
-const holdA = sc.lodHold[0];
-sc.collect(out2, 0, vpId, 12.2, 2, -8.15, 200, 0, []);
-check('lodHold sticky across small eye move', sc.lodHold[0] === holdA);
+
+{
+  const tree = new ctx.Scatter();
+  const mesh = ctx.makeTree(31, 2);
+  const id = tree.proto([mesh, mesh, mesh], 16, [120, 260], [70, 190]);
+  tree.add(id, 0, 0, 0, 0, 1);
+  tree.finish();
+  tree.pxw = 0.002; // Small canvas: distance cuts (and their separation) shrink.
+  const vp = new Float32Array(16);
+  vp[15] = 1; // Keep our test plant inside the frustum as the eye moves.
+  let bias = 0;
+  tree.stream = { enabled: true, vegBias: () => bias };
+  const sample = (distance, coarse = 0) => {
+    const draws = tree.collect(out, 0, vp, distance, 0, 0, 350, coarse, []);
+    const lod = tree.packed.ranges.findIndex((r) => r.first === draws[0]);
+    const share = Math.floor(out[draws[3] * 12 + 6] / 2);
+    if (draws.end === 2) {
+      const coarse = Math.floor(out[draws[8] * 12 + 6] / 2);
+      if (coarse !== share + 64 || draws[5] !== tree.packed.ranges[lod + 1].first
+          || share < 1 || share > 63) return NaN;
+    } else if (draws.end !== 1 || share !== 0) return NaN;
+    return lod + (share ? 1 - share / 64 : 0);
+  };
+  const distances = Array.from({ length: 531 }, (_, i) => 35 + i / 2);
+  const outward = distances.map((d) => sample(d));
+  const unchangedOnReturn = distances.slice().reverse().every((d, i) => {
+    bias = 1;
+    tree.collect(out, 0, vp, d, 0, 0, 350, 1, []); // reflection
+    tree.collect(out, 0, null, 0, 0, 0, 350, 9, []); // coarse shadow list
+    return sample(d) === outward[outward.length - 1 - i];
+  });
+  check('tree LOD completes both transitions without a weight jump', outward[0] === 0 && outward.at(-1) === 2
+    && outward.slice(1).every((v, i) => v >= outward[i] && v - outward[i] <= 1 / 16));
+  check('tree LOD is independent of travel direction, stream ring and reduced passes', unchangedOnReturn);
+
+  bias = 0;
+  const reflectionDistances = Array.from({ length: 681 }, (_, i) => 35 + i / 2);
+  const reflection = reflectionDistances.map((d) => sample(d, 1));
+  bias = 1;
+  const reflectedOnReturn = reflectionDistances.slice().reverse().map((d) => sample(d, 1)).reverse();
+  const largestRingJump = Math.max(...reflection.map((v, i) => Math.abs(v - reflectedOnReturn[i])));
+  check('reflection dissolves without a ring flip bypassing coverage', largestRingJump === 0
+    && reflection[0] === 1 && reflection.at(-1) === 2
+    && reflection.slice(1).every((v, i) => v >= reflection[i] && v - reflection[i] <= 1 / 16),
+    `max ring jump=${largestRingJump} LOD`);
+
+  // The translucent underwater pipeline doesn't implement the opaque dissolve.
+  const inBand = outward.findIndex((v) => v > 0 && v < 1);
+  tree.fade = false;
+  const draw = tree.collect(out, 0, vp, distances[inBand], 0, 0, 350, 0, []);
+  check('a non-fading pass submits one unweighted LOD in the dissolve band', inBand >= 0
+    && draw.end === 1 && out[draw[3] * 12 + 6] === 0);
+}
+
+{
+  const shrub = new ctx.Scatter(), mesh = ctx.makeTree(31, 2);
+  const id = shrub.proto([mesh, mesh, mesh], 3, [120, 260], [70, 190]);
+  shrub.add(id, 0, 0, 0, 0, 1);
+  shrub.finish();
+  const depths = [19.9, 20.1].map((d) => {
+    const draws = shrub.collect(out, 0, null, d, 0, 0, 29, 1, []);
+    return { lod: shrub.packed.ranges.findIndex((r) => draws[0] === r.first),
+      single: draws.end === 1 && out[draws[3] * 12 + 6] === 0 };
+  });
+  check('near-shadow caster is one unweighted depth draw on either side of 20 m',
+    depths.every((d) => d.single), `selected LODs=${depths.map((d) => d.lod).join('/')}`);
+}
 
 let ph = 0xcbf29ce484222325n;
 const prime = 0x100000001b3n;

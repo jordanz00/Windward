@@ -20,6 +20,7 @@ import { fileURLToPath } from 'url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const shaderSrc = readFileSync(join(root, 'source/shaders.js'), 'utf8');
+const appSrc = readFileSync(join(root, 'source/app.js'), 'utf8');
 
 let failed = 0;
 function fail(msg) {
@@ -73,10 +74,10 @@ function oldWindow(cosUp) {
 }
 
 function waterFresnel(ndv, rough) {
-  const f0 = 0.02;
-  const grazing = Math.max(1 - rough * 1.05, f0);
-  const schlick = f0 + (grazing - f0) * pow5(1 - ndv);
-  return schlick * 0.82 * (1 - smoothstep(0.12, 0.78, 1 - ndv)) + schlick * smoothstep(0.12, 0.78, 1 - ndv);
+  const sigma = Math.min(0.45, Math.max(0.002, rough));
+  const n = Math.max(ndv, 0.001);
+  const p = 5 * Math.exp(-2.69 * sigma);
+  return 0.02 + 0.98 * (1 - n) ** p / (1 + 22.7 * sigma ** 1.5);
 }
 
 // WGSL refract. n faces the incident side.
@@ -97,7 +98,7 @@ assert(shaderSrc.includes('win = 1.0 - fr;'), 'exit transmission is 1 - R');
 assert(shaderSrc.includes('let rr = refract(I, -N, 1.333);'), 'exit ray uses the downward incident normal');
 assert(!shaderSrc.includes('dot(I, -N)'), 'the inverted cosine is gone');
 assert(shaderSrc.includes('1.0 - 1.769 * (1.0 - ci * ci)'), 'the downward waterline branch is unchanged');
-assert(shaderSrc.includes('return mix(schlick * 0.82, schlick, smoothstep(0.12, 0.78, 1.0 - ndv));'), 'open-sea waterFresnel is unchanged');
+assert(shaderSrc.includes('return 0.02 + 0.98 * pow(1.0 - n, p) / (1.0 + 22.7 * pow(sigma, 1.5));'), 'open-sea waterFresnel is Cox–Munk / Vapor RMS slope');
 assert(shaderSrc.includes('F.sunDir.xz * 0.75'), 'sunUnder keeps 0.75');
 
 let maxEtaGap = 0;
@@ -140,17 +141,18 @@ assert(Math.abs(tZenith - (1 - r0)) < 1e-12, `zenith transmission is ${(tZenith 
   assert(rr[1] > 0, 'the exit ray still climbs');
 }
 
-// Open-sea curve, measured and left. Exact dielectric at ndv 0.20 is lower;
-// shipping that would retune the horizon mirror. The 0.82 term is already
-// faded there, and it only moves steep reflectance by a few thousandths.
+// Open-sea curve: Vapor/Cox–Munk RMS slope. Nadir stays ~F0; grazing damps as sigma rises.
 {
   const atHorizon = waterFresnel(0.2, 0.02);
   const exactH = fresnelN(0.2, 1, N_WATER);
   const atNadir = waterFresnel(1, 0.02);
   const exactN = fresnelN(1, 1, N_WATER);
-  assert(Math.abs(atHorizon - 0.3342) < 0.001, `open-sea Fresnel at ndv 0.20 stays ${atHorizon.toFixed(4)}`);
-  console.log('OK   left open-sea Fresnel: ndv 0.20 is ' + atHorizon.toFixed(4) + ', exact would be ' + exactH.toFixed(4));
-  console.log('OK   left open-sea Fresnel: ndv 1.00 is ' + atNadir.toFixed(4) + ', exact would be ' + exactN.toFixed(4));
+  const roughGrazing = waterFresnel(0.2, 0.11);
+  assert(atNadir > 0.019 && atNadir < 0.021, `open-sea Fresnel at nadir stays ~0.02 (${atNadir.toFixed(4)})`);
+  assert(atHorizon > 0.28 && atHorizon < 0.38, `open-sea Fresnel at ndv 0.20 is ${atHorizon.toFixed(4)}`);
+  assert(roughGrazing < atHorizon * 0.92, `wind roughness damps grazing (${roughGrazing.toFixed(4)} < ${atHorizon.toFixed(4)})`);
+  console.log('OK   Cox–Munk waterFresnel: ndv 0.20 is ' + atHorizon.toFixed(4) + ', exact dielectric ' + exactH.toFixed(4));
+  console.log('OK   Cox–Munk waterFresnel: ndv 1.00 is ' + atNadir.toFixed(4) + ', exact dielectric ' + exactN.toFixed(4));
 }
 
 {
@@ -172,7 +174,13 @@ assert(Math.abs(tZenith - (1 - r0)) < 1e-12, `zenith transmission is ${(tZenith 
 // Tip also has NON-PRODUCTION tonemap-only / raw-linear uwDebug exits — inventory locked below.
 assert(shaderSrc.includes('fn present(linear: vec3<f32>, frag: vec2<f32>) -> vec3<f32>'), 'present() is the production display grade');
 assert(shaderSrc.includes('PRODUCTION display grade'), 'present() is labeled as the production display grade');
-assert(shaderSrc.includes('let linear = airOver(silhouetteAA(px, sceneCol), in.clip.xy) + bloomAdd(px, sceneCol);'), 'blit adds AA and bloom in linear light');
+assert(shaderSrc.includes('var linear = airOver(lit, in.clip.xy) + bloomAdd(px, sceneCol);'), 'blit adds AA and bloom in linear light');
+assert(shaderSrc.includes('fn gtao('), 'GTAO runs on scene depth in blit');
+assert(shaderSrc.includes('fn giGather('), 'SSGI gathers bounce with GTAO');
+assert(shaderSrc.includes('fn ssShadow('), 'screen-space contact shadows along the sun');
+assert(shaderSrc.includes('fn taaResolve('), 'TAA reprojects with prevVP');
+assert(shaderSrc.includes('fn ssrHit('), 'SSR marches scene depth for water reflections');
+assert(appSrc.includes('function jitterProjection('), 'Karis Halton jitter is on the display projection');
 assert(shaderSrc.includes('return vec4<f32>(present(linear, in.clip.xy), 1.0);'), 'blit still finishes in present()');
 assert(shaderSrc.includes('vec3<f32>(0.007)'), 'leaf F0 stays 0.007');
 assert(shaderSrc.includes('No 25 m floor()'), 'the 25 m fog-tile ban stays written next to the integral');
@@ -192,7 +200,8 @@ assert(shaderSrc.includes('NON-PRODUCTION debug exit'), 'debug display exits are
   const nonProd = (shaderSrc.match(/NON-PRODUCTION debug exit/g) || []).length;
   assert(nonProd >= 4, `at least four NON-PRODUCTION debug exit labels (found ${nonProd})`);
 }
-assert(shaderSrc.includes('acc * (0.12 / 9.0)'), 'bloom stays modest (0.12/9), not cinematic wash');
+assert(shaderSrc.includes('(acc + tapAcc) * (0.12 / 9.0)'), 'bloom stays modest (0.12/9) after lone-tap reject');
+assert(shaderSrc.includes('if (centerL <= 1.15 && brightN < 2.5)'), 'bloom rejects lone-tap star ghosts');
 assert(shaderSrc.includes('(hi - vec3<f32>(luma)) * 0.05'), 'tonemap lift stays mild (0.05)');
 
 // Same penumbra the shader uses. Foot minima match the landed contact radii.

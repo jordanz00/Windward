@@ -46,10 +46,11 @@ function transAt(metres, bedK) {
 
 assert(shaderSrc.includes('fn present(linear: vec3<f32>, frag: vec2<f32>) -> vec3<f32>'), 'present() is the production display grade');
 assert(shaderSrc.includes('hdr += hdr * sat((hi - 1.15) * 0.55) * 0.18'), 'present() shoulder is unchanged');
-assert(shaderSrc.includes('let linear = airOver(silhouetteAA(px, sceneCol), in.clip.xy) + bloomAdd(px, sceneCol);'), 'blit still adds AA and bloom before present()');
+assert(shaderSrc.includes('var linear = airOver(lit, in.clip.xy) + bloomAdd(px, sceneCol);'), 'blit still adds AA and bloom before present()');
+assert(shaderSrc.includes('ssrHit(in.world, Rdir, rough)'), 'FFT sheet mixes SSR into planar reflections');
 assert(shaderSrc.includes('return vec4<f32>(present(linear, in.clip.xy), 1.0);'), 'blit still finishes in present()');
 assert(shaderSrc.includes('No 25 m floor()'), 'the 25 m fog-tile ban stays written next to the integral');
-assert(shaderSrc.includes('return mix(schlick * 0.82, schlick, smoothstep(0.12, 0.78, 1.0 - ndv));'), 'open-sea waterFresnel is unchanged');
+assert(shaderSrc.includes('return 0.02 + 0.98 * pow(1.0 - n, p) / (1.0 + 22.7 * pow(sigma, 1.5));'), 'open-sea waterFresnel is Cox–Munk / Vapor RMS slope');
 
 // Photorealism P0-C water optics coherence (audit §10). Caustic energy vs present() / Fresnel.
 {
@@ -61,6 +62,10 @@ assert(shaderSrc.includes('return mix(schlick * 0.82, schlick, smoothstep(0.12, 
   assert(shaderSrc.includes('mix(1.65, 0.55, sat(d / 12.0))'), 'P0-C AG caustic peak is 1.65');
   assert(shaderSrc.includes('Photorealism P0-C: thin sheet over sand'), 'P0-C thin-sheet Fresnel shore handoff exists');
   assert(shaderSrc.includes('fresShore'), 'P0-C fresShore drives shore Fresnel/glitter');
+  assert(shaderSrc.includes('WPR-07 / Cox–Munk: same glitter PDF as the FFT sheet'), 'FLIP sheet Cox–Munk glitter exists');
+  assert(shaderSrc.includes('fn coxMunkGlint('), 'shared Cox–Munk glitter helper exists');
+  assert(shaderSrc.includes('let fresShore = mix(fres, 0.02 + (fres - 0.02) * 0.38, thinSand * 0.7);'), 'FLIP thin-sand Fresnel matches FFT fresShore');
+  assert(shaderSrc.includes('moonLift * 0.55'), 'WPR-08 night moon fills waterBody hemi');
   assert(uwSrc.includes('Photorealism P0-C: gain 1.05'), 'P0-C uwCaustic gain is labeled');
   assert(uwSrc.includes('* 1.05)'), 'P0-C uwCaustic gain is 1.05');
   assert(uwSrc.includes('P0-C: shaft scatter 0.048'), 'P0-C god-ray scatter is labeled');
@@ -88,7 +93,14 @@ assert(shaderSrc.includes('base = waterColumn(sceneCol, max(optPath, 0.02), sunL
 assert(shaderSrc.includes('let foamMix = mix(foam * 0.86, laceMix, shoreK);'), 'open-sea whitecap cover stays 0.86');
 assert(shaderSrc.includes('let foamMix = mix(foam * 0.92, foam * smoothstep(0.08, 0.72, foam), onSand);'), 'FLIP foam on sand stays the lace mix');
 assert(shaderSrc.includes('1.0 - fOwn * 0.65'), 'spectral slopes quiet as the FLIP sheet takes the pixel');
-assert(shaderSrc.includes('smoothstep(0.02, 0.30, fOwn)'), 'the feather meets the FLIP free surface');
+// Since 713a4de, FLIP drives the owned interior as well as the feather, on
+// the same mesh. Lock the actual vertex handoff, not the retired annular blend.
+const waterVertex = shaderSrc.split('@vertex fn vsWater(')[1]?.split('\n@')[0] || '';
+assert(waterVertex.includes('let meet = smoothstep(0.04, 0.62, fOwn) * sh.inside * has * fine;')
+  && waterVertex.includes('let has = smoothstep(0.025, 0.10, sh.h);')
+  && waterVertex.includes('let fine = 1.0 - smoothstep(0.65, 2.1, cell);')
+  && waterVertex.includes('let eta = clamp(sh.eta, ySurf - 0.28, ySurf + 0.28);')
+  && waterVertex.includes('ySurf = mix(ySurf, eta, meet);'), 'one mesh feathers into the bounded FLIP free surface');
 assert(!shaderSrc.includes('vec3<f32>(0.54, 0.68, 0.72)'), 'foam shadow is no longer a cyan paint');
 
 {
@@ -108,9 +120,14 @@ assert(!shaderSrc.includes('vec3<f32>(0.54, 0.68, 0.72)'), 'foam shadow is no lo
   const lace = 0.2 * smoothstep(0.04, 0.78, 0.2);
   assert(lace < 0.05, `a partial shore cover stays glassy (${lace.toFixed(3)})`);
   assert(Math.abs(1 * 0.86 - 0.86) < 1e-9, 'a full open-sea whitecap still mixes at 0.86');
-  const meet0 = smoothstep(0.02, 0.30, 0) * (1 - smoothstep(0.55, 0.88, 0));
-  const meetIn = smoothstep(0.02, 0.30, 1) * (1 - smoothstep(0.55, 0.88, 1));
-  assert(meet0 === 0 && meetIn === 0, 'open sea and the owned patch do not retarget η');
+  const meet = (own, inside, h, cell) => smoothstep(0.04, 0.62, own)
+    * inside * smoothstep(0.025, 0.10, h) * (1 - smoothstep(0.65, 2.1, cell));
+  assert(meet(0, 1, 0.2, 0.5) === 0 && meet(1, 1, 0.2, 0.5) === 1,
+    'open sea keeps spectral height, and the occupied fine patch uses the clamped free surface');
+  assert(meet(0.33, 1, 0.2, 0.5) > 0 && meet(0.33, 1, 0.2, 0.5) < 1,
+    'the region between the open sea and owned patch blends both heights');
+  assert(meet(1, 0, 0.2, 0.5) === 0 && meet(1, 1, 0, 0.5) === 0 && meet(1, 1, 0.2, 2.2) === 0,
+    'out-of-bounds, empty, and coarse cells keep spectral height');
   console.log('OK   column: 12 cm ' + thin.map((v) => v.toFixed(3)).join('/') + ', 6 m ' + deep.map((v) => v.toFixed(3)).join('/'));
 }
 

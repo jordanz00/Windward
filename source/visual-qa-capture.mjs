@@ -15,6 +15,7 @@
  *   node source/visual-qa-capture.mjs --suite natural --dry-run
  *   node source/visual-qa-capture.mjs --suite forest --q low --out media/visual-qa/<runId>
  *   node source/visual-qa-capture.mjs --ids NS-F01,NS-S02 --real-gpu --out media/visual-qa/<runId>
+ *   node source/visual-qa-capture.mjs --ids NS-F02 --extra 'utc=2026-12-13&msaa=4' --out media/visual-qa/<runId>
  */
 import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync } from 'fs';
 import { dirname, join, resolve } from 'path';
@@ -99,7 +100,7 @@ function gitMeta() {
   };
 }
 
-function buildQuery(shot, defaults, qOverride) {
+function buildQuery(shot, defaults, qOverride, extras) {
   const d = defaults;
   const q = new URLSearchParams();
   q.set('shot', String(d.shotEntry || '1'));
@@ -116,6 +117,10 @@ function buildQuery(shot, defaults, qOverride) {
   if (f.cam) q.set('cam', f.cam);
   if (f.extra && typeof f.extra === 'object') {
     for (const [k, v] of Object.entries(f.extra)) q.set(k, String(v));
+  }
+  for (const [key, val] of extras) {
+    if (q.has(key)) throw new Error(`--extra cannot override ${key} for ${shot.id}`);
+    q.set(key, val);
   }
   // URLSearchParams encodes empty values as "read="; app uses qstr.has('read').
   return q.toString().replace(/=(&|$)/g, '$1');
@@ -205,10 +210,11 @@ function classifyAdapter(adapter, forcedSoftware) {
     || !!(adapter && adapter.isFallbackAdapter);
   return {
     software,
-    lookLabel: software ? 'UNVERIFIED' : 'PENDING_EYE',
+    lookLabel: software || !desc ? 'UNVERIFIED' : 'PENDING_EYE',
     note: software
       ? 'Software/SwiftShader capture — not visual PASS. Mac/discrete GPU required.'
-      : 'Hardware adapter reported — look still needs human eye-check before PASS.',
+      : !desc ? 'Adapter unreported — no hardware claim.'
+        : 'Hardware adapter reported — look still needs human eye-check before PASS.',
   };
 }
 
@@ -302,10 +308,11 @@ async function captureShot(wsFactory, ver, port, shot, query, width, height, tim
   const url = `http://127.0.0.1:${port}/index.html?${query}`;
   await send('Page.navigate', { url }, session);
 
-  const deadline = Date.now() + timeoutMs;
   let last = null;
-  while (Date.now() < deadline) {
-    last = await evalVal(`(() => ({
+  try {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      last = await evalVal(`(() => ({
       ready: !!window.__ready,
       playing: !!(document.body && document.body.classList.contains('playing')),
       png: typeof window.__png === 'string' && window.__png.startsWith('data:image') ? window.__png.length : 0,
@@ -317,12 +324,13 @@ async function captureShot(wsFactory, ver, port, shot, query, width, height, tim
       adapter: (window.__wwVqa && window.__wwVqa.adapter) || null,
       reading: !!window.__reading
     }))()`);
-    if (last && last.err) break;
-    if (last && last.pngData) break;
-    await sleep(500);
+      if (last && (last.err || last.pngData)) break;
+      await sleep(500);
+    }
+  } finally {
+    try { await send('Target.closeTarget', { targetId }); }
+    finally { ws.close(); }
   }
-
-  try { ws.close(); } catch {}
 
   if (!last) throw new Error(`${shot.id}: no page snapshot`);
   if (last.err) throw new Error(`${shot.id}: ${last.err}`);
@@ -375,6 +383,8 @@ async function main() {
   const timeoutMs = parseInt(opt('--timeout-ms', '300000'), 10);
   const realGpu = flag('--real-gpu');
   const dry = flag('--dry-run');
+  const extras = new URLSearchParams(opt('--extra', ''));
+  const queries = shots.map((shot) => buildQuery(shot, m.defaults, qOverride, extras));
   const git = gitMeta();
 
   console.log(`Visual QA capture — ${shots.length} shot(s)`);
@@ -383,9 +393,8 @@ async function main() {
   console.log(`renderer mode: ${realGpu ? 'real-gpu requested' : 'SwiftShader (software)'}`);
 
   if (dry) {
-    for (const s of shots) {
-      const query = buildQuery(s, m.defaults, qOverride);
-      console.log(`${s.id}  ?${query}`);
+    for (let i = 0; i < shots.length; i++) {
+      console.log(`${shots[i].id}  ?${queries[i]}`);
     }
     console.log('dry-run only — no browser, no files written');
     process.exit(0);
@@ -421,8 +430,8 @@ async function main() {
 
   try {
     await withChrome(width, height, realGpu, async (WebSocket, ver) => {
-      for (const shot of shots) {
-        const query = buildQuery(shot, m.defaults, qOverride);
+      for (let i = 0; i < shots.length; i++) {
+        const shot = shots[i], query = queries[i];
         console.log(`→ ${shot.id} ${shot.subject}`);
         try {
           const cap = await captureShot(WebSocket, ver, port, shot, query, width, height, timeoutMs);
