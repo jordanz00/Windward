@@ -49,6 +49,7 @@ const presets = [
   'matPresetSand',
   'matPresetWetSand',
   'matPresetRock',
+  'matPresetWetRock',
   'matPresetCliff',
   'matPresetLeaf',
   'matPresetBark',
@@ -62,8 +63,17 @@ for (const name of presets) {
 
 assert(shaderSrc.includes('mat.xyzw         WATER optics only'), 'Frame.mat documented as water-only');
 assert(shaderSrc.includes('shadeMaterial(in.world, n, terrainMat)'), 'fsTerrain uses shadeMaterial');
+assert(shaderSrc.includes('return shadeWet(world, nrm, m.albedo, m.leaf, m.gloss, m.wet);'),
+  'shadeMaterial keeps preset wet instead of folding it into gloss');
+assert(shaderSrc.includes('let glossWet = sat(gloss) * (1.0 - underK()) * 0.85 * select(1.0, 0.0, wetIn > 0.04);'),
+  'gloss-derived wet only fills in when the preset did not set a film');
+assert(shaderSrc.includes('mix(skyDim(Renv), skyReflect(Renv), sat(m.wet) * (1.0 - leafK))'),
+  'wet solids use skyReflect as the sharp env, dry stays skyDim');
 assert(shaderSrc.includes('matPresetWetSand(alb)'), 'live wash routes sandy beach through matPresetWetSand');
 assert(shaderSrc.includes('materialLook(alb, 0.0, 0.62, 0.92)'), 'wet-sand preset keeps OpenPBR-inspired film energy');
+assert(shaderSrc.includes('materialLook(alb, 0.0, 0.38, 0.78)'), 'wet-rock preset stays rougher than packed wet sand');
+assert(shaderSrc.includes('matPresetWetRock(alb)'), 'live wash and shore rocks route through matPresetWetRock');
+assert(shaderSrc.includes('} else if (kind == 4) {'), 'mesh kind 4 still has a rock family');
 assert(shaderSrc.includes('matPresetGrass(col, leafAmt)'), 'fsGrass uses matPresetGrass');
 assert(shaderSrc.includes('matPresetSeabed(alb, seabedRough)'), 'seabed rough feeds matPresetSeabed');
 assert(uwSrc.includes('matPresetSeabed → shared dielectric Material'), 'underwater.js documents seabed→Material wiring');
@@ -75,6 +85,7 @@ assert(!/\.png['"`]/.test(shaderSrc), 'no .png texture string references in shad
 assert(libDoc.includes('NOT** calibrated') || libDoc.includes('NOT calibrated'), 'material library doc states look-space authorship');
 assert(libDoc.includes('UNVERIFIED'), 'material library doc labels visual UNVERIFIED');
 assert(libDoc.includes('matPresetSeabed'), 'material library lists seabed preset');
+assert(libDoc.includes('matPresetWetRock'), 'material library lists wet-rock preset');
 
 // Dielectric F0 / rough energy ranges (mirror WGSL dielectric* helpers).
 function clamp(x, a, b) {
@@ -112,6 +123,10 @@ function dielectricF0(leaf, gloss, wet) {
   assert(Math.abs(drySolid - 0.035) < 1e-9, `dry solid F0 stays 0.035 (${drySolid})`);
   const wetSolid = dielectricF0(0, 0, 1);
   assert(Math.abs(wetSolid - 0.02) < 1e-9, `wet solid F0 stays 0.02 (${wetSolid})`);
+  const wetSandR = dielectricRough(0, 0.62, 0.92);
+  const wetRockR = dielectricRough(0, 0.38, 0.78);
+  assert(wetRockR > wetSandR, `wet rock stays rougher than wet sand (${wetRockR.toFixed(3)} > ${wetSandR.toFixed(3)})`);
+  assert(wetRockR < dielectricRough(0, 0, 0), 'wet rock is still glossier than dry rock');
   const dryRough = dielectricRough(0, 0, 0);
   assert(Math.abs(dryRough - 0.9) < 1e-9, `dry solid rough stays 0.90 (${dryRough})`);
   const leafRough = dielectricRough(1, 0, 0);
@@ -130,6 +145,24 @@ function dielectricF0(leaf, gloss, wet) {
     'leafRough',
     leafRough.toFixed(2)
   );
+}
+
+{
+  // WPR-05 thin-leaf: chlorophyll extinction + backlight amount. Solids skip.
+  const sigmaT = [0.88, 0.22, 0.52];
+  const tr = (path) => sigmaT.map((s) => Math.exp(-s * path));
+  const tamt = (leafK, backLit, viewThru) => leafK * backLit * (0.28 + 0.72 * viewThru);
+  const t0 = tr(1);
+  assert(t0[1] > t0[0] && t0[1] > t0[2], `green transmits more than red/blue (${t0.map((v) => v.toFixed(3)).join(', ')})`);
+  assert(tamt(0, 1, 1) === 0, 'solids skip thin-leaf transmission');
+  assert(tamt(1, 1, 1) > tamt(1, 0, 1), 'backlight raises transmitted energy');
+  assert(tamt(1, 1, 1) > tamt(1, 1, 0), 'view-aligned sun raises the transmission lobe');
+  assert(shaderSrc.includes('WPR-05 / OpenPBR thin-walled leaf'), 'evalBRDF documents WPR-05 thin-leaf');
+  assert(shaderSrc.includes('vec3<f32>(0.88, 0.22, 0.52)'), 'chlorophyll extinction stays in evalBRDF');
+  assert(shaderSrc.includes('roof * leafK * 0.20'), 'canopy multi-scatter bounce stays under the roof');
+  assert(!shaderSrc.includes('vec3<f32>(0.45, 1.55, 0.32)'), 'unbounded Crytek RGB boost is gone');
+  assert(!shaderSrc.includes('vec3<f32>(0.42, 1.12, 0.36)'), 'crown mesh does not add a second RGB SSS lobe');
+  ok('WPR-05 thin-leaf energy order');
 }
 
 if (failed) {

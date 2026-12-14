@@ -66,6 +66,8 @@ assert(shaderSrc.includes('return 0.02 + 0.98 * pow(1.0 - n, p) / (1.0 + 22.7 * 
   assert(shaderSrc.includes('fn coxMunkGlint('), 'shared Cox–Munk glitter helper exists');
   assert(shaderSrc.includes('let fresShore = mix(fres, 0.02 + (fres - 0.02) * 0.38, thinSand * 0.7);'), 'FLIP thin-sand Fresnel matches FFT fresShore');
   assert(shaderSrc.includes('moonLift * 0.55'), 'WPR-08 night moon fills waterBody hemi');
+  assert(shaderSrc.includes('let bakeHemi = skyIrr(vec3<f32>(0.0, 1.0, 0.0));'), 'WPR-08 water hemi samples the same skyIrr bake as ground');
+  assert(shaderSrc.includes('mix(skyHemi, bakeHemi, 0.55)'), 'WPR-08 water hemi mixes haze with baked irradiance');
   assert(uwSrc.includes('Photorealism P0-C: gain 1.05'), 'P0-C uwCaustic gain is labeled');
   assert(uwSrc.includes('* 1.05)'), 'P0-C uwCaustic gain is 1.05');
   assert(uwSrc.includes('P0-C: shaft scatter 0.048'), 'P0-C god-ray scatter is labeled');
@@ -88,7 +90,11 @@ assert(shaderSrc.includes('fn waterColumn(sceneCol: vec3<f32>, metres: f32, sunL
 assert(shaderSrc.includes('fn foamShade(N: vec3<f32>, cover: f32, sunLit: f32, hemi: vec3<f32>)'), 'one foam light');
 assert(shaderSrc.includes('W_KD * mix(9.2, 10.6, bedK)'), 'absorption is W_KD on both sheets');
 assert(shaderSrc.includes('vec3<f32>(0.020, 0.058, 0.066)'), 'scatter is stronger in the blue-green');
-assert((shaderSrc.match(/waterColumn\(/g) || []).length >= 5, 'the FFT sheet and the FLIP sheet both call the column');
+assert((shaderSrc.match(/waterColumn\(/g) || []).length >= 6, 'the FFT sheet, FLIP sheet, and underside bed all call the column');
+assert(shaderSrc.includes('waterColumn(sandC, min(reachB, 28.0), lit0, shoreBedU, wbU)'),
+  'underside waterline uses the shared water column');
+assert(!shaderSrc.includes('exp(W_KD * (-deep) * 0.7)'),
+  'underside no longer uses a private W_KD bed tint');
 assert((shaderSrc.match(/foamShade\(/g) || []).length >= 3, 'both sheets call the foam light');
 assert(shaderSrc.includes('base = waterColumn(sceneCol, depth, sunLit, shoreBed, wb);'), 'FFT sheet uses the column on the bed');
 assert(shaderSrc.includes('base = waterColumn(sceneCol, max(optPath, 0.02), sunLit, onSandK, wb);'), 'FLIP sheet uses the column on its thickness');
@@ -104,6 +110,16 @@ assert(waterVertex.includes('let meet = smoothstep(0.04, 0.62, fOwn) * sh.inside
   && waterVertex.includes('let eta = clamp(sh.eta, ySurf - 0.28, ySurf + 0.28);')
   && waterVertex.includes('ySurf = mix(ySurf, eta, meet);'), 'one mesh feathers into the bounded FLIP free surface');
 assert(!shaderSrc.includes('vec3<f32>(0.54, 0.68, 0.72)'), 'foam shadow is no longer a cyan paint');
+assert(shaderSrc.includes('let lineA = max(smoothstep(0.055, -0.045, gnd), smoothstep(0.06, 0.28, in.wash));'),
+  'waterline alpha keeps wash runup instead of an 8 cm dry cliff');
+assert(!shaderSrc.includes('let dry = gnd > 0.08 && in.wash < 0.2;'),
+  'FFT water no longer hard-discards dry land at 8 cm');
+assert(shaderSrc.includes('cos(k1W * coastT.z + alongW + w1W * F.time + 1.25)'),
+  'wet-sand tongue shares islandShoreWave phase (k1*sDist + alongMod)');
+assert(shaderSrc.includes('0.42 * sin(in.world.x * 0.041 - in.world.z * 0.033)'),
+  'terrain tongue uses the same alongMod as the mesh shore wave');
+assert(!shaderSrc.includes('0.55 * sin(in.world.x * 0.038 - in.world.z * 0.031)'),
+  'terrain tongue no longer uses the old SDF comb');
 
 {
   const thin = transAt(0.12, 0);

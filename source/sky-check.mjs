@@ -155,6 +155,8 @@ for (const row of rays) {
 // Cloud self-shadow column. Analytic sine slab, no noise texture.
 assert(skySrc.includes('fn lightColumn('), 'lightColumn is the shared sun march');
 assert(shaderSrc.includes('lightColumn(pm, ld, max(nLight, 2))'), 'volume pass keeps its tap count');
+assert(shaderSrc.includes('let bakeHemi = skyIrr(vec3<f32>(0.0, 1.0, 0.0));'), 'waterBody hemi uses skyIrr');
+assert(!shaderSrc.includes('crownLeaf * 0.28 * back'), 'crown mesh does not add a second RGB SSS lobe');
 assert(skySrc.includes('lightColumn(p, ld, i32(2.0 + cq))'), 'panorama bake keeps its tap count');
 assert(skySrc.includes('0.08, 3.2'), 'light march length is clamped');
 

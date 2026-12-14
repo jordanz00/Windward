@@ -722,6 +722,11 @@ fn matPresetWetSand(alb: vec3<f32>) -> Material {
 fn matPresetRock(alb: vec3<f32>, gloss: f32) -> Material {
   return materialLook(alb, 0.0, gloss, 0.0);
 }
+fn matPresetWetRock(alb: vec3<f32>) -> Material {
+  // WPR-03 residual: wet stone film. Tighter than dry rock, rougher than packed wet sand.
+  // Same dielectric F0/rough path as wet sand — not a coat lobe.
+  return materialLook(alb, 0.0, 0.38, 0.78);
+}
 fn matPresetCliff(alb: vec3<f32>) -> Material {
   return materialLook(alb, 0.0, 0.04, 0.0);
 }
@@ -762,32 +767,32 @@ fn evalBRDF(
   let nv = dot(N, V);
   let ndv = mix(max(nv, 0.0), abs(nv), sat(leaf));
   let Fs = F0 + (max(vec3<f32>(1.0 - rough), F0) - F0) * 0.6 * pow5(1.0 - ndv);
-  var col = alb * (1.0 - Fs) * light;
+  // WPR-05 / OpenPBR thin-walled leaf: Beer–Lambert extinction, chlorophyll-tinted
+  // transmission. Energy comes from the front Lambert share. Solids (leaf≈0) skip.
+  let edge = pow(1.0 - ndv, 1.45);
+  let path = mix(0.35, 1.18, leafK) * (0.38 + 0.62 * (1.0 - edge));
+  let sigmaT = vec3<f32>(0.88, 0.22, 0.52);
+  let Tr = exp(-sigmaT * path);
+  let backLit = max(-nl, 0.0);
+  let viewThru = sat(dot(V, L));
+  let Tamt = leafK * backLit * (0.28 + 0.72 * viewThru);
+  let frontKeep = mix(1.0, mix(1.0, 0.70, 1.0 - sat((Tr.x + Tr.y + Tr.z) * 0.333)), leafK);
+  var col = alb * (1.0 - Fs) * light * frontKeep;
   let specGain = select(mix(2.15, 0.04, leafK), 1.05, leaf < 0.05);
   let skyGain = select(mix(1.12, 0.03, leafK), 0.55, leaf < 0.05);
   // Kulla–Conty-style GGX leftover energy (OpenPBR / Fdez-Agüera cheap form; no LUT).
   let ess = 1.0 + rough * (0.62 - 0.48 * ndv) * (1.0 - leafK);
   col += sunR * microSpec(N, V, L, rough, F0) * sh * specGain * ess;
   // WPR-06 Phase A: roughness-aware env (split-sum without a probe) — sharp sky vs hemi.
-  let envSharp = skyDim(reflect(-V, N));
+  // Wet solids use skyReflect (same horizon-sea fold as water) so film misses stay sky, not mip-4 haze.
+  let Renv = reflect(-V, N);
+  let envSharp = mix(skyDim(Renv), skyReflect(Renv), sat(m.wet) * (1.0 - leafK));
   let envBlur = hemiRadiance(N);
   let envK = sat((1.0 - rough) * (1.0 - rough));
   col += mix(envBlur, envSharp, envK) * Fs * skyVis * sat(N.y * 1.5 + 0.35) * skyGain;
-  // Crytek-style leaf SSS (GPU Gems 3 Ch16): (-N·L) × (E·L) × thickness.
-  // Center thicker / rim thinner + view alignment — must read as transmission, not opaque cards.
-  let edge = pow(1.0 - ndv, 1.45);
-  let thick = mix(0.55, 1.35, leafK) * (0.32 + 0.68 * (1.0 - edge));
-  let backLit = max(-nl, 0.0);
-  let viewThru = sat(dot(V, L));
-  // Peak when light is behind the leaf relative to the eye (true transmission lobe).
-  // Hostile: prior SSS still read as dark slab — push lobe + warm fill so transmission is unmistakable.
-  let lobe = backLit * viewThru * viewThru * (0.45 + 0.55 * viewThru);
-  let trans = lobe * thick * leaf * (1.15 + 0.85 * edge);
-  col += alb * vec3<f32>(0.45, 1.55, 0.32) * sunR * trans * mix(1.0, 1.65, sh);
-  col += alb * vec3<f32>(0.55, 0.95, 0.22) * sunR * lobe * leaf * 0.35;
-  // Vein / structure leak on the lit face — keeps SSS from reading as a flat wax coat.
-  let leak = edge * edge * leafK * max(nl, 0.0) * 0.32;
-  col += alb * vec3<f32>(0.48, 1.12, 0.36) * sunR * leak * sh;
+  col += alb * sunR * Tr * Tamt * mix(0.62, 1.0, sh);
+  let leak = edge * edge * leafK * max(nl, 0.0) * 0.22;
+  col += alb * sunR * leak * sh * vec3<f32>(0.92, 1.04, 0.78);
   // OpenPBR Charlie sheen — wet dielectric fuzz, not a second coat lobe.
   if (leaf < 0.05 && m.wet > 0.08) {
     let H = normalize(V + L);
@@ -800,6 +805,10 @@ fn evalBRDF(
 }
 
 fn shade(world: vec3<f32>, nrm: vec3<f32>, albedo: vec3<f32>, leaf: f32, gloss: f32) -> vec3<f32> {
+  return shadeWet(world, nrm, albedo, leaf, gloss, 0.0);
+}
+
+fn shadeWet(world: vec3<f32>, nrm: vec3<f32>, albedo: vec3<f32>, leaf: f32, gloss: f32, wetIn: f32) -> vec3<f32> {
   let n = normalize(nrm);
   let toCam = F.camPos - world;
   let V = toCam / max(length(toCam), 1e-4);
@@ -821,7 +830,11 @@ fn shade(world: vec3<f32>, nrm: vec3<f32>, albedo: vec3<f32>, leaf: f32, gloss: 
   let contactSolid = mix(0.66, 1.0, smoothstep(0.0, 0.9, hAbove))
     * mix(0.82, 1.0, sat(n.y * 0.55 + 0.45)) * (1.0 - crease * 0.34);
   let contactAO = select(contactLeaf, contactSolid, leaf < 0.05);
-  let wet = max(F.wx.y * step(0.05, world.y) * (1.0 - underK()), sat(gloss) * (1.0 - underK()) * 0.85);
+  // Preset wet (wash / salt film) is authoritative. Rain still wets dry solids.
+  // Do not rebuild wet from gloss when wetIn is set — that smashed wet-sand/rock into a dryer film.
+  let rainWet = F.wx.y * step(0.05, world.y) * (1.0 - underK()) * select(1.0, 0.0, leaf >= 0.05);
+  let glossWet = sat(gloss) * (1.0 - underK()) * 0.85 * select(1.0, 0.0, wetIn > 0.04);
+  let wet = max(wetIn * (1.0 - underK()), max(rainWet, glossWet));
   let m = materialLook(albedo, leaf, gloss, wet);
   let leafK = sat(leaf);
   let wrap = mix(0.2, 0.66, leafK);
@@ -839,7 +852,9 @@ fn shade(world: vec3<f32>, nrm: vec3<f32>, albedo: vec3<f32>, leaf: f32, gloss: 
     + hemiRadiance(n) * skyVis * contactInd
     + gndBounce * skyVis * contactInd
     + boltOnSurf(world, n, 1.05) * mix(0.62, 1.0, skyVis) * contactInd
-    + sunR * vec3<f32>(0.28, 0.44, 0.12) * (0.14 * roof * max(L.y, 0.0) * cs) * contactDir)
+    + sunR * vec3<f32>(0.28, 0.44, 0.12) * (0.14 * roof * max(L.y, 0.0) * cs) * contactDir
+    // WPR-05: one canopy multi-scatter bounce (albedo-tinted sky) under the roof mask.
+    + hemiRadiance(vec3<f32>(0.0, 1.0, 0.0)) * materialAlbedo(m) * roof * leafK * 0.20 * contactInd)
     * mix(1.0, mix(0.55, 0.94, sunDiff), leafK);
   let onFloor = 1.0 - smoothstep(0.35, 2.6, world.y - fld.x);
   let floorLit = sat((sh - 0.42) * 2.2) * roof * onFloor * max(L.y, 0.03) * (1.0 - 0.55 * sat(F.wx.x));
@@ -901,9 +916,9 @@ fn shade(world: vec3<f32>, nrm: vec3<f32>, albedo: vec3<f32>, leaf: f32, gloss: 
   return applyFog(col, world);
 }
 
-// Phase 1 entry: Material presets → shade(). Contextual rain/tide wet still wins inside shade.
+// Phase 1 entry: Material presets → shadeWet(). Rain still adds on dry solids; wash wet is kept.
 fn shadeMaterial(world: vec3<f32>, nrm: vec3<f32>, m: Material) -> vec3<f32> {
-  return shade(world, nrm, m.albedo, m.leaf, max(m.gloss, m.wet * 0.85));
+  return shadeWet(world, nrm, m.albedo, m.leaf, m.gloss, m.wet);
 }
 
 fn forestNoise(p: vec2<f32>) -> f32 {
@@ -1287,8 +1302,12 @@ struct GeoV {
     let spdW = max(SH.spd, 0.4);
     let k1W = 0.44 * frqW;
     let w1W = sqrt(G * k1W * tanh(min(k1W * 1.3, 6.0))) * spdW;
-    let alongW = 0.045 * (in.world.x * 0.62 + in.world.z * 0.78) + 0.55 * sin(in.world.x * 0.038 - in.world.z * 0.031);
-    let swPulse = 0.5 + 0.5 * cos(alongW + w1W * F.time + 1.25);
+    // WPR-07: same alongMod + k1*sDist as islandShoreWave so wet-sand film
+    // tracks the mesh crest instead of a separate SDF comb.
+    let alongW = 0.42 * sin(in.world.x * 0.041 - in.world.z * 0.033)
+      + 0.28 * sin(in.world.x * 0.073 + in.world.z * 0.058 + 1.1)
+      + 0.16 * sin(in.world.x * 0.118 - in.world.z * 0.092 + 2.4);
+    let swPulse = 0.5 + 0.5 * cos(k1W * coastT.z + alongW + w1W * F.time + 1.25);
     let expW = clamp(coastT.w, 0.55, 1.0);
     let tongue = (0.045 + 0.30 * swPulse) * expW;
     let grain = n2(in.world.xz * 1.7 + vec2<f32>(swPulse, 2.0)) * 0.045;
@@ -1375,11 +1394,12 @@ struct GeoV {
       terrainMat = matPresetSand(alb, matGloss);
     }
   } else {
-    terrainMat = matPresetRock(alb, matGloss);
-    // WPR-03 EXP-M01: damp rock picks up a thin wet response without inventing a coat lobe.
     if (washDamp > 0.18 || washFilm > 0.08) {
+      terrainMat = matPresetWetRock(alb);
       terrainMat.wet = max(terrainMat.wet, sat(washDamp * 0.7 + washFilm * 0.9));
       terrainMat.gloss = max(terrainMat.gloss, matGloss * 0.85);
+    } else {
+      terrainMat = matPresetRock(alb, matGloss);
     }
   }
   var col = shadeMaterial(in.world, n, terrainMat);
@@ -2131,13 +2151,22 @@ struct MeshOut {
   } else if (kind == 8) {
     meshMat = matPresetCoral(alb, meshGloss);
   } else if (kind == 4) {
-    meshMat = matPresetRock(alb, meshGloss);
+    let shR = shoreFetch(in.world.xz);
+    let rockFilm = max(
+      smoothstep(0.85, 0.12, in.world.y) * smoothstep(-0.22, 0.06, in.world.y) * 0.65,
+      shR.wet * shR.inside * smoothstep(1.4, 0.05, in.world.y)
+    );
+    if (rockFilm > 0.15) {
+      meshMat = matPresetWetRock(alb);
+      meshMat.wet = max(meshMat.wet, rockFilm);
+      meshMat.gloss = max(meshMat.gloss, meshGloss);
+    } else {
+      meshMat = matPresetRock(alb, meshGloss);
+    }
   }
   var col = shadeMaterial(in.world, n, meshMat);
   if (kind == 3) {
-    // Backlit crown only. A side-wide yellow add made the shell look coated.
-    let back = sat(-dot(n, F.sunDir));
-    col += alb * vec3<f32>(0.42, 1.12, 0.36) * F.sunCol * (crownLeaf * 0.28 * back * cloudShade(in.world.xz, in.world.y));
+    // Grazing sheen only. Backlight is WPR-05 thin-leaf inside shadeMaterial — no second RGB SSS.
     let graz = pow(sat(1.0 - abs(dot(n, Vv))), 5.5);
     col += alb * vec3<f32>(0.7, 1.05, 0.52) * graz * 0.01 * F.day.rgb;
   }
@@ -2439,10 +2468,13 @@ fn waterBody(sunLit: f32) -> WaterLit {
     + hazeColor(vec3<f32>(-0.7, 0.35, 0.0)) * 0.12
     + hazeColor(vec3<f32>(0.0, 0.35, 0.7)) * 0.12
     + hazeColor(vec3<f32>(0.0, 0.35, -0.7)) * 0.12;
-  // WPR-08: one lighting state — moon fills hemi at night so shore water matches the sky bake.
+  // WPR-08: water fill tracks the same baked skyIrr * lit.y as ground shade().
+  let bakeHemi = skyIrr(vec3<f32>(0.0, 1.0, 0.0));
+  let skyHemiSync = mix(skyHemi, bakeHemi, 0.55);
+  // One lighting state — moon fills hemi at night so shore water matches the sky bake.
   let night = sat(F.sunTrue.w);
   let moonLift = night * sat(F.astroB.w * 16.0);
-  let hemi = skyHemi * (1.4 + 0.7 * max(F.sunDir.y, 0.0) + moonLift * 0.55);
+  let hemi = skyHemiSync * (1.4 + 0.7 * max(F.sunDir.y, 0.0) + moonLift * 0.55);
   let hemiNorm = hemi / max(max(hemi.r, hemi.g), max(hemi.b, 1e-3));
   let bodyK = mix(0.45, 1.0, sunLit);
   var o: WaterLit;
@@ -4071,11 +4103,8 @@ fn hidden(clip: vec4<f32>) -> bool {
   let fOwn = fluidZoneOwn(in.xz0);
   // No hard ownership discard — alpha feathers FFT under FLIP so geometry never pops out.
   let gnd = sampleField(in.world.xz).x;
-  // Dry land stays hidden. A particle sheet that has climbed the sand (wash)
-  // is still this mesh, so it is not thrown away for standing above 8 cm.
-  let buried = gnd > in.world.y + 0.18;
-  let dry = gnd > 0.08 && in.wash < 0.2;
-  if (buried || dry) { discard; }
+  // Fully underground mesh is gone. Waterline and wash runup use alpha, not an 8 cm cliff.
+  if (gnd > in.world.y + 0.32) { discard; }
 
   let coast = sampleCoast(in.xz0);
   let scale = coast.y;
@@ -4206,9 +4235,13 @@ fn hidden(clip: vec4<f32>) -> bool {
     let down = reflect(I, -N);
     let deep = max(-bed, 0.2);
     let reachB = deep / max(-down.y, 0.05);
-    let sandC = vec3<f32>(0.44, 0.52, 0.47) * F.day.rgb * mix(0.5, 1.0, lit0) * exp(W_KD * (-deep) * 0.7);
+    // WPR-07 two-sided: underside bed uses the same waterColumn as the look-down sheet.
+    let sandC = vec3<f32>(0.44, 0.52, 0.47) * F.day.rgb * mix(0.5, 1.0, lit0);
+    let wbU = waterBody(lit0);
+    let shoreBedU = smoothstep(-0.12, 0.05, bed);
+    let bedCol = waterColumn(sandC, min(reachB, 28.0), lit0, shoreBedU, wbU);
     let refl = waterFogIn(in.world, down, min(reachB, 60.0)) * 0.78;
-    colU = mix(mix(refl, sandC, exp(-reachB * 0.09) * 0.55), sky, win);
+    colU = mix(mix(refl, bedCol, exp(-reachB * 0.09) * 0.55), sky, win);
     if (cosUp <= 0.0) {
       colU = mix(colU, sky * vec3<f32>(0.58, 0.72, 0.78), (1.0 - win) * fr * 0.2);
     }
@@ -4360,9 +4393,11 @@ fn hidden(clip: vec4<f32>) -> bool {
     let covT = mix(present(airOver(col, in.clip.xy), in.clip.xy), ov, 0.68);
     return vec4<f32>(covT, clear);
   }
-  let lineA = smoothstep(0.055, -0.045, gnd);
-  // The mesh stays opaque. Fading it here used to open a hole for a second sheet.
-  let alpha = clear * lineA;
+  // WPR-07: runup (in.wash) holds the sheet on wet sand; thinSand still lowers Fresnel.
+  let lineA = max(smoothstep(0.055, -0.045, gnd), smoothstep(0.06, 0.28, in.wash));
+  let buriedA = 1.0 - smoothstep(0.10, 0.30, gnd - in.world.y);
+  // The mesh stays opaque over open water. Fading it here used to open a hole for a second sheet.
+  let alpha = clear * lineA * buriedA;
   if (alpha < 0.006 && !haveU) { discard; }
   let aboveT = present(airOver(col, in.clip.xy), in.clip.xy);
   if (haveU) {
