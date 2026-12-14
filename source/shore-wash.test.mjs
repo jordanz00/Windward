@@ -19,7 +19,7 @@ test('the shore wave still stops at the open sea and uses a C∞ cnoidal train',
 });
 
 test('the face pitches, the sheet runs up, and the throw stays bounded', () => {
-  assert.match(shader, /min\(0\.22, a1 \* 0\.36\)/);
+  assert.match(shader, /min\(0\.30, a1 \* 0\.40\)/);
   assert.match(shader, /o\.dispXZ -= seaN \* lean/);
   assert.match(shader, /o\.dispXZ \+= seaN \* drain/);
   assert.match(shader, /sheetH/);
@@ -47,7 +47,7 @@ test('FLIP spray sim runs; domain is larger than the #116 postage stamp', () => 
   assert.match(shore, /const FLUID_LU = 80\.0/);
   assert.match(shore, /const FLUID_LV = 30\.0/);
   assert.match(shore, /vel\.y = 3\.6/);
-  assert.match(shore, /dCam > 140/);
+  assert.match(shore, /dCam > 220/);
   assert.match(shore, /let ow0 = openWaveAt\(p\.x, p\.z, p\.y, bi0\.x, bi0\.y, bi0\.z\);/);
   assert.equal(shore.includes('The body of the volume keeps the FLIP mix and does not retap it'), false);
   assert.equal(app.includes('drawFluid'), false);
@@ -58,13 +58,18 @@ test('FLIP spray sim runs; domain is larger than the #116 postage stamp', () => 
   assert.match(shader, /let pN = normalize\(vec3<f32>\(-in\.nrm\.x, 1\.0, -in\.nrm\.z\)\);/);
   assert.match(shader, /let crestLift = front/);
   assert.match(shore, /let mCn = mix\(1\.38, 2\.62, shoal\)/);
-  assert.match(app, /r1 < 90/);
-  assert.match(app, /0\.16/);
+  assert.match(shore, /let a1 = 0\.64 \* amp \* grp/);
+  assert.match(shader, /let a1 = 0\.64 \* amp \* grp/);
+  assert.match(app, /r1 < 120/);
+  assert.match(app, /0\.12/);
 });
 
 test('default fluid is not Surf Off unless ?fluid=off', () => {
   assert.match(app, /savedFluid !== 'off'/);
-  assert.match(shore, /particles: 122880/);
+  assert.match(app, /: 'high'/);
+  assert.match(shore, /particles: 196608/);
+  assert.match(app, /pipe\('fluidShade'/);
+  assert.match(app, /shoreSim\.encodeSSFR/);
 });
 
 test('vsShore / vsBreaker stay in the shader but are not the drawn free surface', () => {

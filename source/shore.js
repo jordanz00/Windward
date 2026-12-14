@@ -158,12 +158,13 @@ fn openWaveAt(u: f32, v: f32, y: f32, bed: f32, sDist: f32, shoreExp: f32) -> ve
   let k1 = 0.44 * frq;
   let w1 = sqrt(9.81 * k1 * tanh(min(k1 * max(D, 1.3), 6.0))) * spd;
   let grp = 0.78 + 0.24 * sin(0.065 * sDist + 0.16 * U.time + alongMod * 0.6);
-  let a1 = 0.52 * amp * grp;
+  // Phase-locked with islandShoreWave crash energy (C∞ cnoidal).
+  let a1 = 0.64 * amp * grp;
   let ph1 = k1 * sDist + alongMod + w1 * U.time;
 
   let k2 = 0.66 * frq;
   let w2 = sqrt(9.81 * k2 * tanh(min(k2 * max(D, 1.0), 6.0))) * spd;
-  let a2 = 0.14 * amp;
+  let a2 = 0.18 * amp;
   let ph2 = k2 * sDist + alongMod2 + w2 * U.time + 1.4;
 
   // Same C∞ cnoidal train as islandShoreWave. No Stokes saw / phase-skew kink.
@@ -177,7 +178,7 @@ fn openWaveAt(u: f32, v: f32, y: f32, bed: f32, sDist: f32, shoreExp: f32) -> ve
   let raised = max(0.5 + 0.5 * c1, 1e-4);
   let cn = pow(raised, mCn);
   let etaSwell = a1 * (1.68 * cn - 0.50) + a2 * c2 * 0.42;
-  let eta = clamp(etaSwell + fft.y * 0.24, -0.52, 0.88);
+  let eta = clamp(etaSwell + fft.y * 0.24, -0.58, 0.98);
 
   let relH = clamp((y - bed) / max(eta - bed, 0.35), 0.0, 1.25);
   let orbDecay = mix(0.45, 1.25, relH);
@@ -1782,7 +1783,8 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     // Keep FLIP+SSFR live while the eye is near any beach. Far inland the coast
     // in view is Tier B + FFT until remapped; pause only deep inland.
     const dCam = cam ? Math.hypot(cam.x - curAnchor.x, cam.z - curAnchor.z) : 0;
-    const farInland = !!(cam && dCam > 140 && !needsReseed && !needsRemap && !needsClearWet);
+    // Keep FLIP/SSFR live while any beach is in play. Pause only deep inland.
+    const farInland = !!(cam && dCam > 220 && !needsReseed && !needsRemap && !needsClearWet);
     if (preset.particles === 0 || farInland) {
       writeUniforms(time, dt);
       return;

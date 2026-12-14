@@ -216,7 +216,7 @@ function seaK(n) {
   }
   return k;
 }
-// Split every nearshore ring so an edge inside 90 m is at most 0.16 m.
+// Split every nearshore ring so an edge inside 120 m is at most 0.12 m.
 // Rings past that stay on the original disk, so offshore waves keep their grid.
 function seaMesh(n) {
   const k = seaK(n), ek = Math.exp(k);
@@ -226,9 +226,9 @@ function seaMesh(n) {
   for (let j = 0; j < n; j++) {
     const t1 = j / (n - 1);
     const r1 = rad(Math.min(t1, 0.72));
-    if (j > 0 && r1 < 90) {
+    if (j > 0 && r1 < 120) {
       const r0 = rad((j - 1) / (n - 1));
-      const parts = Math.max(1, Math.ceil((r1 - r0) / 0.16));
+      const parts = Math.max(1, Math.ceil((r1 - r0) / 0.12));
       for (let s = 1; s < parts; s++) ts.push(tOf(r0 + (r1 - r0) * s / parts));
     }
     ts.push(t1);
@@ -3158,12 +3158,13 @@ async function main() {
     let savedFluid = '';
     try { savedFluid = localStorage.getItem('ww-fluid') || ''; } catch (e) {}
     const qFluidParam = (qstr.get('fluid') || '').toLowerCase();
-    // Default load must show fluid (not Surf Off). Only ?fluid=off disables; ignore stored off.
+    // Default load must show live FLIP/SSFR crashing at high density (not Surf Off).
+    // Only ?fluid=off disables. Ignore a stored "off". Explicit ?fluid=low|med|high wins.
     const initFluidQ = FLUID_PRESETS[qFluidParam]
       ? qFluidParam
       : (FLUID_PRESETS[savedFluid] && savedFluid !== 'off'
         ? savedFluid
-        : (FLUID_PRESETS[qName] ? qName : 'med'));
+        : 'high');
     const qFDebugRaw = (qstr.get('fdebug') || '').toLowerCase();
     const qFDebug = qFDebugRaw === 'depth' ? 1 : (qFDebugRaw === 'pos' ? 2 : (qFDebugRaw === 'cov' ? 3 : 0));
     const shoreSim = await createShore(

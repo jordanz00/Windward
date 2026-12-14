@@ -237,8 +237,8 @@ function shoreRmse(fn) {
   let se = 0;
   let n = 0;
   let mx = 0;
-  const a1 = 0.52;
-  const a2 = 0.14;
+  const a1 = 0.64;
+  const a2 = 0.18;
   for (let s = 4; s <= 18; s += 0.5) {
     for (let p = 0; p < 64; p++) {
       const ph1 = (p / 64) * TAU;

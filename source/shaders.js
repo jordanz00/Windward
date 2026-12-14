@@ -3035,12 +3035,13 @@ fn islandShoreWave(xz: vec2<f32>, coast: vec4<f32>) -> CoastWave {
   let k1 = 0.44 * frq;
   let w1 = sqrt(G * k1 * tanh(min(k1 * max(D, 1.3), 6.0))) * spd;
   let grp = 0.78 + 0.24 * sin(0.065 * sDist + 0.16 * F.time + alongMod * 0.6);
-  let a1 = 0.52 * amp * grp;
+  // Stronger whole-island crash energy (still C∞ cnoidal — no Stokes/skew saw).
+  let a1 = 0.64 * amp * grp;
   let ph1 = k1 * sDist + alongMod + w1 * F.time;
 
   let k2 = 0.66 * frq;
   let w2 = sqrt(G * k2 * tanh(min(k2 * max(D, 1.0), 6.0))) * spd;
-  let a2 = 0.14 * amp;
+  let a2 = 0.18 * amp;
   let ph2 = k2 * sDist + alongMod2 + w2 * F.time + 1.4;
 
   // Cnoidal-style train (C∞). No Stokes 2nd-harmonic saw and no phase-skew kinks:
@@ -3054,7 +3055,7 @@ fn islandShoreWave(xz: vec2<f32>, coast: vec4<f32>) -> CoastWave {
   let mCn = mix(1.38, 2.62, shoal);
   let raised = max(0.5 + 0.5 * c1, 1e-4);
   let cn = pow(raised, mCn);
-  let eta = clamp(a1 * (1.68 * cn - 0.50) + a2 * c2 * 0.42, -0.32, 0.80);
+  let eta = clamp(a1 * (1.68 * cn - 0.50) + a2 * c2 * 0.42, -0.38, 0.92);
 
   let seaN = coastNormal(xz);
   let dCn = mCn * pow(raised, mCn - 1.0) * (-0.5 * s1);
@@ -3082,9 +3083,9 @@ fn islandShoreWave(xz: vec2<f32>, coast: vec4<f32>) -> CoastWave {
   o.swash = sheet * tip * swWave * shoreExp;
   o.sss = smoothstep(0.12, 0.88, cn) * brkEnv * (0.45 + 0.55 * shoal);
   let front = sat(smoothstep(0.02, 0.62, -s1)) * smoothstep(0.12, 0.78, c1) * shoal;
-  let lean = min(0.22, a1 * 0.36) * front * smoothstep(1.1, 6.0, sDist);
+  let lean = min(0.30, a1 * 0.40) * front * smoothstep(1.1, 6.0, sDist);
   o.dispXZ -= seaN * lean;
-  let crestLift = front * smoothstep(9.0, 2.4, sDist) * smoothstep(1.0, 2.8, sDist) * min(0.16, a1 * 0.28);
+  let crestLift = front * smoothstep(9.0, 2.4, sDist) * smoothstep(1.0, 2.8, sDist) * min(0.22, a1 * 0.32);
   o.eta += crestLift;
   let up = smoothstep(0.1, 0.8, swWave);
   let beach = smoothstep(0.85, -0.08, sDist) * smoothstep(-1.32, -0.18, sDist);
@@ -3198,13 +3199,13 @@ fn spectralSurf(xz: vec2<f32>, coast: vec4<f32>, depth: f32) -> vec3<f32> {
   if (chopLen > chopCap) { dxz *= chopCap / chopLen; }
   dxz += cw.dispXZ * cw.weight * geom;
 
-  let y = mix(ySpec, ySpec * 0.42 + cw.eta * 0.88, cw.weight * 0.78)
+  let y = mix(ySpec, ySpec * 0.32 + cw.eta * 0.95, cw.weight * 0.88)
         + ripAt(xz).x * geom * lod.y * dFade;
-  // Overhead rings are wider than the face. Ease residual cell edges; the
-  // cnoidal train already has no sawtooth kink, so keep more of the height.
-  let coarse = smoothstep(0.85, 2.4, cell) * cw.weight;
-  let yOut = mix(y, y * 0.78, coarse);
-  let dxzOut = dxz * mix(1.0, 0.55, coarse);
+  // Overhead rings are wider than the face. Ease residual cell edges lightly;
+  // denser nearshore packing already kills most jagged faces — keep crash height.
+  let coarse = smoothstep(1.15, 2.8, cell) * cw.weight;
+  let yOut = mix(y, y * 0.90, coarse);
+  let dxzOut = dxz * mix(1.0, 0.70, coarse);
   return vec3<f32>(dxzOut.x, yOut, dxzOut.y);
 }
 
@@ -4136,8 +4137,8 @@ fn hidden(clip: vec4<f32>) -> bool {
   let slopeSwell = ocn.xy * ww.y * lod.x * dFade * (1.0 - fOwn * 0.65);
   let slopeChop = chp.xy * ww.z * dFade;
   let slopeGlint = gl * (ww.w * 0.55 * (1.0 - band.z * 0.75)) * open;
-  let slopeCoast = cw.grad * cw.weight * 0.85 * smoothstep(-0.3, 0.45, coast.z);
-  let slopeTot = mix(slopeSwell, slopeSwell * 0.42 + slopeCoast, cw.weight * 0.78)
+  let slopeCoast = cw.grad * cw.weight * 0.92 * smoothstep(-0.3, 0.45, coast.z);
+  let slopeTot = mix(slopeSwell, slopeSwell * 0.32 + slopeCoast, cw.weight * 0.88)
     + slopeChop + slopeGlint
     + vec2<f32>(-rip.y * ww.y * lod.y, -rip.z * ww.y * lod.y) * dFade
     - cap * ww.w;
@@ -4670,8 +4671,9 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   // Feather thin swash into wet sand; open-water loners stay discarded.
   let onDrySand = smoothstep(-0.08, 0.14, bedY);
   let edgeOrg = (n2(W.xz * 2.1 + vec2<f32>(F.time * 0.14, -F.time * 0.10)) - 0.5) * 0.11 * onDrySand;
-  let thickFloor = mix(0.18, 0.30, onDrySand);
-  let thickCeil = mix(0.38, 0.58, onDrySand);
+  // Keep the dense FLIP sheet visible — prior floors discarded too much crashing water.
+  let thickFloor = mix(0.10, 0.20, onDrySand);
+  let thickCeil = mix(0.28, 0.48, onDrySand);
   let sheetAlpha = smoothstep(thickFloor, thickCeil, thick + edgeOrg + foam * 0.06 * (1.0 - onDrySand * 0.72));
   let sandFade = smoothstep(0.40, 0.05, bedY);
   let underFade = 1.0 - smoothstep(0.48, 0.85, F.under);
