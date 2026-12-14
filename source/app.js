@@ -110,15 +110,14 @@ function perspective(out, fovy, aspect, near, far) {
   out[8] = 0; out[9] = 0; out[10] = far * ri; out[11] = -1;
   out[12] = 0; out[13] = 0; out[14] = near * far * ri; out[15] = 0;
 }
-// Karis 2014 Halton-23 subpixel jitter. Applied only to the display projection, never shadows.
+// Karis 2014 Halton-23 subpixel jitter — kept as a no-op. Live projection jitter
+// read as continuous camera wobble (TAA cannot hide it without motion vectors).
 const HALTON23 = [
   [0.5, 1 / 3], [0.25, 2 / 3], [0.75, 1 / 9], [0.125, 4 / 9],
   [0.625, 7 / 9], [0.375, 2 / 9], [0.875, 5 / 9], [0.0625, 8 / 9]
 ];
-function jitterProjection(out, w, h, frame) {
-  const hlt = HALTON23[frame & 7];
-  out[8] += (hlt[0] * 2 - 1) / Math.max(w, 1);
-  out[9] += (hlt[1] * 2 - 1) / Math.max(h, 1);
+function jitterProjection(_out, _w, _h, _frame) {
+  // Display projection stays unjittered. HALTON23 retained for a future opt-in.
 }
 function viewFrom(eye, right, up, fwd, out) {
   const zx = -fwd[0], zy = -fwd[1], zz = -fwd[2];
@@ -3461,15 +3460,13 @@ async function main() {
         const sea = waveY(world, camX, camZ, time);
         const swimming = bed < sea - 0.25;
         const amp = dive > 0.8 ? 0.004 : swimming ? 0.014 : (sprint ? 0.04 : 0.026);
-        if (speed > 0.35) stridePh += dt * (swimming ? 1.05 : sprint ? 2.15 : 1.65) * Math.PI * 2;
-        const bob = Math.sin(stridePh);
         if (speed > 0.35) {
+          stridePh += dt * (swimming ? 1.05 : sprint ? 2.15 : 1.65) * Math.PI * 2;
+          const bob = Math.sin(stridePh);
           targetY = bob * bob * amp;
           targetP = -Math.abs(bob) * amp * 0.22;
-        } else {
-          targetY = Math.sin(time * 1.55) * 0.009;
-          targetP = Math.sin(time * 1.55 + 0.6) * 0.0035;
         }
+        // Idle: no breathing sway. Continuous sin(time) read as camera wobble.
         const lateral = velX * Math.cos(yaw) + velZ * Math.sin(yaw);
         targetR = Math.max(-0.028, Math.min(0.028, lateral * 0.0035 + rate * 0.012));
         if (hopWas > 0.08 && hop <= 0) landKick = 0.016;
