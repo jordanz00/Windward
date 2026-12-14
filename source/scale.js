@@ -1,12 +1,14 @@
-// Measured picture scaler. One second of frames, then one change.
-// Starts at the preset's full picture. A slow second sheds a pass, then
-// pixels, and a fast run gives them back. The two never move in the same
-// second, so a resize hitch is not also a missing cloud.
+// Measured picture scaler aimed at a hard ≥30 fps floor.
+// Starts at the preset's full picture (or a restored session settle).
+// A slow window sheds a pass, then pixels; the two never move together.
 // A pixel cut that does not lift a rate already at 30 is undone and locked:
-// the frame was not fill-bound. A cut within 6 s of a rise sets the ceiling
-// to that cut, so a failed climb is not retried.
-// Thresholds are the ones the frame loop already used. They are not a
-// measured GPU budget. SwiftShader does not time the shaders.
+// the frame was not fill-bound — unless the rate stays below the floor, in
+// which case the lock yields so the floor can still be defended.
+// A cut within 6 s of a rise sets the ceiling so a failed climb is not retried.
+// Thresholds are frame-loop heuristics, not a measured GPU budget.
+// SwiftShader does not time the shaders.
+
+var WW_FPS_TARGET = 30;
 
 function wwScaleCreate() {
   return {
@@ -21,29 +23,47 @@ function wwScaleCreate() {
     floor: 0,
     undoPace: -1,
     resize: 0,
-    reason: ''
+    reason: '',
+    sampleMs: 1000
   };
+}
+
+// Shorter windows while under the floor so a stall sheds load before a full second.
+function wwScaleSampleMs(fps) {
+  if (!(fps > 0) || fps !== fps) return 1000;
+  if (fps < WW_FPS_TARGET) return 400;
+  if (fps < 34) return 700;
+  return 1000;
 }
 
 function wwScaleStep(s, fps, now) {
   s.resize = 0;
   s.reason = '';
+  s.sampleMs = wwScaleSampleMs(fps);
   if (!(fps > 0) || fps !== fps) { s.reason = 'skip'; return s; }
   if (fps > 55) s.floor = 0;
+  // Still below the floor after a fill-bound lock → unlock so pixels can cut again.
+  if (s.lock && fps < 28) {
+    s.lock = 0;
+    s.reason = 'scale-unlock';
+  }
   let changedPace = 0;
   if (s.undoPace >= 0) {
-    if (fps < 32) {
+    // Trial pass return must keep ≥30 with headroom; else put the shed back.
+    if (fps < 34) {
       s.pace = s.undoPace;
       s.floor = s.pace;
       s.reason = 'pace-restore';
     }
     s.undoPace = -1;
     changedPace = 1;
-  } else if (fps < 28 && s.pace < 3) {
+  // Prefer shedding pass cadence before pixels (keep mesh/FLIP fidelity).
+  // Pace as soon as the window is under the 30 floor; restore only when healthy.
+  } else if (fps < WW_FPS_TARGET && s.pace < 3) {
     s.pace++;
     changedPace = 1;
     s.reason = 'pace-down';
-  } else if (fps > 46 && s.pace > s.floor) {
+  } else if (fps > 50 && s.pace > s.floor) {
     s.undoPace = s.pace;
     s.pace--;
     changedPace = 1;
@@ -52,9 +72,10 @@ function wwScaleStep(s, fps, now) {
   if (changedPace) {
     s.prev = 0;
     s.good = 0;
+    s.sampleMs = wwScaleSampleMs(fps);
     return s;
   }
-  if (s.prev && fps < s.prev * 1.04 && fps >= 30) {
+  if (s.prev && fps < s.prev * 1.04 && fps >= WW_FPS_TARGET) {
     s.scale = s.undoScale;
     s.lock = 1;
     s.prev = 0;
@@ -64,20 +85,25 @@ function wwScaleStep(s, fps, now) {
     return s;
   }
   s.prev = 0;
-  if (fps < 33 && s.scale > 0.5 && !s.lock) {
+  // Pixel cuts after pace is exhausted, or while still under the floor.
+  // Cut when under 32 so the settle lands at ≥30 with a little margin.
+  // Showcase floor: allow down to 0.40 so M1 can hold ≥30 before content cuts.
+  if (fps < 32 && s.scale > 0.40 && !s.lock) {
     s.prev = fps;
     s.undoScale = s.scale;
-    const cut = fps < 18 ? 0.62 : fps < 26 ? 0.75 : 0.86;
-    s.scale = Math.max(0.5, s.scale * cut);
+    const cut = fps < 18 ? 0.55 : fps < 24 ? 0.68 : fps < WW_FPS_TARGET ? 0.78 : 0.86;
+    s.scale = Math.max(0.40, s.scale * cut);
     if (now - s.upAt < 6000) s.ceil = s.scale;
     s.good = 0;
     s.resize = 1;
     s.reason = 'scale-down';
     return s;
   }
-  if (fps > 40 && s.scale < s.ceil && s.pace === 0) {
+  // Climb only with clear headroom and every pass live — never chase 60 at the
+  // cost of dipping back under 30.
+  if (fps > 42 && s.scale < s.ceil && s.pace === 0) {
     s.good++;
-    if (s.good >= 4) {
+    if (s.good >= 5) {
       s.scale = Math.min(s.ceil, s.scale / 0.86);
       s.upAt = now;
       s.good = 0;

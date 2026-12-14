@@ -316,6 +316,7 @@ export function buildPage({ dev = false, skipCompression = false } = {}) {
 <div id="load"><div id="track"><div id="bar"></div></div><p id="status">Starting</p></div>
 <p id="fail" hidden></p>
 <div class="q" role="group" aria-label="Detail">
+<button type="button" data-q="lite">Lite</button>
 <button type="button" data-q="low">Low</button>
 <button type="button" data-q="med">Medium</button>
 <button type="button" data-q="high">High</button>
@@ -343,7 +344,7 @@ export function buildPage({ dev = false, skipCompression = false } = {}) {
 <b>Menu</b><span>Esc releases the mouse, then opens this card.</span>
 </div>
 </details>
-<p class="fine">Chrome or Edge. On a phone, drag the left side to move and the right side to look. In the water, Down and Up are in the bar. One HTML file. MIT.</p>
+<p class="fine">Chrome or Edge (WebGPU required — no CPU-only 3D path). Weak PC/phone: choose <b>Lite</b> or open with <code>?q=lite</code>. On a phone, drag left to move and right to look. MIT.</p>
 </div>
 <nav id="places" aria-label="Places"></nav>
 <div id="chrome">

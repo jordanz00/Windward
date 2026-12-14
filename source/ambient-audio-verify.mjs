@@ -90,28 +90,28 @@ async function renderScene(kind) {
     under.frequency.setTargetAtTime(360, 0.4, 0.28);
   }
   master.connect(under); under.connect(ac.destination);
-  const ocean = catEq(ac, master, 9800, 2600, -3.5, 0.85);
+  const ocean = catEq(ac, master, 5400, 2400, -5.5, 0.9);
   const insect = kind === 'insects_raw'
     ? (() => { const g = ac.createGain(); g.connect(master); return g; })()
-    : catEq(ac, master, 4800, 3100, -9.5, 1.25, { f: 4500, q: 1.05, db: -8.5 });
-  const bird = catEq(ac, master, 6000, 3800, -5.5, 1.05);
-  const air = catEq(ac, master, 7200, 2200, -2.5, 0.7);
+    : catEq(ac, master, 3200, 2800, -11, 1.15, { f: 3800, q: 1.0, db: -10 });
+  const bird = catEq(ac, master, 4200, 3200, -7.5, 1.0);
+  const air = catEq(ac, master, 4800, 2000, -4.0, 0.75);
   const buf = noiseBuf(ac, 3);
   if (kind !== 'insects' && kind !== 'insects_raw') {
-    bed(ac, buf, 'lowpass', 120, 0.4, ocean, 0.2);
-    bed(ac, buf, 'lowpass', 340, 0.48, ocean, 0.17);
-    bed(ac, buf, 'bandpass', 680, 0.6, ocean, 0.11);
-    bed(ac, buf, 'bandpass', 1400, 0.55, ocean, 0.028);
+    bed(ac, buf, 'lowpass', 110, 0.4, ocean, 0.16);
+    bed(ac, buf, 'lowpass', 300, 0.45, ocean, 0.14);
+    bed(ac, buf, 'bandpass', 560, 0.55, ocean, 0.09);
+    bed(ac, buf, 'bandpass', 980, 0.5, ocean, 0.02);
   }
   if (kind === 'full' || kind === 'insects' || kind === 'insects_raw' || kind === 'under' || kind === 'transition') {
-    const ig = (kind === 'insects' || kind === 'insects_raw') ? 0.35 : 0.034;
-    bed(ac, buf, 'bandpass', 3200, 8, insect, ig);
-    bed(ac, buf, 'bandpass', 4200, 3.2, insect, ig * 0.7);
+    const ig = (kind === 'insects' || kind === 'insects_raw') ? 0.28 : 0.025;
+    bed(ac, buf, 'bandpass', 1900, 4, insect, ig);
+    bed(ac, buf, 'bandpass', 2800, 2.4, insect, ig * 0.55);
   }
   if (kind === 'full') {
-    bed(ac, buf, 'bandpass', 240, 0.35, air, 0.022);
+    bed(ac, buf, 'bandpass', 220, 0.35, air, 0.018);
     const o = ac.createOscillator(), g = ac.createGain();
-    o.frequency.value = 3200; g.gain.value = 0.012;
+    o.frequency.value = 2200; g.gain.value = 0.008;
     o.connect(g); g.connect(bird); o.start(0.2); o.stop(0.45);
   }
   const out = await ac.startRendering();

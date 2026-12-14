@@ -4093,7 +4093,8 @@ fn silhouetteAA(px: vec2<i32>, col: vec3<f32>) -> vec3<f32> {
 }
 // Spatial glow for energy above the same 1.15 knee present() already shoulders.
 // Linear only — not a second grade. P0-A: keep bloom modest; it is not photorealism.
-// WPR night look: reject lone-tap star ghosts (8-dot flashing octagons). Stars stay in nightSky.
+// WPR night look / #207: reject lone-tap star ghosts (8-dot flashing octagons).
+// Stars stay in nightSky; bloom only on the hot pixel / extended highlights.
 fn bloomAdd(px: vec2<i32>, center: vec3<f32>) -> vec3<f32> {
   let stepPx = max(i32(min(F.res.x, F.res.y) / 110.0), 2);
   let centerL = dot(center, vec3<f32>(0.2126, 0.7152, 0.0722));
@@ -4129,10 +4130,15 @@ fn bloomAdd(px: vec2<i32>, center: vec3<f32>) -> vec3<f32> {
   }
   let sceneCol = textureLoad(sceneTex, px, 0).rgb;
   let dep = textureLoad(sceneDepth, px, 0);
-  var lit = silhouetteAA(px, sceneCol);
-  let gi = giGather(px, dep);
-  lit = lit * mix(1.0, gi.a, 0.45) + gi.rgb * 0.14;
-  lit *= mix(1.0, ssShadow(px, dep), 0.34);
+  // Sky / far depth: skip GTAO + contact-shadow marches (same result as their early-outs,
+  // without walking depthNormal / sun strides on every empty pixel — big on M1 fill).
+  var lit = sceneCol;
+  if (dep < 0.9995) {
+    lit = silhouetteAA(px, sceneCol);
+    let gi = giGather(px, dep);
+    lit = lit * mix(1.0, gi.a, 0.45) + gi.rgb * 0.14;
+    lit *= mix(1.0, ssShadow(px, dep), 0.34);
+  }
   var linear = airOver(lit, in.clip.xy) + bloomAdd(px, sceneCol);
   linear = taaResolve(px, linear, dep);
   return vec4<f32>(present(linear, in.clip.xy), 1.0);

@@ -11,12 +11,13 @@ function ensureScore() {
   try { (0, eval)(el.textContent); } catch (err) { console.error(err); return false; }
   return typeof createScore === 'function';
 }
-function startIslandScore(ac, dest) {
+function startIslandScore(ac, dest, opts) {
   if (!ensureScore()) return null;
   try {
     const sc = createScore(ac, dest);
     sc.start();
-    sc.setAudible(musicOn && !muted, musicVol);
+    // Opening the experience: fade music up gradually (very subtle). Toggles pass no intro.
+    sc.setAudible(musicOn && !muted, musicVol, opts && opts.intro === false ? undefined : { intro: true });
     return sc;
   } catch (err) {
     console.error(err);
@@ -44,14 +45,17 @@ function makeAudio() {
   const burst = ac.createBuffer(1, (ac.sampleRate * 1.6) | 0, ac.sampleRate);
   burst.getChannelData(0).set(data.subarray(0, burst.length));
   const master = ac.createGain();
-  master.gain.value = 0.85;
-  // Underwater muffler only — open above water. Category EQ lives on ocean/insect/bird buses.
+  master.gain.value = 0.78;
+  // Chill master: soft upper-mid cut + gentle LPF before the underwater muffler.
+  const chillCut = ac.createBiquadFilter();
+  chillCut.type = 'peaking'; chillCut.frequency.value = 4200; chillCut.Q.value = 0.7; chillCut.gain.value = -5.5;
+  const chillLp = ac.createBiquadFilter();
+  chillLp.type = 'lowpass'; chillLp.frequency.value = 7800; chillLp.Q.value = 0.4;
   const under = ac.createBiquadFilter();
   under.type = 'lowpass'; under.frequency.value = 16000; under.Q.value = 0.2;
   const sfx = ac.createGain();
   sfx.gain.value = sfxOn ? 1 : 0;
-  master.connect(sfx); sfx.connect(under); under.connect(ac.destination);
-  // Category buses: gentle LPF + upper-mid peaking cuts (not one global muffler).
+  master.connect(sfx); sfx.connect(chillCut); chillCut.connect(chillLp); chillLp.connect(under); under.connect(ac.destination);
   function catEq(lpHz, cutHz, cutDb, cutQ) {
     const bus = ac.createGain(); bus.gain.value = 1;
     const cut = ac.createBiquadFilter();
@@ -61,14 +65,13 @@ function makeAudio() {
     bus.connect(cut); cut.connect(lp); lp.connect(master);
     return { bus: bus, cut: cut, lp: lp };
   }
-  const oceanEq = catEq(9800, 2600, -3.5, 0.85);
-  // Insects: cut piercing upper-mids + gentle LPF (texture remains; not muted).
-  const insectEq = catEq(4800, 3100, -9.5, 1.25);
+  const oceanEq = catEq(5400, 2400, -5.5, 0.9);
+  const insectEq = catEq(3200, 2800, -11, 1.15);
   const insectBite = ac.createBiquadFilter();
-  insectBite.type = 'peaking'; insectBite.frequency.value = 4500; insectBite.Q.value = 1.05; insectBite.gain.value = -8.5;
+  insectBite.type = 'peaking'; insectBite.frequency.value = 3800; insectBite.Q.value = 1.0; insectBite.gain.value = -10;
   insectEq.cut.disconnect(); insectEq.cut.connect(insectBite); insectBite.connect(insectEq.lp);
-  const birdEq = catEq(6000, 3800, -5.5, 1.05);
-  const airEq = catEq(7200, 2200, -2.5, 0.7);
+  const birdEq = catEq(4200, 3200, -7.5, 1.0);
+  const airEq = catEq(4800, 2000, -4.0, 0.75);
   function bed(type, freq, q, dest) {
     const src = ac.createBufferSource();
     src.buffer = buf; src.loop = true;
@@ -82,12 +85,12 @@ function makeAudio() {
   // Ocean-first foundation: deep swell + mid body + soft foam (synth noise only).
   const oceanPan = ac.createStereoPanner(); oceanPan.pan.value = 0;
   oceanPan.connect(oceanEq.bus);
-  const swell = bed('lowpass', 120, 0.4, oceanEq.bus);
-  const surf = bed('lowpass', 340, 0.48, oceanEq.bus);
-  const body = bed('bandpass', 680, 0.6, oceanPan);
-  const hiss = bed('bandpass', 1400, 0.55, oceanPan);
-  const wind = bed('bandpass', 240, 0.35, airEq.bus);
-  const insects = bed('bandpass', 2600, 0.5, insectEq.bus);
+  const swell = bed('lowpass', 110, 0.4, oceanEq.bus);
+  const surf = bed('lowpass', 300, 0.45, oceanEq.bus);
+  const body = bed('bandpass', 560, 0.55, oceanPan);
+  const hiss = bed('bandpass', 980, 0.5, oceanPan);
+  const wind = bed('bandpass', 220, 0.35, airEq.bus);
+  const insects = bed('bandpass', 1900, 0.45, insectEq.bus);
   // Subtle air — same shared gust as plants/ocean; sits under ocean in the mix.
   function windBed(type, freq, q) {
     const src = ac.createBufferSource();
@@ -104,20 +107,27 @@ function makeAudio() {
   const airCoast = windBed('bandpass', 520, 0.55);
   const airPalm = windBed('bandpass', 1200, 0.6);
   const airCanopy = windBed('bandpass', 820, 0.45);
-  const airGrass = windBed('bandpass', 2100, 0.4);
-  // Ocean stereo wash + filter breathe.
+  const airGrass = windBed('bandpass', 1500, 0.35);
+  // Ocean stereo wash + filter breathe — slower, softer; weather drives amplitude breath.
   const lfo = ac.createOscillator();
-  lfo.frequency.value = 0.034;
-  const lfoG = ac.createGain(); lfoG.gain.value = 100;
+  lfo.frequency.value = 0.028;
+  const lfoG = ac.createGain(); lfoG.gain.value = 85;
   lfo.connect(lfoG); lfoG.connect(surf.filter.frequency); lfo.start();
   const lfoSwell = ac.createOscillator();
-  lfoSwell.frequency.value = 0.019;
-  const lfoSwellG = ac.createGain(); lfoSwellG.gain.value = 40;
+  lfoSwell.frequency.value = 0.016;
+  const lfoSwellG = ac.createGain(); lfoSwellG.gain.value = 36;
   lfoSwell.connect(lfoSwellG); lfoSwellG.connect(swell.filter.frequency); lfoSwell.start();
   const lfoBody = ac.createOscillator();
-  lfoBody.frequency.value = 0.048;
-  const lfoBodyG = ac.createGain(); lfoBodyG.gain.value = 160;
+  lfoBody.frequency.value = 0.038;
+  const lfoBodyG = ac.createGain(); lfoBodyG.gain.value = 120;
   lfoBody.connect(lfoBodyG); lfoBodyG.connect(body.filter.frequency); lfoBody.start();
+  const waveBreath = ac.createOscillator();
+  waveBreath.frequency.value = 0.09;
+  const waveBreathAmt = ac.createGain(); waveBreathAmt.gain.value = 0;
+  waveBreath.connect(waveBreathAmt);
+  waveBreathAmt.connect(surf.gain.gain);
+  waveBreathAmt.connect(body.gain.gain);
+  waveBreath.start();
   const lfo2 = ac.createOscillator();
   lfo2.frequency.value = 0.013;
   const lfo2G = ac.createGain(); lfo2G.gain.value = 70;
@@ -142,7 +152,24 @@ function makeAudio() {
     airCanopy: airCanopy.gain, airGrass: airGrass.gain,
     airCoastF: airCoast.filter, airPalmF: airPalm.filter, airCanopyF: airCanopy.filter,
     rush: rush.gain, rushF: rush.filter,
-    shoreAmt: 0.4, underAmt: 0, deepAmt: 0, wreckNear: 0, alive: true, hush: 1, birds: 1, _gustPeak: 0, _tBub: 0, _underGoal: 16000
+    shoreAmt: 0.4, underAmt: 0, deepAmt: 0, wreckNear: 0, alive: true, hush: 1, birds: 1, _gustPeak: 0, _tBub: 0, _underGoal: 16000,
+    chillLp: chillLp, waveBreathAmt: waveBreathAmt, _frogAmt: 0
+  };
+  api.setOceanMood = (bright, seaHear, dark) => {
+    const t = ac.currentTime;
+    const b = Math.max(0, Math.min(1, bright));
+    const hear = Math.max(0.5, Math.min(2.4, seaHear || 1));
+    const night = Math.max(0, Math.min(1, dark || 0));
+    oceanEq.lp.frequency.setTargetAtTime(3800 + 2200 * b * (1 - 0.35 * night), t, 0.35);
+    swell.filter.frequency.setTargetAtTime(85 + 55 * hear, t, 0.4);
+    surf.filter.frequency.setTargetAtTime(220 + 160 * hear * (1 - 0.25 * night), t, 0.3);
+    body.filter.frequency.setTargetAtTime(420 + 280 * b, t, 0.3);
+    hiss.filter.frequency.setTargetAtTime(720 + 420 * b * (1 - 0.4 * night), t, 0.3);
+    lfoG.gain.setTargetAtTime(55 + 55 * hear, t, 0.5);
+    lfoBodyG.gain.setTargetAtTime(80 + 90 * hear, t, 0.5);
+    waveBreath.frequency.setTargetAtTime(0.055 + 0.08 * Math.min(1.5, hear), t, 0.6);
+    waveBreathAmt.gain.setTargetAtTime(0.012 + 0.028 * Math.min(1.2, Math.max(0, hear - 0.7)) * (1 - 0.5 * night), t, 0.5);
+    chillLp.frequency.setTargetAtTime(6200 + 2000 * (1 - night) * (0.7 + 0.3 * b), t, 0.5);
   };
   // Deep pressure rumble — low filtered noise that rises with immersion depth.
   const pressure = bed('lowpass', 90, 0.7, master);
@@ -167,32 +194,48 @@ function makeAudio() {
   };
   // Insects = subtle texture through insectEq (upper-mid cut + LPF), not muted.
   const bus = () => { const g = ac.createGain(); g.gain.value = 0; g.connect(insectEq.bus); return g; };
-  const cicadas = bus(), crickets = bus(), chorus = bus();
+  const cicadas = bus(), crickets = bus(), chorus = bus(), frogs = bus();
   for (let i = 0; i < 2; i++) {
-    // Soft tymbal air — mid band + low Q; slow bouts only (no HF ring / tick).
-    const g = rasp(1800 + Math.random() * 700, 1.35, 18 + Math.random() * 14, 0.14, cicadas);
+    // Soft tymbal air — lower mid, slow bouts (distant island texture).
+    const g = rasp(1400 + Math.random() * 500, 1.15, 12 + Math.random() * 10, 0.11, cicadas);
     const bout = () => {
       if (!api.alive) return;
-      const t = ac.currentTime, len = 10 + Math.random() * 16, peak = 0.05 + Math.random() * 0.08;
+      const t = ac.currentTime, len = 12 + Math.random() * 18, peak = 0.032 + Math.random() * 0.045;
       g.cancelScheduledValues(t); g.setValueAtTime(0.0001, t);
-      g.exponentialRampToValueAtTime(peak, t + 3.5 + Math.random() * 3);
-      g.setValueAtTime(peak, t + len); g.exponentialRampToValueAtTime(0.0001, t + len + 4.5);
-      setTimeout(bout, (len + 14 + Math.random() * 18) * 1000);
+      g.exponentialRampToValueAtTime(peak, t + 4 + Math.random() * 3.5);
+      g.setValueAtTime(peak, t + len); g.exponentialRampToValueAtTime(0.0001, t + len + 5);
+      setTimeout(bout, (len + 16 + Math.random() * 22) * 1000);
     };
-    setTimeout(bout, 8000 + Math.random() * 20000);
+    setTimeout(bout, 10000 + Math.random() * 24000);
   }
-  // Crickets: continuous soft mid air only — no pulsed oscillator ticks (those read as metallic clanks every few seconds).
   for (let i = 0; i < 2; i++) {
     const src = ac.createBufferSource(); src.buffer = buf; src.loop = true;
     const f = ac.createBiquadFilter();
-    f.type = 'bandpass'; f.frequency.value = 1600 + Math.random() * 500; f.Q.value = 1.1;
-    const g = ac.createGain(); g.gain.value = 0.025 + Math.random() * 0.03;
+    f.type = 'bandpass'; f.frequency.value = 1200 + Math.random() * 400; f.Q.value = 0.95;
+    const g = ac.createGain(); g.gain.value = 0.016 + Math.random() * 0.02;
     const p = ac.createStereoPanner(); p.pan.value = Math.random() * 1.6 - 0.8;
     src.connect(f); f.connect(g); g.connect(p); p.connect(crickets);
     src.start(0, Math.random() * 20);
   }
-  // Far night chorus: soft shimmer, not a high resonant scream.
-  rasp(3200, 1.6, 12, 0.22, chorus).value = 0.45;
+  rasp(2400, 1.35, 9, 0.16, chorus).value = 0.32;
+  (function frogLoop() {
+    if (!api.alive) return;
+    const now = ac.currentTime;
+    if (!muted && (api._frogAmt || 0) > 0.002 && Math.random() < 0.55) {
+      const o = ac.createOscillator(), lp = ac.createBiquadFilter(), g = ac.createGain(), p = ac.createStereoPanner();
+      const f0 = 110 + Math.random() * 70;
+      o.type = 'triangle'; o.frequency.setValueAtTime(f0, now);
+      o.frequency.exponentialRampToValueAtTime(f0 * (0.72 + Math.random() * 0.12), now + 0.18);
+      lp.type = 'lowpass'; lp.frequency.value = 480; lp.Q.value = 0.5;
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.exponentialRampToValueAtTime(0.018 + Math.random() * 0.014, now + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.28 + Math.random() * 0.12);
+      p.pan.value = Math.random() * 1.4 - 0.7;
+      o.connect(lp); lp.connect(g); g.connect(p); p.connect(frogs);
+      o.start(now); o.stop(now + 0.45);
+    }
+    setTimeout(frogLoop, 900 + Math.random() * 2200);
+  })();
   const rain = bed('bandpass', 1600, 0.35, airEq.bus), patter = bed('bandpass', 420, 0.5, airEq.bus), rustle = bed('bandpass', 2400, 0.35, airEq.bus);
   const hum = (type, f) => {
     const o = ac.createOscillator(), lp = ac.createBiquadFilter(), g = ac.createGain();
@@ -213,9 +256,13 @@ function makeAudio() {
     const blow = Math.min(1, s.gust / 11);
     // Hierarchy: ocean carries the bed; insects stay a quiet texture (no metal ring).
     // Ease AudioParams (not GainNode expandos) so air textures do not hitch with a frame spike.
-    ease(cicadas.gain, m * 0.032 * s.heat * dry * (0.25 + 0.75 * s.wood) * up * api.hush * (1 - 0.4 * blow));
-    ease(crickets.gain, m * 0.024 * s.dark * dry * (0.4 + 0.6 * s.wood) * up * (1 - 0.5 * blow));
-    ease(chorus.gain, m * 0.016 * Math.max(s.dark, s.low * 0.5) * dry * up);
+    const life = (s.mix && s.mix.lifeTod != null) ? s.mix.lifeTod : ((0.22 + 0.78 * (1 - s.dark)) * (0.75 + 0.55 * (s.dawn || 0)));
+    ease(cicadas.gain, m * 0.022 * s.heat * dry * (0.25 + 0.75 * s.wood) * up * api.hush * (1 - 0.4 * blow) * life);
+    ease(crickets.gain, m * 0.018 * s.dark * dry * (0.4 + 0.6 * s.wood) * up * (1 - 0.5 * blow));
+    ease(chorus.gain, m * 0.012 * Math.max(s.dark, s.low * 0.5) * dry * up);
+    const frogAmt = (s.mix && s.mix.nightLife != null) ? s.mix.nightLife : (m * 0.01 * s.dark * dry * (0.4 + 0.6 * s.wood) * up);
+    api._frogAmt = frogAmt;
+    ease(frogs.gain, frogAmt);
     // Open hiss vs leaf patter. Same rain amount, split by the canopy in wwAudioMix.
     ease(rain.gain.gain, s.mix.rainOpen);
     ease(patter.gain.gain, s.mix.patter);
@@ -305,23 +352,23 @@ function makeAudio() {
     o.connect(g); g.connect(p); p.connect(birdEq.bus); o.start(t); o.stop(t + len + 0.05);
   };
   const R = (a, b) => a + Math.random() * (b - a);
-  // Sparse tropical song, synthesised only: warblers, trills, chirp cascades; varied distance.
+  // Sparse tropical song — warmer mid registers (less piercing); soft distance.
   const singers = [0, 0, 1, 1, 2].map((kind) => {
     const ph = [];
-    const dist = R(0.2, 1);
+    const dist = R(0.25, 1);
     if (kind === 0) {
-      for (let k = 0, t = 0, n = 3 + ((Math.random() * 3) | 0); k < n; k++) { const f = R(2400, 4000), len = R(0.06, 0.13); ph.push([t, f, f * R(0.82, 1.22), len, 0]); t += len + R(0.05, 0.12); }
+      for (let k = 0, t = 0, n = 3 + ((Math.random() * 3) | 0); k < n; k++) { const f = R(1600, 2600), len = R(0.07, 0.14); ph.push([t, f, f * R(0.84, 1.14), len, 0]); t += len + R(0.06, 0.14); }
     } else if (kind === 1) {
-      const f = R(2700, 3800);
-      ph.push([0, f * 0.88, f * 0.96, 0.07, 0], [0.12, f * 0.96, f, 0.07, 0], [0.26, f, f * R(0.98, 1.02), R(0.35, 0.75), R(11, 18)]);
+      const f = R(1800, 2600);
+      ph.push([0, f * 0.88, f * 0.96, 0.08, 0], [0.14, f * 0.96, f, 0.08, 0], [0.3, f, f * R(0.98, 1.02), R(0.4, 0.85), R(8, 14)]);
     } else {
-      for (let k = 0, t = 0, f = R(3000, 4500), n = 4 + ((Math.random() * 3) | 0); k < n; k++) {
-        const len = R(0.04, 0.075);
-        ph.push([t, f, f * R(0.84, 0.95), len, 0]);
-        f *= R(0.9, 0.97); t += len + R(0.03, 0.07);
+      for (let k = 0, t = 0, f = R(1900, 2800), n = 3 + ((Math.random() * 3) | 0); k < n; k++) {
+        const len = R(0.05, 0.09);
+        ph.push([t, f, f * R(0.88, 0.96), len, 0]);
+        f *= R(0.92, 0.98); t += len + R(0.04, 0.09);
       }
     }
-    const pan = (dist > 0.55 ? R(-0.9, 0.9) : R(-0.35, 0.35));
+    const pan = (dist > 0.55 ? R(-0.85, 0.85) : R(-0.3, 0.3));
     return { kind: kind, ph: ph, pan: pan, far: dist, x: 0, z: 0 };
   });
   api._birdEar = { x: 0, z: 0, yaw: 0 };
@@ -339,7 +386,7 @@ function makeAudio() {
     const t = ac.currentTime + 0.03, pace = R(0.94, 1.08), tune = R(0.988, 1.012);
     const spat = (b.x || b.z) ? birdSpatialize(b.x, b.z) : { pan: b.pan, far: b.far, dist: 20 };
     if (spat.dist > 52) return;
-    const peak = [0.013, 0.01, 0.011][b.kind] * (0.35 + 0.65 * spat.far);
+    const peak = [0.009, 0.007, 0.008][b.kind] * (0.35 + 0.65 * spat.far);
     for (const n of b.ph) note(t + n[0] * pace, n[1] * tune, n[2] * tune, n[3] * pace, peak, spat.pan, 'sine', n[4]);
     if (spat.far > 0.55 && spat.dist < 18) api.hush = 0.45;
     const end = (b.ph[b.ph.length - 1][0] + 0.6) * pace;
@@ -380,8 +427,8 @@ function makeAudio() {
     src.start(t, Math.random() * 20); src.stop(t + len + 0.1);
     if (near > 0.45) {
       const c = ac.createBufferSource(), cf = ac.createBiquadFilter(), cg = ac.createGain();
-      c.buffer = burst; cf.type = 'highpass'; cf.frequency.value = 700;
-      cg.gain.setValueAtTime(0.5 * near * near, t); cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+      c.buffer = burst; cf.type = 'highpass'; cf.frequency.value = 420;
+      cg.gain.setValueAtTime(0.28 * near * near, t); cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.32);
       c.connect(cf); cf.connect(cg); cg.connect(master);
       c.start(t, Math.random()); c.stop(t + 0.3);
     }

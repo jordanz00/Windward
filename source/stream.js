@@ -654,11 +654,14 @@ WorldStream.prototype.patches = function () {
       return null;
     }
     let vb = this.sharedVB, ib = rec.ib, count = rec.idx0.length;
-    // Half-resolution is for a flat floor the eye is not in. Underwater that
-    // step-2 grid is a few metres on a side and reads as plates across the
-    // mid-ground, so a dive keeps every triangle of the deep cells in view.
+    // Half-resolution is only for a distant flat floor when the eye is high.
+    // Underwater, and from lagoon/offshore eye heights (~3 m, Keys 4–5), that
+    // step-2 grid is a few metres on a side and paints grey rectangles across
+    // the mid-ground through clear water. Keep every triangle until the camera
+    // is high enough that the bed is no longer a resolved plane.
     const under = this.eyeY < -0.35;
-    if (!under && rec.deep && rec.ring > 0 && rec.lodVB && rec.lodIB) {
+    const bedResolved = this.eyeY < 10.5;
+    if (!under && !bedResolved && rec.deep && rec.ring > 0 && rec.lodVB && rec.lodIB) {
       vb = rec.lodVB;
       ib = rec.lodIB;
       count = rec.lodCount;

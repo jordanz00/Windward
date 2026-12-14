@@ -52,7 +52,9 @@ test('FLIP spray sim runs; domain is larger than the #116 postage stamp', () => 
   assert.match(shore, /let fftChop = oceanTapArr\(oceanArr, 2/);
   assert.match(shore, /let surfW = smoothstep\(26\.0, 12\.0, sDist\)/);
   assert.match(shore, /let mie = pow\(mu, 5\.0\)/);
-  assert.match(shore, /dCam > 220/);
+  assert.match(shore, /dist > 240\.0/);
+  assert.match(shore, /dist < 200\.0/);
+  assert.match(shore, /holdFarInland/);
   assert.match(shore, /let ow0 = openWaveAt\(p\.x, p\.z, p\.y, bi0\.x, bi0\.y, bi0\.z\);/);
   assert.equal(shore.includes('The body of the volume keeps the FLIP mix and does not retap it'), false);
   assert.equal(app.includes('drawFluid'), false);

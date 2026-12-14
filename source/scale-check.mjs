@@ -2,11 +2,9 @@
 /**
  * Frame-rate scaler. Not part of the page, and not a GPU timing.
  *
- * The live loop used to shed the cloud pass before any second was measured.
- * wwScaleCreate starts at full scale and pace 0. A slow second moves pace
- * or pixels, never both. A pixel cut that fails to lift a rate already at
- * 30 is undone and locked. These are the existing thresholds, not a claim
- * that 33 fps was measured on a discrete GPU.
+ * Holds a hard ≥30 fps floor: pace first, then pixels; shorter sample
+ * windows under the floor; unlock a failed fill-bound lock if still slow.
+ * These are heuristics, not a claim that 30 fps was measured on a discrete GPU.
  *
  * Usage: node source/scale-check.mjs
  */
@@ -20,13 +18,18 @@ const src = readFileSync(join(root, 'source/scale.js'), 'utf8');
 const ctx = { Math };
 vm.createContext(ctx);
 vm.runInContext(src, ctx, { filename: 'scale.js' });
-const { wwScaleCreate, wwScaleStep } = ctx;
+const { wwScaleCreate, wwScaleStep, wwScaleSampleMs, WW_FPS_TARGET } = ctx;
 
 let failed = 0;
 function fail(msg) { failed++; console.error('FAIL', msg); }
 function ok(msg) { console.log('OK  ', msg); }
 function assert(cond, msg) { if (cond) ok(msg); else fail(msg); }
 function near(a, b) { return Math.abs(a - b) < 1e-9; }
+
+assert(WW_FPS_TARGET === 30, 'target is 30 fps');
+assert(wwScaleSampleMs(22) === 400, 'under-floor window is 400 ms');
+assert(wwScaleSampleMs(32) === 700, 'near-floor window is 700 ms');
+assert(wwScaleSampleMs(45) === 1000, 'healthy window is 1 s');
 
 const fresh = wwScaleCreate();
 assert(fresh.scale === 1 && fresh.pace === 0 && fresh.lock === 0 && fresh.ceil === 1, 'starts at full picture');
@@ -39,14 +42,13 @@ assert(fresh.scale === 1 && fresh.pace === 0 && fresh.lock === 0 && fresh.ceil =
 
 {
   const s = wwScaleCreate();
-  wwScaleStep(s, 22, 1000);
-  assert(s.reason === 'pace-down' && s.pace === 1 && s.resize === 0 && s.scale === 1, 'first slow second sheds a pass, not pixels');
-  wwScaleStep(s, 22, 2000);
-  wwScaleStep(s, 22, 3000);
+  wwScaleStep(s, 29, 1000);
+  assert(s.reason === 'pace-down' && s.pace === 1 && s.resize === 0 && s.scale === 1, 'first under-30 second sheds a pass, not pixels');
+  wwScaleStep(s, 29, 2000);
+  wwScaleStep(s, 29, 3000);
   assert(s.pace === 3 && s.scale === 1, 'pace stops at 3 before pixels move');
-  wwScaleStep(s, 22, 4000);
-  const expect = Math.max(0.5, 0.75);
-  assert(s.reason === 'scale-down' && s.resize === 1 && near(s.scale, expect) && s.pace === 3, 'pixels drop only once pace is full');
+  wwScaleStep(s, 29, 4000);
+  assert(s.reason === 'scale-down' && s.resize === 1 && near(s.scale, 0.78) && s.pace === 3, 'pixels drop only once pace is full');
 }
 
 {
@@ -54,7 +56,7 @@ assert(fresh.scale === 1 && fresh.pace === 0 && fresh.lock === 0 && fresh.ceil =
   s.pace = 3;
   wwScaleStep(s, 25, 1000);
   const cut = s.scale;
-  assert(near(cut, 0.75) && s.prev === 25, '25 fps cuts by 0.75 and remembers the rate');
+  assert(near(cut, 0.78) && s.prev === 25, '25 fps cuts by 0.78 and remembers the rate');
   wwScaleStep(s, 31, 2000);
   assert(s.reason === 'scale-down' && s.prev === 31, '31 fps is not a failed cut, so it may cut again');
   const mid = s.scale;
@@ -62,35 +64,35 @@ assert(fresh.scale === 1 && fresh.pace === 0 && fresh.lock === 0 && fresh.ceil =
   assert(s.reason === 'scale-undo' && s.lock === 1 && near(s.scale, cut) && s.resize === 1, 'a cut that stays under +4% at >=30 is undone and locked');
   assert(near(mid, cut * 0.86), 'the undone cut was the 0.86 step');
   wwScaleStep(s, 20, 4000);
-  assert(s.scale === cut && s.lock === 1 && s.reason !== 'scale-down', 'a lock blocks further pixel cuts');
+  assert(s.lock === 0 && (s.reason === 'scale-unlock' || s.reason === 'scale-down'), 'a lock yields when still under 28');
 }
 
 {
   const s = wwScaleCreate();
   s.scale = 0.75;
   let rose = 0;
-  for (let i = 1; i <= 4; i++) {
+  for (let i = 1; i <= 5; i++) {
     wwScaleStep(s, 50, i * 1000);
     if (s.reason === 'scale-up') rose = i;
   }
   const climbed = Math.min(1, 0.75 / 0.86);
-  assert(rose === 4 && s.resize === 1 && near(s.scale, climbed) && s.upAt === 4000, 'four fast seconds climb one pixel step');
-  wwScaleStep(s, 30, 5000);
+  assert(rose === 5 && s.resize === 1 && near(s.scale, climbed) && s.upAt === 5000, 'five fast seconds climb one pixel step');
+  wwScaleStep(s, 30, 6000);
   assert(s.reason === 'scale-down' && near(s.ceil, s.scale), 'a cut within 6 s of a rise becomes the ceiling');
   const capped = s.ceil;
   s.pace = 0;
   s.good = 0;
-  for (let i = 0; i < 4; i++) wwScaleStep(s, 50, 20000 + i * 1000);
+  for (let i = 0; i < 5; i++) wwScaleStep(s, 50, 20000 + i * 1000);
   assert(s.scale <= capped + 1e-9 && s.reason !== 'scale-up', 'a later climb does not pass the ceiling');
 }
 
 {
   const s = wwScaleCreate();
   s.pace = 2;
-  wwScaleStep(s, 50, 1000);
+  wwScaleStep(s, 55, 1000);
   assert(s.reason === 'pace-up' && s.pace === 1 && s.undoPace === 2 && s.resize === 0, 'a fast second gives one pass back as a trial');
-  wwScaleStep(s, 20, 2000);
-  assert(s.reason === 'pace-restore' && s.pace === 2 && s.floor === 2, 'a trial that falls under 32 is put back and floored');
+  wwScaleStep(s, 30, 2000);
+  assert(s.reason === 'pace-restore' && s.pace === 2 && s.floor === 2, 'a trial that falls under 34 is put back and floored');
   wwScaleStep(s, 50, 3000);
   assert(s.pace === 2 && s.reason === '', 'the floor holds the pass while the rate is only 50');
   wwScaleStep(s, 60, 4000);
@@ -99,8 +101,8 @@ assert(fresh.scale === 1 && fresh.pace === 0 && fresh.lock === 0 && fresh.ceil =
 
 {
   const s = wwScaleCreate();
-  for (let i = 0; i < 6; i++) wwScaleStep(s, 16, 1000 + i * 1000);
-  assert(s.scale >= 0.5 - 1e-9, 'pixels do not go under half');
+  for (let i = 0; i < 8; i++) wwScaleStep(s, 16, 1000 + i * 1000);
+  assert(s.scale >= 0.40 - 1e-9, 'pixels do not go under 0.40');
   assert(s.pace === 3, 'pace does not go past 3');
 }
 

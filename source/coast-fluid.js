@@ -250,6 +250,7 @@ async function createCoastFluid(device, world, oceanView) {
     enabled = on;
     // Two substeps at most 25 ms each; for h <= 6.0 and |v| <= 6 m/s,
     // the 2D sum CFL stays below 0.5. The frame loop already caps wall dt.
+    // Keep the full island grid; only pace spray (not cell size) for M1 FPS.
     f[5] = Math.min(dt, 0.05) * 0.5; f[6] = time;
     f[7] = Math.min(1.8, Math.max(0, controls.amp));
     f[8] = controls.heading; f[9] = controls.wind;
@@ -263,7 +264,8 @@ async function createCoastFluid(device, world, oceanView) {
     // Tick 0 primes the incident train on both passes (same uniforms.tick).
     pass.setBindGroup(0, groups[0]); pass.dispatchWorkgroups(tileCount);
     pass.setBindGroup(0, groups[1]); pass.dispatchWorkgroups(tileCount);
-    if (tick !== 0) {
+    // Spray every other tick — mist persists visually; halves emitter compute on Metal.
+    if (tick !== 0 && (tick & 1) === 1) {
       pass.setPipeline(stepSpray);
       pass.setBindGroup(0, sprayGroup);
       pass.dispatchWorkgroups(COAST_SPRAY / 64);

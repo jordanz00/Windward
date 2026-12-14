@@ -1,0 +1,64 @@
+// Fidelity-preserving M1 Pro FPS: skip dead work, pace spray, no particle/mesh cuts.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'fs';
+import { dirname, join } from 'path';
+import { fileURLToPath } from 'url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const app = readFileSync(join(root, 'source/app.js'), 'utf8');
+const shore = readFileSync(join(root, 'source/shore.js'), 'utf8');
+const coast = readFileSync(join(root, 'source/coast-fluid.js'), 'utf8');
+const shaders = readFileSync(join(root, 'source/shaders.js'), 'utf8');
+const scale = readFileSync(join(root, 'source/scale.js'), 'utf8');
+
+test('FLIP high particle / crash-zone density targets stay intact', () => {
+  assert.match(shore, /particles: 196608/);
+  assert.match(app, /edge = 0\.12 \+ 0\.18 \* u \* u \* \(3 - 2 \* u\)/);
+  assert.equal(shore.includes('particles: 98304'), false);
+});
+
+test('SSFR and fluidShade skip when FLIP is paused deep inland', () => {
+  assert.match(shore, /isSimLive: \(\) => simLive/);
+  assert.match(shore, /if \(!simLive \|\| !ssfrBG \|\| !ssfrZViewA\) return/);
+  assert.match(app, /shoreSim\.isSimLive\(\)/);
+  assert.match(shore, /dist > 240\.0/);
+  assert.match(shore, /dist < 200\.0/);
+});
+
+test('coast spray is paced; hist is a stub while TAA is bypassed', () => {
+  assert.match(coast, /\(tick & 1\) === 1/);
+  assert.match(app, /size: \[1, 1\], format: sceneFmt/);
+  assert.equal(app.includes('size: [w, h], format: sceneFmt,\n        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC'), false);
+});
+
+test('blit skips GI/contact-shadow on sky; scaler holds ≥30 with pace-before-pixels', () => {
+  assert.match(shaders, /if \(dep < 0\.9995\)/);
+  assert.match(scale, /WW_FPS_TARGET = 30/);
+  assert.match(scale, /fps < WW_FPS_TARGET && s\.pace < 3/);
+  assert.match(scale, /fps > 50 && s\.pace > s\.floor/);
+  assert.match(scale, /fps < 32 && s\.scale > 0\.40/);
+  assert.match(scale, /wwScaleSampleMs/);
+  assert.match(app, /ww-dyn30/);
+  assert.match(app, /dynSlow >= 3/);
+});
+
+test('SSFR efficiency follows dyn pace without particle cuts', () => {
+  assert.match(shore, /function setEfficiency\(pace\)/);
+  assert.match(shore, /skipPolishBlur = effPace >= 1/);
+  assert.match(shore, /ssfrScaleEff/);
+  assert.match(shore, /base \* 0\.64/);
+  assert.match(app, /shoreSim\.setEfficiency\(costPace\)/);
+  assert.match(shore, /particles: 196608/);
+});
+
+test('dyn pace shortens plant reach and near-shadow cadence under floor', () => {
+  assert.match(app, /plantReachBase/);
+  assert.match(app, /reachMul = costPace >= 3 \? 0\.68/);
+  assert.match(app, /reachFloor = qName === 'lite' \? 180 : 260/);
+  assert.match(app, /Math\.max\(reachFloor, plantReachBase \* reachMul\)/);
+  assert.match(app, /period = costPace >= 3 \? 4/);
+  assert.match(app, /costPace < 3/);
+  assert.match(app, /dpr: 1\.25/);
+  assert.equal(app.includes('dpr: 1.1,  maxPx: 2073600'), false);
+});

@@ -5,8 +5,11 @@ const PRESETS = {
   // so a retina laptop does not open above the frame the M1-class window can hold.
   // Forest understory budgets raised so BB-02/03 read dense floor + mid-layer (Crytek P0 RETURN).
   // Hostile image RETURN: BB stills must read unmistakable canopy + living floor at q=low.
+  // Lite = low-power pass: weak integrated GPUs / low-core CPUs. Still WebGPU (no GPU ⇒ no 3D island).
+  lite: { name: 'lite', hres: 256, span: 420, terrain: 160, textent: 408, water: 128, shore: 224, breaker: [40, 6],  grass: 3600, weed: 360, palms: 64,  broad: 110, forest: 700,  rocks: 22, vines: 220, moss: 400, stacks: 3,  birds: 3,  fish: 0.35, reef: 14, seagrass: 380,  shadow: 2, clouds: 1, sky: [1024, 256, 8, 128], drops: 2200, refl: 0, scale: 0.72, dpr: 1,    maxPx: 720000 },
   low:  { name: 'low',  hres: 384, span: 560, terrain: 240, textent: 548, water: 200, shore: 320, breaker: [64, 8],  grass: 7200, weed: 720, palms: 120, broad: 220, forest: 1300, rocks: 40, vines: 420, moss: 780, stacks: 6,  birds: 6,  fish: 0.6, reef: 26, seagrass: 760,  shadow: 4, clouds: 1, sky: [1536, 384, 16, 256], drops: 5000, refl: 1, scale: 0.85, dpr: 1,    maxPx: 1100000 },
   med:  { name: 'med',  hres: 512, span: 560, terrain: 210, textent: 552, water: 268, shore: 384, breaker: [96, 10], grass: 9999, weed: 1600, palms: 180, broad: 260, forest: 2000, rocks: 70, vines: 600, moss: 1100, stacks: 9,  birds: 9,  fish: 1,   reef: 40, seagrass: 1720, shadow: 6, clouds: 2, sky: [2048, 512, 16, 384], drops: 9000, refl: 1, scale: 0.9,  dpr: 1.1,  maxPx: 1500000 },
+  // Showcase keeps retina dpr; dyn scale + SSFR/draw-distance efficiency hold ≥30 without a muddy boot.
   high: { name: 'high', hres: 640, span: 560, terrain: 300, textent: 556, water: 304, shore: 448, breaker: [128, 12], grass: 9999, weed: 2400, palms: 240, broad: 320, forest: 2800, rocks: 100, vines: 800, moss: 1500, stacks: 12, birds: 14, fish: 1.5, reef: 56, seagrass: 2800, shadow: 10, clouds: 3, sky: [2560, 640, 32, 512], drops: 14000, refl: 1, scale: 1,   dpr: 1.25, maxPx: 2073600 }
 };
 
@@ -41,6 +44,7 @@ window.__perf = PERF;
 function detectQuality() {
   const q = (qstr.get('q') || '').toLowerCase();
   if (PRESETS[q]) return q;
+  if (qstr.has('lite') || qstr.get('power') === 'low') return 'lite';
   let saved = null;
   try { saved = localStorage.getItem('ww-q'); } catch (e) {}
   if (PRESETS[saved]) return saved;
@@ -48,9 +52,16 @@ function detectQuality() {
   const mem = navigator.deviceMemory || 8;
   const cores = navigator.hardwareConcurrency || 8;
   const coarse = matchMedia('(pointer: coarse)').matches;
-  if (coarse && mem <= 4) return 'low';
-  if (coarse || mem <= 4 || cores <= 4) return 'med';
+  const saveData = !!(navigator.connection && navigator.connection.saveData);
+  // Low-power pass: phones, ≤4 GB, ≤4 cores, or Save-Data — open on lite, not showcase high.
+  if (saveData || (coarse && mem <= 4) || mem <= 4 || cores <= 4) return 'lite';
+  if (coarse || mem <= 8 || cores <= 6) return 'low';
+  // Apple Silicon MacBook / discrete: still open on high; dyn + SSFR efficiency hold ≥30.
   return 'high';
+}
+
+function isLowPowerPreset(name) {
+  return name === 'lite' || name === 'low';
 }
 
 const $ = (id) => document.getElementById(id);
@@ -75,6 +86,13 @@ function fail(msg) {
   if (failEl) { failEl.hidden = false; failEl.textContent = msg; }
   if (goEl) goEl.hidden = true;
   if (statusEl) statusEl.textContent = 'This coast needs WebGPU.';
+}
+function failNoGpu() {
+  fail(
+    'Windward needs a GPU that can run WebGPU (Chrome or Edge).\n' +
+    'There is no CPU-only 3D path — a machine with no usable GPU cannot draw the island.\n' +
+    'On a weak laptop/phone with WebGPU: open with ?q=lite (Lite in the panel) for the low-power pass.'
+  );
 }
 
 function mulberry32(a) {
@@ -1627,7 +1645,7 @@ async function main() {
     let dropped = false;
     try {
       if (sessionStorage.getItem('ww-boot') === '1') {
-        const order = ['high', 'med', 'low'];
+        const order = ['high', 'med', 'low', 'lite'];
         const cur = localStorage.getItem('ww-q') || detectQuality();
         const i = order.indexOf(cur);
         if (i >= 0 && i < order.length - 1) {
@@ -1649,10 +1667,13 @@ async function main() {
         const u = new URL(location.href); u.searchParams.set('q', b.dataset.q); location.href = u.pathname + '?' + u.searchParams.toString();
       });
     });
-    if (!navigator.gpu) { fail('No WebGPU in this browser. Chrome or Edge will open it.'); return; }
-    setStatus('Opening WebGPU', 0.06);
-    const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
-    if (!adapter) { fail('WebGPU is off in this browser. Chrome leaves it on.'); return; }
+    if (!navigator.gpu) { failNoGpu(); return; }
+    setStatus(isLowPowerPreset(qName) ? 'Opening WebGPU (Lite)' : 'Opening WebGPU', 0.06);
+    // Lite/low prefer the integrated / low-power adapter when the OS exposes one.
+    const adapter = await navigator.gpu.requestAdapter({
+      powerPreference: isLowPowerPreset(qName) ? 'low-power' : 'high-performance'
+    });
+    if (!adapter) { failNoGpu(); return; }
     // Timestamp queries when the adapter offers them (Abyssal Garden GPU timing path).
     const hasTS = adapter.features.has('timestamp-query');
     const device = await adapter.requestDevice(hasTS ? { requiredFeatures: ['timestamp-query'] } : undefined);
@@ -3169,13 +3190,15 @@ async function main() {
     let savedFluid = '';
     try { savedFluid = localStorage.getItem('ww-fluid') || ''; } catch (e) {}
     const qFluidParam = (qstr.get('fluid') || '').toLowerCase();
-    // Default load must show live FLIP/SSFR crashing at high density (not Surf Off).
+    // Default load must show live FLIP/SSFR crashing (not Surf Off).
+    // Lite/low-power pass defaults to Surf Low so weak GPUs keep a wash without showcase density.
     // Only ?fluid=off disables. Ignore a stored "off". Explicit ?fluid=low|med|high wins.
+    const fluidDefault = qName === 'lite' ? 'low' : (qName === 'low' ? 'med' : 'high');
     const initFluidQ = FLUID_PRESETS[qFluidParam]
       ? qFluidParam
       : (FLUID_PRESETS[savedFluid] && savedFluid !== 'off'
         ? savedFluid
-        : 'high');
+        : fluidDefault);
     const qFDebugRaw = (qstr.get('fdebug') || '').toLowerCase();
     const qFDebug = qFDebugRaw === 'depth' ? 1 : (qFDebugRaw === 'pos' ? 2 : (qFDebugRaw === 'cov' ? 3 : 0));
     const shoreSim = await createShore(
@@ -3226,7 +3249,41 @@ async function main() {
     const cloudPass = passOf(null, [0, 0, 0, 1]);
     function destroyTex(t) { if (t) t.destroy(); }
     // The share of the preset's resolution being drawn. It follows the frame rate (frameBody).
+    // wwScaleStep sheds a pass before pixels; never both in one window. Captures / ?dyn=0 off.
+    // Persist the last settle so a reload does not start at full load and drop under 30.
+    const DYN = !READ && !qstr.has('shot') && qstr.get('dyn') !== '0';
+    const scaleCtl = wwScaleCreate();
     let dynScale = 1;
+    let costPace = 0;
+    // Lite opens already shedding a pass so weak GPUs do not spend the first seconds at full load.
+    if (qName === 'lite') {
+      scaleCtl.pace = 2;
+      scaleCtl.floor = 2;
+      scaleCtl.scale = Math.min(scaleCtl.scale, 0.85);
+      dynScale = scaleCtl.scale;
+      costPace = scaleCtl.pace;
+    } else if (qName === 'low') {
+      scaleCtl.pace = 1;
+      scaleCtl.floor = 1;
+      costPace = 1;
+    }
+    if (DYN) {
+      try {
+        const raw = sessionStorage.getItem('ww-dyn30');
+        if (raw) {
+          const o = JSON.parse(raw);
+          if (o && typeof o.s === 'number' && o.s >= 0.40 && o.s <= 1) {
+            scaleCtl.scale = o.s;
+            scaleCtl.ceil = typeof o.c === 'number' ? Math.min(1, Math.max(o.s, o.c)) : o.s;
+            scaleCtl.pace = Math.max(0, Math.min(3, o.p | 0));
+            scaleCtl.floor = Math.max(0, Math.min(scaleCtl.pace, o.f | 0));
+            dynScale = scaleCtl.scale;
+            costPace = scaleCtl.pace;
+          }
+        }
+      } catch (e) {}
+    }
+    if (shoreSim.setEfficiency) shoreSim.setEfficiency(costPace);
     // Fresh colour targets must be drawn before a skipped frame is allowed to keep them.
     let paceFresh = 0;
     function resize() {
@@ -3243,8 +3300,10 @@ async function main() {
       destroyTex(sceneTex); destroyTex(sceneDepth); destroyTex(swapDepth); destroyTex(reflTex); destroyTex(reflDepth); destroyTex(airTex); destroyTex(cloudTex); destroyTex(histTex);
       destroyTex(sceneMS); destroyTex(reflMS);
       sceneTex = targetOf(device, w, h, sceneFmt, GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC);
+      // Halton/TAA is bypassed (camera-wobble fix), so full-res history only burns
+      // M1 unified memory bandwidth. Bind a 1×1 stub until jitter is opt-in again.
       histTex = device.createTexture({
-        size: [w, h], format: sceneFmt,
+        size: [1, 1], format: sceneFmt,
         usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC
       });
       // The depth keeps every sample, since the passes after the scene read it. The colour's
@@ -3328,6 +3387,7 @@ async function main() {
       b.addEventListener('click', () => applyFluidQuality(b.dataset.fluid));
     });
     resize();
+    if (shoreSim.setEfficiency) shoreSim.setEfficiency(costPace);
     window.__fluidStats = { ...shoreSim.getStats(), oceanCascades: 3, oceanGrid: `${OCEAN_N}x${OCEAN_N}`, gpuMs: 0 };
     addEventListener('resize', resize);
 
@@ -3404,13 +3464,10 @@ async function main() {
       if (SPACES[si]) applySpace(si, { snap: qstr.has('shot') || qstr.has('read'), quiet: true });
     }
     let last = performance.now();
-    // The picture stays at the preset until a measured second says otherwise.
-    // wwScaleStep sheds a pass before it sheds pixels, and never both in one second.
-    // Captures and the benchmark are left alone, and ?dyn=0 turns it off.
-    const DYN = !READ && !qstr.has('shot') && qstr.get('dyn') !== '0';
-    const scaleCtl = wwScaleCreate();
-    let dynHold = 2, dynT = 0, dynN = 0;
-    document.addEventListener('visibilitychange', () => { dynHold = 1; dynT = 0; dynN = 0; });
+    // Dyn scale lives next to resize(); this loop measures windows and sheds load to hold ≥30.
+    let dynHold = dynScale < 1 || costPace > 0 ? 1.5 : 2, dynT = 0, dynN = 0, dynSlow = 0;
+    let dynSampleMs = scaleCtl.sampleMs || 1000;
+    document.addEventListener('visibilitychange', () => { dynHold = 1; dynT = 0; dynN = 0; dynSlow = 0; });
     const ft = new Float32Array(40);
     let ftI = 0, ftN = 0, frames = 0, ready = false;
     // Once-per-frame env-sim capture: audio / drops share the same snapshot as live hooks.
@@ -3418,7 +3475,6 @@ async function main() {
     let showHint = 0;
     // 0 draws every pass. Above that, each shed pass keeps its own frames so they are not
     // stacked into one stall: clouds on even frames, the mirror on odd, the air march on even.
-    let costPace = 0;
     function passLive(kind) {
       if (paceFresh > 0 || frames < 2 || READ || qstr.has('shot')) return true;
       if (typeof WW_BENCH !== 'undefined' && WW_BENCH.active()) return true;
@@ -3728,18 +3784,33 @@ async function main() {
       const rawDt = (now - last) / 1000;
       last = now;
       if (DYN && rawDt < 4 && !(typeof WW_BENCH !== 'undefined' && WW_BENCH.active())) {
+        // Three consecutive >40 ms frames → force a shed now (do not wait out the window).
+        if (rawDt > 0.040) dynSlow++; else dynSlow = 0;
         if (dynHold > 0) dynHold -= rawDt;
-        else if ((dynT += rawDt, ++dynN, dynT >= 1)) {
-          const fps = dynN / dynT;
-          dynT = 0; dynN = 0;
-          wwScaleStep(scaleCtl, fps, now);
-          costPace = scaleCtl.pace;
-          if (scaleCtl.resize) { dynScale = scaleCtl.scale; resize(); dynHold = 1; }
-          PERF.scale = scaleCtl.reason;
-          PERF.dyn = scaleCtl.scale;
-          PERF.pace = scaleCtl.pace;
+        else {
+          const force = dynSlow >= 3;
+          if (force || (dynT += rawDt, ++dynN, dynT * 1000 >= dynSampleMs)) {
+            const fps = force ? Math.min(24, 1 / Math.max(rawDt, 1e-3)) : dynN / Math.max(dynT, 1e-3);
+            dynT = 0; dynN = 0; dynSlow = 0;
+            wwScaleStep(scaleCtl, fps, now);
+            costPace = scaleCtl.pace;
+            dynSampleMs = scaleCtl.sampleMs || 1000;
+            if (shoreSim.setEfficiency) shoreSim.setEfficiency(costPace);
+            if (scaleCtl.resize) { dynScale = scaleCtl.scale; resize(); dynHold = 1; }
+            PERF.scale = scaleCtl.reason;
+            PERF.dyn = scaleCtl.scale;
+            PERF.pace = scaleCtl.pace;
+            // Remember a settle that is holding the floor so the next boot starts there.
+            if (fps >= 30 && scaleCtl.reason !== 'pace-down' && scaleCtl.reason !== 'scale-down' && scaleCtl.reason !== 'skip') {
+              try {
+                sessionStorage.setItem('ww-dyn30', JSON.stringify({
+                  s: scaleCtl.scale, p: scaleCtl.pace, c: scaleCtl.ceil, f: scaleCtl.floor
+                }));
+              } catch (e) {}
+            }
+          }
         }
-      } else { dynT = 0; dynN = 0; }
+      } else { dynT = 0; dynN = 0; dynSlow = 0; }
       if (mode === 2) { if (!wp.paused) time += dt * wp.sim; }
       else time += dt;
       frames++;
@@ -4075,7 +4146,11 @@ async function main() {
 
       // Keep the island skyline filled: base reach covers the coast-to-ridge distance on foot.
       // Large plants get an extra leash inside collect() so distant crowns do not pop.
-      const plantReach = Math.min(560, 340 + eyeH * 6.5);
+      // Under dyn pace, shorten far draws before touching FLIP density (Metal bandwidth).
+      const plantReachBase = Math.min(560, 340 + eyeH * 6.5);
+      const reachMul = costPace >= 3 ? 0.68 : costPace >= 2 ? 0.80 : costPace >= 1 ? 0.90 : 1;
+      const reachFloor = qName === 'lite' ? 180 : 260;
+      const plantReach = Math.max(reachFloor, plantReachBase * reachMul);
       const reflOn = uf[86] > 0.5 ? 1 : 0;
       // Rebuild shared main/refl/near instance buffer only when the view moved enough to change cull/LOD.
       const eyeMove = Math.hypot(camX - cullKey[0], camY - cullKey[1], camZ - cullKey[2]);
@@ -4227,7 +4302,9 @@ async function main() {
       const geoNow = bgGeoSet[ripIndex];
       if (!NO.skybake) sky.encode(enc, pipes, bgUB);
       // Island shadow: redraw when the light has moved about half a degree; lock VP to that bake.
-      if (!shadowFor || uf[52] * shadowFor[0] + uf[53] * shadowFor[1] + uf[54] * shadowFor[2] < 0.99996) {
+      // Under dyn pace, require a larger sun move so the cascade map is not a per-frame Metal tax.
+      const shadowNeed = costPace >= 3 ? 0.9995 : costPace >= 2 ? 0.9997 : costPace >= 1 ? 0.9999 : 0.99996;
+      if (!shadowFor || uf[52] * shadowFor[0] + uf[53] * shadowFor[1] + uf[54] * shadowFor[2] < shadowNeed) {
         if (!shadowFor) shadowFor = shadowSun;
         shadowFor[0] = uf[52]; shadowFor[1] = uf[53]; shadowFor[2] = uf[54];
         lockedSHVP.set(SHVP);
@@ -4241,7 +4318,8 @@ async function main() {
         spass.drawIndexed(terrain.idx.length);
         drawMeshes(spass, pipes.shadowMesh, bgUB, meshVB, meshIB, instFarB, farDraws);
         // Meadows + flower shrubs: island map is coarse, but dense grass still darkens sand.
-        if (pipes.shadowGrass && grassCount && !NO.grass) {
+        // Under heavy pace, skip grass into the far cascade (near map still owns close blades).
+        if (pipes.shadowGrass && grassCount && !NO.grass && costPace < 3) {
           spass.setPipeline(pipes.shadowGrass); spass.setBindGroup(0, bgGround);
           spass.setVertexBuffer(0, grassVB); spass.setVertexBuffer(1, grassInstB);
           spass.setIndexBuffer(grassIB, 'uint16');
@@ -4251,14 +4329,17 @@ async function main() {
       }
       // Leaflet shadows, every frame while the eye is near the ground so the blades can sway.
       // Above that the island map is enough. Only tufts inside the box are drawn into it.
-      // While passes are already taking turns, this 2048 map takes the odd frames — the ones
-      // the clouds sit out — unless the eye or the light has moved.
+      // Under dyn pace, reuse a locked near map on a longer cadence when eye/sun are stable.
       let nearOn = frames < 3 || camY - fieldSample(world, camX, camZ) < 36;
-      if (nearOn && costPace > 0 && frames >= 3 && nearShadowKey && (frames & 1) === 0) {
-        const nsk0 = nearShadowKey;
-        const eyeMove = Math.hypot(camX - nsk0[0], camY - nsk0[1], camZ - nsk0[2]);
-        const sunDot = uf[52] * nsk0[3] + uf[53] * nsk0[4] + uf[54] * nsk0[5];
-        if (eyeMove <= 0.45 && sunDot >= 0.9999 && nearShadowUnder === under && nearShadowLawn === lawnShadowVer) nearOn = false;
+      if (nearOn && costPace > 0 && frames >= 3 && nearShadowKey) {
+        const period = costPace >= 3 ? 4 : costPace >= 2 ? 3 : 2;
+        if ((frames % period) !== 0) {
+          const nsk0 = nearShadowKey;
+          const eyeMove = Math.hypot(camX - nsk0[0], camY - nsk0[1], camZ - nsk0[2]);
+          const sunDot = uf[52] * nsk0[3] + uf[53] * nsk0[4] + uf[54] * nsk0[5];
+          const eyeTol = costPace >= 3 ? 1.05 : costPace >= 2 ? 0.75 : 0.55;
+          if (eyeMove <= eyeTol && sunDot >= 0.99985 && nearShadowUnder === under && nearShadowLawn === lawnShadowVer) nearOn = false;
+        }
       }
       if (nearOn) {
         packNearGrass();
@@ -4310,7 +4391,8 @@ async function main() {
       drawWorld(sp, bgUB, geoNow, true, mainDraws, !!under);
       sp.end();
       // #114 SSFR: splat fine FLIP particles → bilateral blur → fsFluidShade composite.
-      if (!under && !NO.water && !NO.shoresim) {
+      // Skip when FLIP is paused deep inland (isSimLive) — same look, no empty 196k splat.
+      if (!under && !NO.water && !NO.shoresim && shoreSim.isSimLive()) {
         shoreSim.encodeSSFR(enc, geoNow);
       }
       // The flash is a few frames long. March it into the sky only while it is on.
@@ -4353,10 +4435,13 @@ async function main() {
           pass.drawIndexed(water.idx.length);
           // FLIP drives mesh η + SSFR particle surface (#114 feel) + fine spray.
           if (!under && !NO.shoresim && pipes.fluidShade) {
-            pass.setPipeline(pipes.fluidShade);
-            pass.setBindGroup(0, geoNow); pass.setBindGroup(1, bgWater);
-            pass.draw(3);
-            shoreSim.drawSpray(pass, geoNow, coastEnabled);
+            if (shoreSim.isSimLive()) {
+              pass.setPipeline(pipes.fluidShade);
+              pass.setBindGroup(0, geoNow); pass.setBindGroup(1, bgWater);
+              pass.draw(3);
+            }
+            // Coast spray stays live island-wide even when the camera FLIP patch pauses.
+            shoreSim.drawSpray(pass, geoNow, coastEnabled && (costPace < 2 || (frames & 1)));
           }
         }
         pass.setBindGroup(1, bgAir);
@@ -4536,7 +4621,11 @@ async function main() {
         statsEl.textContent = fps + ' fps  ·  ' + q.name + '  ·  ' + viewW + '×' + viewH + (dynScale < 1 ? ' (' + Math.round(dynScale * 100) + '%)' : '') + (costPace ? '  ·  pace ' + costPace : '') + gpu + cpu + bound
           + '  ·  ' + stream.line();
       }
-      if (score) score.setAudible(mode > 0 && musicOn && !muted, musicVol);
+      if (score) {
+        const syN = (envFrameSnap || envSimHooks()).sunY;
+        const darkN = smooth01(0.1, -0.08, syN);
+        score.setAudible(mode > 0 && musicOn && !muted, musicVol * (1 - 0.42 * darkN));
+      }
       if (audio && mode > 0) {
         const alt = Math.max(camY, 0);
         const shore = Math.exp(-Math.abs(camY) * 0.08) * (0.35 + 0.65 * fieldDamp(world, camX, camZ));
@@ -4551,9 +4640,11 @@ async function main() {
         const sy = sim.sunY, dark = smooth01(0.1, -0.08, sy);
         const wood = land > 1.2 ? Math.max(0, Math.min(1, forestMask(camX, camZ, land, fieldSlope(world, camX, camZ)) * 1.5)) : 0;
         const palmZone = Math.max(0, Math.min(1, (1.2 - Math.abs(land - 1.4)) / 1.2)) * (1 - wood * 0.5);
+        const dawnAmt = smooth01(5, 6, sim.hour) * (1 - smooth01(7.5, 9, sim.hour));
         const mix = wwAudioMix({
           muted: muted, shore: shore, near: nearBreak, wood: wood, under: under, uw: uw,
-          rain: sim.rain, sea: sim.sea, gust: gust, alt: alt, land: land, dark: dark
+          rain: sim.rain, sea: sim.sea, gust: gust, alt: alt, land: land, dark: dark,
+          dawn: dawnAmt, cover: sim.cover, hour: sim.hour
         });
         // Bed levels ride the AudioParam timeline (setTarget) so a hitchy frame does not
         // snap six gains in lockstep with GPU encode. Mix still comes from env-sim.
@@ -4564,9 +4655,10 @@ async function main() {
         audio.hiss.gain.setTargetAtTime(mix.hiss, at, bedTau);
         audio.wind.gain.setTargetAtTime(mix.wind, at, bedTau);
         audio.insects.gain.setTargetAtTime(mix.insect, at, bedTau);
+        if (audio.setOceanMood) audio.setOceanMood(mix.oceanBright, mix.seaHear, dark);
         audio.air({
           heat: smooth01(0.15, 0.6, sy) * (1 - 0.7 * sim.cover), dark: dark, low: smooth01(0.4, 0.1, sy) * (1 - dark),
-          dawn: smooth01(5, 6, sim.hour) * (1 - smooth01(7.5, 9, sim.hour)), rain: sim.rain, gust: gust,
+          dawn: dawnAmt, rain: sim.rain, gust: gust,
           wood: wood, shore: nearBreak, palm: palmZone,
           alt: camY - Math.max(land, 0) - 1.7, under: under, heard: Object.assign({}, bugLife.heard, birdLife.heard),
           mix: mix

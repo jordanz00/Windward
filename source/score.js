@@ -380,18 +380,33 @@ function createScore(ac, destination) {
     pump(seconds);
   }
 
-  function setAudible(on, vol) {
+  // opts.intro — first entry into the island: a long, nearly unnoticed rise (~14 s).
+  // Ordinary Music/Quiet toggles stay shorter so the switch still feels intentional.
+  function setAudible(on, vol, opts) {
     const next = on ? 0.78 * vol : 0;
-    if (Math.abs(next - want) < 0.004) return;
+    const intro = !!(opts && opts.intro);
+    if (!intro && Math.abs(next - want) < 0.004) return;
     want = next;
     if (typeof OfflineAudioContext !== 'undefined' && ac instanceof OfflineAudioContext) {
       bus.gain.value = next;
       return;
     }
     const now = ac.currentTime;
+    const cur = Math.max(0.0001, bus.gain.value);
     bus.gain.cancelScheduledValues(now);
-    bus.gain.setValueAtTime(bus.gain.value, now);
-    bus.gain.setTargetAtTime(next, now, on ? 1.15 : 0.9);
+    bus.gain.setValueAtTime(cur, now);
+    if (on && intro && next > 0) {
+      // Soft stepped linear rise — silence → whisper → presence, without a sudden bed.
+      bus.gain.linearRampToValueAtTime(next * 0.12, now + 4.5);
+      bus.gain.linearRampToValueAtTime(next * 0.48, now + 9.5);
+      bus.gain.linearRampToValueAtTime(next, now + 14);
+      return;
+    }
+    if (!on) {
+      bus.gain.setTargetAtTime(0.0001, now, 0.55);
+      return;
+    }
+    bus.gain.setTargetAtTime(next, now, 1.15);
   }
 
   function stop() {

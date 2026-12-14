@@ -1743,7 +1743,7 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     lastViewW = viewW;
     lastViewH = viewH;
     lastSceneDepth = sceneDepthView;
-    const sc = preset.ssfrScale > 0 ? preset.ssfrScale : 0.5;
+    const sc = ssfrScaleEff();
     const nw = Math.max(8, Math.round(viewW * sc));
     const nh = Math.max(8, Math.round(viewH * sc));
     const sizeChanged = (nw !== ssfrW || nh !== ssfrH || !ssfrZA);
@@ -1804,6 +1804,31 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
   // Hysteresis state: prefer continuous remap over hard reseed so the sheet never pops.
   let holdReseed = false;
   let holdRemap = false;
+  let holdFarInland = false;
+  let simLive = true;
+  let blurCacheKey = '';
+  // Dyn pace from the frame loop: cut SSFR fill/blur before particle density (showcase M1).
+  // Stronger under-floor scales keep the FLIP count; look stays via fuse blur + same splat.
+  let effPace = 0;
+  let skipPolishBlur = false;
+
+  function ssfrScaleEff() {
+    const base = preset.ssfrScale > 0 ? preset.ssfrScale : 0.5;
+    if (effPace >= 3) return base * 0.64;
+    if (effPace >= 2) return base * 0.76;
+    if (effPace >= 1) return base * 0.86;
+    return base;
+  }
+
+  function setEfficiency(pace) {
+    const p = Math.max(0, Math.min(3, pace | 0));
+    if (p === effPace) return false;
+    effPace = p;
+    // Polish is the odd/even fix-up; fuse (pass 1) still owns the sheet.
+    skipPolishBlur = effPace >= 1;
+    if (lastSceneDepth) allocateSSFR(lastViewW, lastViewH, lastSceneDepth);
+    return true;
+  }
 
   function syncCamera(camX, camY, camZ, fwdX, fwdZ, immediate) {
     const best = findBestAnchor(camX, camY, camZ, fwdX, fwdZ);
@@ -1814,6 +1839,7 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
       if (dist > 1.0) uploadBedForAnchor(best);
       holdReseed = false;
       holdRemap = false;
+      holdFarInland = false;
       return;
     }
     // Extra-wide hysteresis so the 80 m FLIP patch slides instead of popping.
@@ -1823,6 +1849,9 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     else if (dist < 22.0 && cosA > 0.82) holdReseed = false;
     if (dist > 7.0) holdRemap = true;
     else if (dist < 3.2) holdRemap = false;
+    // Enter/exit bands so deep-inland pause does not thrash remap/warm at one cliff.
+    if (dist > 240.0) holdFarInland = true;
+    else if (dist < 200.0) holdFarInland = false;
 
     if (holdReseed) {
       uploadBedForAnchor(best);
@@ -1863,16 +1892,22 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     suF[8] = isPosDbg ? 0.06 : preset.pRad; suF[9] = ssfrW; suF[10] = ssfrH; suF[11] = isPosDbg ? 0 : preset.blurRad;
     device.queue.writeBuffer(splatUBuf, 0, suF);
 
-    const r1 = isPosDbg ? 0 : preset.blurRad;
-    const r2 = isPosDbg ? 0 : 3;
-    bH1[0] = 1; bH1[1] = 0; bH1[2] = r1; bH1[3] = ssfrW; bH1[4] = ssfrH; bH1[5] = 2;
-    bV1[0] = 0; bV1[1] = 1; bV1[2] = r1; bV1[3] = ssfrW; bV1[4] = ssfrH; bV1[5] = 2;
-    bH2[0] = 1; bH2[1] = 0; bH2[2] = r2; bH2[3] = ssfrW; bH2[4] = ssfrH; bH2[5] = 1;
-    bV2[0] = 0; bV2[1] = 1; bV2[2] = r2; bV2[3] = ssfrW; bV2[4] = ssfrH; bV2[5] = 1;
-    device.queue.writeBuffer(blurUBufH1, 0, bH1);
-    device.queue.writeBuffer(blurUBufV1, 0, bV1);
-    device.queue.writeBuffer(blurUBufH2, 0, bH2);
-    device.queue.writeBuffer(blurUBufV2, 0, bV2);
+    // Blur radii only change with quality / debug / resize / pace — skip four writes per FLIP frame.
+    const r1 = isPosDbg ? 0 : (effPace >= 3 ? Math.min(preset.blurRad, 6)
+      : effPace >= 1 ? Math.min(preset.blurRad, 7) : preset.blurRad);
+    const r2 = isPosDbg || skipPolishBlur ? 0 : 3;
+    const blurKey = `${ssfrW}x${ssfrH}:${r1}:${r2}:${isPosDbg | 0}:${effPace}`;
+    if (blurKey !== blurCacheKey) {
+      blurCacheKey = blurKey;
+      bH1[0] = 1; bH1[1] = 0; bH1[2] = r1; bH1[3] = ssfrW; bH1[4] = ssfrH; bH1[5] = 2;
+      bV1[0] = 0; bV1[1] = 1; bV1[2] = r1; bV1[3] = ssfrW; bV1[4] = ssfrH; bV1[5] = 2;
+      bH2[0] = 1; bH2[1] = 0; bH2[2] = r2; bH2[3] = ssfrW; bH2[4] = ssfrH; bH2[5] = 1;
+      bV2[0] = 0; bV2[1] = 1; bV2[2] = r2; bV2[3] = ssfrW; bV2[4] = ssfrH; bV2[5] = 1;
+      device.queue.writeBuffer(blurUBufH1, 0, bH1);
+      device.queue.writeBuffer(blurUBufV1, 0, bV1);
+      device.queue.writeBuffer(blurUBufH2, 0, bH2);
+      device.queue.writeBuffer(blurUBufV2, 0, bV2);
+    }
 
     shF[0] = originX; shF[1] = originZ; shF[2] = dx; shF[3] = nx;
     shF[4] = alongX; shF[5] = alongZ; shF[6] = seaX; shF[7] = seaZ;
@@ -1906,11 +1941,10 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
   function encodeStep(enc, time, dt, cam) {
     if (cam) syncCamera(cam.x, cam.y, cam.z, cam.fx, cam.fz, false);
     // Keep FLIP+SSFR live while the eye is near any beach. Far inland the coast
-    // in view is Tier B + FFT until remapped; pause only deep inland.
-    const dCam = cam ? Math.hypot(cam.x - curAnchor.x, cam.z - curAnchor.z) : 0;
-    // Keep FLIP/SSFR live while any beach is in play. Pause only deep inland.
-    const farInland = !!(cam && dCam > 220 && !needsReseed && !needsRemap && !needsClearWet);
-    if (preset.particles === 0 || farInland) {
+    // in view is Tier B + FFT / coast FV until remapped; pause only deep inland.
+    const farInland = !!(cam && holdFarInland && !needsReseed && !needsRemap && !needsClearWet);
+    simLive = preset.particles > 0 && !farInland;
+    if (!simLive) {
       writeUniforms(time, dt);
       return;
     }
@@ -1946,7 +1980,11 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     const wgCells = Math.ceil(totalCells / 256);
     const wgParts = Math.ceil(preset.particles / 256);
     const gx4 = Math.ceil(preset.gx / 4), gy4 = Math.ceil(preset.gy / 4), gz4 = Math.ceil(preset.gz / 4);
-    const pairs = Math.max(2, Math.floor(preset.iters / 2));
+    // Keep the quality ceiling; shave jacobi pairs when settled / under dyn pace
+    // (pressure already near-converged — look stays the same, Metal saves dispatches).
+    let pairs = Math.max(2, Math.floor(preset.iters / 2));
+    if (warmSubsteps === 0 && (subDt < 0.014 || effPace >= 2)) pairs = Math.max(2, pairs - 1);
+    if (warmSubsteps === 0 && effPace >= 3) pairs = Math.max(2, pairs - 1);
 
     const nSteps = 1 + warmSubsteps;
     warmSubsteps = 0;
@@ -1991,7 +2029,9 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
   }
 
   function encodeSSFR(enc, geoBG) {
-    if (!ssfrBG || !ssfrZViewA) return;
+    // Deep inland: skip splat+blur (FLIP encode already paused). Avoids clearing
+    // and blurring an empty 196k sheet every frame on M1-class GPUs.
+    if (!simLive || !ssfrBG || !ssfrZViewA) return;
     const sp = enc.beginRenderPass({
       colorAttachments: [
         { view: ssfrZViewA, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] },
@@ -2022,24 +2062,30 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
       const bp = enc.beginComputePass();
       bp.setPipeline(blurPipe);
       const bx = Math.ceil(ssfrW / 8), by = Math.ceil(ssfrH / 8);
-      // Pass 1 (adaptive stride 2) fuses particles into one sheet; compact Pass 2 (r=3, stride 1)
-      // removes stride-2 odd/even normal interleaving at ~40% of the old polish cost.
+      // Pass 1 fuses the sheet. Pass 2 polish is skipped under dyn pace ≥2 (same particles).
       bp.setBindGroup(0, blurBGH1); bp.dispatchWorkgroups(bx, by);
       bp.setBindGroup(0, blurBGV1); bp.dispatchWorkgroups(bx, by);
-      bp.setBindGroup(0, blurBGH2); bp.dispatchWorkgroups(bx, by);
-      bp.setBindGroup(0, blurBGV2); bp.dispatchWorkgroups(bx, by);
+      if (!skipPolishBlur) {
+        bp.setBindGroup(0, blurBGH2); bp.dispatchWorkgroups(bx, by);
+        bp.setBindGroup(0, blurBGV2); bp.dispatchWorkgroups(bx, by);
+      }
       bp.end();
     }
   }
 
   function drawSpray(pass, geoBG, coastEnabled) {
     // #114-era fine sea-mist spray from plunging lips (not shore splash spheres).
-    if (preset.spray <= 0 || !ssfrBG || debugMode === 3) return;
+    if (debugMode === 3) return;
+    const flipSpray = simLive && preset.spray > 0 && ssfrBG;
+    const coastSpray = coastEnabled && coastSprayBG;
+    if (!flipSpray && !coastSpray) return;
     pass.setPipeline(sprayPipe);
     pass.setBindGroup(0, geoBG);
-    pass.setBindGroup(1, ssfrBG);
-    pass.draw(6, preset.spray);
-    if (coastEnabled && coastSprayBG) {
+    if (flipSpray) {
+      pass.setBindGroup(1, ssfrBG);
+      pass.draw(6, preset.spray);
+    }
+    if (coastSpray) {
       pass.setBindGroup(1, coastSprayBG);
       pass.draw(6, COAST_SPRAY);
     }
@@ -2069,6 +2115,8 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
       cells: preset.gx * preset.gy * preset.gz,
       jacobiIters: preset.iters,
       ssfrRes: [ssfrW, ssfrH],
+      ssfrEffPace: effPace,
+      ssfrPolish: !skipPolishBlur,
       domainMeters: [lu, FLUID_LY, lv],
       anchor: [+curAnchor.x.toFixed(1), +curAnchor.z.toFixed(1)],
       shoreAnchors: world.shoreAnchors ? world.shoreAnchors.length : 0
@@ -2131,7 +2179,9 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     drawSpray: drawSpray,
     drawDroplets: drawDroplets,
     setQuality: setQuality,
+    setEfficiency: setEfficiency,
     isEnabled: () => preset.particles > 0,
+    isSimLive: () => simLive,
     getStats: getStats,
     dumpParticles: dumpParticles,
     setDebug: (m) => { debugMode = m | 0; }
