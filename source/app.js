@@ -6,11 +6,12 @@ const PRESETS = {
   // Forest understory budgets raised so BB-02/03 read dense floor + mid-layer (Crytek P0 RETURN).
   // Hostile image RETURN: BB stills must read unmistakable canopy + living floor at q=low.
   // Lite = low-power pass: weak integrated GPUs / low-core CPUs. Still WebGPU (no GPU ⇒ no 3D island).
-  lite: { name: 'lite', hres: 256, span: 420, terrain: 160, textent: 408, water: 128, shore: 224, breaker: [40, 6],  grass: 3600, weed: 360, palms: 64,  broad: 110, forest: 700,  rocks: 22, vines: 220, moss: 400, stacks: 3,  birds: 3,  fish: 0.35, reef: 14, seagrass: 380,  shadow: 2, clouds: 1, sky: [1024, 256, 8, 128], drops: 2200, refl: 0, scale: 0.72, dpr: 1,    maxPx: 720000 },
-  low:  { name: 'low',  hres: 384, span: 560, terrain: 240, textent: 548, water: 200, shore: 320, breaker: [64, 8],  grass: 7200, weed: 720, palms: 120, broad: 220, forest: 1300, rocks: 40, vines: 420, moss: 780, stacks: 6,  birds: 6,  fish: 0.6, reef: 26, seagrass: 760,  shadow: 4, clouds: 1, sky: [1536, 384, 16, 256], drops: 5000, refl: 1, scale: 0.85, dpr: 1,    maxPx: 1100000 },
-  med:  { name: 'med',  hres: 512, span: 560, terrain: 210, textent: 552, water: 268, shore: 384, breaker: [96, 10], grass: 9999, weed: 1600, palms: 180, broad: 260, forest: 2000, rocks: 70, vines: 600, moss: 1100, stacks: 9,  birds: 9,  fish: 1,   reef: 40, seagrass: 1720, shadow: 6, clouds: 2, sky: [2048, 512, 16, 384], drops: 9000, refl: 1, scale: 0.9,  dpr: 1.1,  maxPx: 1500000 },
+  // RIT foliage pass: denser forest/understory. M1 fps still UNVERIFIED — dyn scale defends.
+  lite: { name: 'lite', hres: 256, span: 420, terrain: 160, textent: 408, water: 128, shore: 224, breaker: [40, 6],  grass: 4200, weed: 420, palms: 80,  broad: 140, forest: 900,  rocks: 22, vines: 280, moss: 520, stacks: 3,  birds: 3,  fish: 0.35, reef: 14, seagrass: 380,  shadow: 2, clouds: 1, sky: [1024, 256, 8, 128], drops: 2200, refl: 0, scale: 0.72, dpr: 1,    maxPx: 720000 },
+  low:  { name: 'low',  hres: 384, span: 560, terrain: 240, textent: 548, water: 200, shore: 320, breaker: [64, 8],  grass: 8400, weed: 840, palms: 150, broad: 280, forest: 1700, rocks: 40, vines: 520, moss: 980, stacks: 6,  birds: 6,  fish: 0.6, reef: 26, seagrass: 760,  shadow: 4, clouds: 1, sky: [1536, 384, 16, 256], drops: 5000, refl: 1, scale: 0.85, dpr: 1,    maxPx: 1100000 },
+  med:  { name: 'med',  hres: 512, span: 560, terrain: 210, textent: 552, water: 268, shore: 384, breaker: [96, 10], grass: 9999, weed: 1800, palms: 230, broad: 340, forest: 2600, rocks: 70, vines: 720, moss: 1400, stacks: 9,  birds: 9,  fish: 1,   reef: 40, seagrass: 1720, shadow: 6, clouds: 2, sky: [2048, 512, 16, 384], drops: 9000, refl: 1, scale: 0.9,  dpr: 1.1,  maxPx: 1500000 },
   // Showcase keeps retina dpr; dyn scale + SSFR/draw-distance efficiency hold ≥30 without a muddy boot.
-  high: { name: 'high', hres: 640, span: 560, terrain: 300, textent: 556, water: 304, shore: 448, breaker: [128, 12], grass: 9999, weed: 2400, palms: 240, broad: 320, forest: 2800, rocks: 100, vines: 800, moss: 1500, stacks: 12, birds: 14, fish: 1.5, reef: 56, seagrass: 2800, shadow: 10, clouds: 3, sky: [2560, 640, 32, 512], drops: 14000, refl: 1, scale: 1,   dpr: 1.25, maxPx: 2073600 }
+  high: { name: 'high', hres: 640, span: 560, terrain: 300, textent: 556, water: 304, shore: 448, breaker: [128, 12], grass: 9999, weed: 2600, palms: 300, broad: 420, forest: 3600, rocks: 100, vines: 960, moss: 1900, stacks: 12, birds: 14, fish: 1.5, reef: 56, seagrass: 2800, shadow: 10, clouds: 3, sky: [2560, 640, 32, 512], drops: 14000, refl: 1, scale: 1,   dpr: 1.25, maxPx: 2073600 }
 };
 
 const WAVES = [
@@ -41,13 +42,17 @@ const NO = {};
 const PERF = { t0: performance.now() };
 function mark(k) { PERF[k] = Math.round(performance.now() - PERF.t0); }
 window.__perf = PERF;
+// RIT / friends demo: ?rit or ?demo — Chrome WebGPU path, clear messaging, beach start.
+const DEMO_MODE = qstr.has('rit') || qstr.has('demo');
+
 function detectQuality() {
   const q = (qstr.get('q') || '').toLowerCase();
   if (PRESETS[q]) return q;
   if (qstr.has('lite') || qstr.get('power') === 'low') return 'lite';
   let saved = null;
   try { saved = localStorage.getItem('ww-q'); } catch (e) {}
-  if (PRESETS[saved]) return saved;
+  // Demo URL ignores a stale localStorage quality so friends see the intended tier.
+  if (!DEMO_MODE && PRESETS[saved]) return saved;
   // From here on the level is a guess. The frame loop may soften the picture; it keeps this preset.
   const mem = navigator.deviceMemory || 8;
   const cores = navigator.hardwareConcurrency || 8;
@@ -55,13 +60,60 @@ function detectQuality() {
   const saveData = !!(navigator.connection && navigator.connection.saveData);
   // Low-power pass: phones, ≤4 GB, ≤4 cores, or Save-Data — open on lite, not showcase high.
   if (saveData || (coarse && mem <= 4) || mem <= 4 || cores <= 4) return 'lite';
-  if (coarse || mem <= 8 || cores <= 6) return 'low';
+  if (coarse || mem <= 8 || cores <= 6) return DEMO_MODE ? 'med' : 'low';
   // Apple Silicon MacBook / discrete: still open on high; dyn + SSFR efficiency hold ≥30.
   return 'high';
 }
 
 function isLowPowerPreset(name) {
   return name === 'lite' || name === 'low';
+}
+
+function isSafariLike() {
+  const ua = navigator.userAgent || '';
+  return /Safari/i.test(ua) && !/Chrome|Chromium|Edg|OPR|CriOS|FxiOS|Firefox/i.test(ua);
+}
+
+function browserWebGpuHint() {
+  // RIT Golisano graphics courses still center WebGL/p5; friends often open Safari first.
+  // Chrome/Edge WebGPU on Apple Silicon (Metal) is the supported demo path.
+  if (isSafariLike()) {
+    return 'Open this in Google Chrome (or Edge) on your Mac — Safari is not the Windward demo path.';
+  }
+  return 'Use Chrome or Edge with WebGPU (Metal on Apple Silicon).';
+}
+
+function isFallbackAdapter(adapter) {
+  // MDN/Chrome: prefer GPUAdapterInfo.isFallbackAdapter; legacy adapter.isFallbackAdapter.
+  try {
+    if (adapter.info && adapter.info.isFallbackAdapter === true) return true;
+  } catch (e) {}
+  try {
+    if (adapter.isFallbackAdapter === true) return true;
+  } catch (e) {}
+  return false;
+}
+
+function deviceDescriptor(adapter) {
+  // Chrome requestDevice() without requiredLimits keeps *spec defaults* (e.g. 8192 tex,
+  // 256 MiB buffers) even when the Apple Silicon adapter exposes higher tiers (WWDC25 / MDN).
+  const requiredFeatures = [];
+  if (adapter.features.has('timestamp-query')) requiredFeatures.push('timestamp-query');
+  const requiredLimits = {};
+  const L = adapter.limits || {};
+  for (const name of [
+    'maxTextureDimension2D',
+    'maxBufferSize',
+    'maxStorageBufferBindingSize',
+    'maxComputeInvocationsPerWorkgroup',
+    'maxStorageBuffersPerShaderStage'
+  ]) {
+    if (typeof L[name] === 'number') requiredLimits[name] = L[name];
+  }
+  const desc = { label: 'windward' };
+  if (requiredFeatures.length) desc.requiredFeatures = requiredFeatures;
+  if (Object.keys(requiredLimits).length) desc.requiredLimits = requiredLimits;
+  return desc;
 }
 
 const $ = (id) => document.getElementById(id);
@@ -89,9 +141,10 @@ function fail(msg) {
 }
 function failNoGpu() {
   fail(
-    'Windward needs a GPU that can run WebGPU (Chrome or Edge).\n' +
-    'There is no CPU-only 3D path — a machine with no usable GPU cannot draw the island.\n' +
-    'On a weak laptop/phone with WebGPU: open with ?q=lite (Lite in the panel) for the low-power pass.'
+    'Windward needs WebGPU on a real GPU.\n' +
+    browserWebGpuHint() + '\n' +
+    'There is no CPU-only / software-rasterizer path for this island.\n' +
+    'Weak laptop with WebGPU: ?q=lite (Lite in the panel). Demo: ?rit'
   );
 }
 
@@ -509,7 +562,8 @@ function hunt(world, rnd, n, score) {
 // Direct eval so it can see WEATHER / ENV_OPEN and publish PLACES and SPACES here.
 eval(document.getElementById('ww-deferred-places').textContent);
 // The water the island opens with and keeps.
-const WATER = { amp: 1.05, spd: 0.95, frq: 0.86, dir: 0.08, layers: 7, cx: 0.9, rough: 0.09, refl: 0.82, refr: 1.15, alpha: 1, depthK: 0.55, sun: 1.02, sky: 1.02, sunAng: -0.1, sim: 1, rip: 0.75, ripSpd: 0.95, disturb: 0.85, ripSize: 1.15, deep: [0.012, 0.08, 0.11], shal: [0.05, 0.26, 0.24], mood: [0.55, 0.15, 0.12, 0.95] };
+// amp 1.18: stronger cnoidal crash energy into FLIP/coast (still C∞; density unchanged).
+const WATER = { amp: 1.18, spd: 0.98, frq: 0.88, dir: 0.08, layers: 7, cx: 0.9, rough: 0.09, refl: 0.82, refr: 1.15, alpha: 1, depthK: 0.55, sun: 1.02, sky: 1.02, sunAng: -0.1, sim: 1, rip: 0.75, ripSpd: 0.95, disturb: 0.85, ripSize: 1.15, deep: [0.012, 0.08, 0.11], shal: [0.05, 0.26, 0.24], mood: [0.55, 0.15, 0.12, 0.95] };
 const WP_KEYS = ['amp', 'spd', 'frq', 'dir', 'layers', 'cx', 'rough', 'refl', 'refr', 'alpha', 'depthK', 'sun', 'sky', 'sunAng', 'sim', 'rip', 'ripSpd', 'disturb', 'ripSize'];
 const wp = {
   amp: 1, spd: 1, frq: 1, dir: 0, layers: 8, cx: 1, rough: 0, refl: 1, refr: 1, alpha: 1, depthK: 1,
@@ -1668,15 +1722,66 @@ async function main() {
       });
     });
     if (!navigator.gpu) { failNoGpu(); return; }
-    setStatus(isLowPowerPreset(qName) ? 'Opening WebGPU (Lite)' : 'Opening WebGPU', 0.06);
-    // Lite/low prefer the integrated / low-power adapter when the OS exposes one.
+    if (DEMO_MODE && isSafariLike()) {
+      fail(browserWebGpuHint() + '\nThen reopen this page in Chrome with ?rit');
+      return;
+    }
+    setStatus(
+      DEMO_MODE ? 'Opening WebGPU (RIT demo)'
+        : (isLowPowerPreset(qName) ? 'Opening WebGPU (Lite)' : 'Opening WebGPU'),
+      0.06
+    );
+    // Lite/low → low-power hint (MDN). Showcase/demo → high-performance (Chrome dual-GPU AC path).
+    // Unified Apple Silicon still exposes one GPU; the hint remains the portable contract.
     const adapter = await navigator.gpu.requestAdapter({
       powerPreference: isLowPowerPreset(qName) ? 'low-power' : 'high-performance'
     });
     if (!adapter) { failNoGpu(); return; }
-    // Timestamp queries when the adapter offers them (Abyssal Garden GPU timing path).
+    // Demo/RIT: never accept a software fallback. CI/SwiftShader gates still need to load
+    // outside ?rit/?demo — they label __gpu.fallback and must not claim Hardware Visual.
+    const softFallback = isFallbackAdapter(adapter);
+    if (softFallback && DEMO_MODE) {
+      fail(
+        'This browser returned a software WebGPU fallback adapter.\n' +
+        'RIT demo needs a hardware GPU in Chrome.\n' + browserWebGpuHint()
+      );
+      return;
+    }
+    let adapterInfo = null;
+    try { adapterInfo = adapter.info || null; } catch (e) {}
     const hasTS = adapter.features.has('timestamp-query');
-    const device = await adapter.requestDevice(hasTS ? { requiredFeatures: ['timestamp-query'] } : undefined);
+    const hasF16 = adapter.features.has('shader-f16');
+    let device;
+    try {
+      device = await adapter.requestDevice(deviceDescriptor(adapter));
+    } catch (err) {
+      // If elevated limits fail on an odd tier, fall back to features-only (still no silent fallback GPU).
+      try {
+        device = await adapter.requestDevice(hasTS ? { requiredFeatures: ['timestamp-query'], label: 'windward' } : { label: 'windward' });
+      } catch (err2) {
+        fail('WebGPU device request failed.\n' + browserWebGpuHint() + '\n' + String((err2 && err2.message) || err2 || err));
+        return;
+      }
+    }
+    window.__gpu = {
+      vendor: adapterInfo && adapterInfo.vendor,
+      architecture: adapterInfo && adapterInfo.architecture,
+      device: adapterInfo && adapterInfo.device,
+      description: adapterInfo && adapterInfo.description,
+      fallback: !!softFallback,
+      f16: hasF16,
+      timestampQuery: hasTS,
+      power: isLowPowerPreset(qName) ? 'low-power' : 'high-performance',
+      demo: DEMO_MODE,
+      limits: {
+        maxTextureDimension2D: device.limits.maxTextureDimension2D,
+        maxBufferSize: device.limits.maxBufferSize,
+        maxStorageBufferBindingSize: device.limits.maxStorageBufferBindingSize
+      }
+    };
+    if (softFallback) {
+      console.warn('Windward: software WebGPU fallback adapter — not Hardware Visual / not RIT demo GPU');
+    }
     device.addEventListener('uncapturederror', (ev) => {
       const msg = (ev.error && (ev.error.message || ev.error)) || 'gpu error';
       console.error('GPU ' + msg);
@@ -2030,7 +2135,8 @@ async function main() {
     // Softer LOD handoffs — abrupt mid/far crown swaps read as tree-top flicker.
     // Slightly longer near/mid cuts: continuous screen-space fade owns the handoff.
     // Push mid cuts farther so mid/near dolly keeps fine crowns (hostile collapseSuspect at fwd85→70).
-    const palmIds = [3, 8, 21, 34, 47, 55].map((sd) => scatter.proto([makePalm(sd, 0), makePalm(sd, 1), makePalm(sd, 2)], 10.5, [195, 390], [140, 310]));
+    // Wider palm bank — more coastal silhouette variety for RIT eyes.
+    const palmIds = [3, 8, 21, 34, 47, 55, 12, 29, 61, 73].map((sd) => scatter.proto([makePalm(sd, 0), makePalm(sd, 1), makePalm(sd, 2)], 10.5, [195, 390], [140, 310]));
     // A palm leans the way the ground falls, toward the open light over the water.
     const leanYaw = (x, z) => {
       const gx = fieldSample(world, x + 3, z) - fieldSample(world, x - 3, z), gz = fieldSample(world, x, z + 3) - fieldSample(world, x, z - 3);
@@ -2082,11 +2188,12 @@ async function main() {
       const psc = 0.75 + rnd() * 0.45;
       const psy = 0.88 + rnd() * 0.28;
       scatter.add(pick(palmIds, x, z), x, stemY(x, z, h, 0.28 * psc, 0.2 * psc * psy), z, leanYaw(x, z), psc, tint, psy, 1.1 + rnd() * 0.35, plantBias());
-      walkHits.push(x, z, 0.22 * psc);
+      // Palm bole ≈ 0.28·psc visual; pad so walk does not clip through bark.
+      walkHits.push(x, z, Math.max(0.26, 0.32 * psc));
       palmSites.push(x, z, h);
       palms++;
     }
-    for (let i = 0; i < (q.palms + q.broad) * 24 && (palms < q.palms || broads < q.broad || shrubs < shrubBudget || ferns < fernBudget || canopies < canopyBudget); i++) {
+    for (let i = 0; i < (q.palms + q.broad) * 28 && (palms < q.palms || broads < q.broad || shrubs < shrubBudget || ferns < fernBudget || canopies < canopyBudget); i++) {
       const x = (rnd() - 0.5) * 460;
       const z = (rnd() - 0.5) * 400;
       const h = fieldSample(world, x, z);
@@ -2103,7 +2210,7 @@ async function main() {
         const psc = 0.7 + rnd() * 0.55;
         const psy = 0.85 + rnd() * 0.35;
         scatter.add(pick(palmIds, x, z), x, stemY(x, z, h, 0.28 * psc, 0.2 * psc * psy), z, leanYaw(x, z), psc, tint, psy, 1.05 + rnd() * 0.4, plantBias());
-        walkHits.push(x, z, 0.22 * psc);
+        walkHits.push(x, z, Math.max(0.26, 0.32 * psc));
         palmSites.push(x, z, h);
         palms++;
       } else if (shrubs < shrubBudget && h > 0.3 && h < 2.8 && s < 0.4 && clump > 0.3 && (h < 1.6 || clump2 > 0.4)) {
@@ -2149,23 +2256,22 @@ async function main() {
       if (h < 1.9 || vnoise(x * 0.02 + 9, z * 0.02) < 0.5 || forestMask(x, z, h, fieldSlope(world, x, z)) > 0.48) continue;
       if (plantFlower(x, z)) n++;
     }
-    // Interior forest: grown anatomy + placement ecology (Phase 2 diversity — not ecosystem-done).
+    // Interior forest: grown anatomy + placement ecology.
     // Seeds: form=sd%6, age=floor(sd/6)%3, cultivar=floor(sd/18)%4.
-    // sd = 18*cultivar + 6*age + form (skip 0 → 72). Exactly 30 prototypes (5 per habit).
-    // Cultivar bank rebalanced ~7/7/8/8 (was ~15/6/6/3 cult0-heavy).
+    // sd = 18*cultivar + 6*age + form. 36 prototypes (6 per habit) for RIT variability.
     const treeSeeds = [
       // rain 0
-      72, 18, 42, 60, 48,
+      72, 18, 42, 60, 48, 6,
       // kapok 1
-      7, 31, 37, 55, 25,
+      7, 31, 37, 55, 25, 13,
       // breadfruit 2
-      14, 20, 50, 68, 2,
+      14, 20, 50, 68, 2, 26,
       // fig 3
-      33, 45, 57, 9, 63,
+      33, 45, 57, 9, 63, 39,
       // frangipani 4
-      40, 70, 16, 28, 52,
+      40, 70, 16, 28, 52, 4,
       // pandanus 5
-      59, 11, 35, 41, 65
+      59, 11, 35, 41, 65, 23
     ];
     // Forest trees: longer mid/far cuts + wider dissolve band so crowns morph, not pop.
     const treeIds = treeSeeds.map((sd) => scatter.proto([makeTree(sd, 0), makeTree(sd, 1), makeTree(sd, 2)], 7.5, [145, 310], [85, 220]));
@@ -2253,14 +2359,13 @@ async function main() {
           if (soft.length) pool = soft;
         }
       }
-      // Reject same prototype (~22 m) and same habit when local form frac would exceed 0.34 (~22 m).
-      // Hard ban: never soft-fallback into form twins when the diverse pool is empty —
-      // planter skips / relocates instead (Phase 2 ecology lock).
+      // Reject same prototype (~18 m) and same habit when local form frac would exceed 0.42.
+      // Slightly looser than 0.34 so denser stands still plant without form-twin armies.
       const diverse = [];
       for (let i = 0; i < pool.length; i++) {
         const sd = seeds[pool[i]], form = sd % 6;
-        if (nearbySeedUsed(x, z, sd, 484, state)) continue;
-        if (localFormFrac(x, z, form, 484, state) > 0.34) continue;
+        if (nearbySeedUsed(x, z, sd, 324, state)) continue;
+        if (localFormFrac(x, z, form, 324, state) > 0.42) continue;
         diverse.push(pool[i]);
       }
       if (!diverse.length) return null;
@@ -2281,7 +2386,7 @@ async function main() {
     }
     // ZONE-TREE-END
     const treePickState = { seeds: placedSeeds, forms: placedForms, sites: treeSites };
-    for (let i = 0; i < q.forest * 32 && trees < q.forest; i++) {
+    for (let i = 0; i < q.forest * 40 && trees < q.forest; i++) {
       const x = (rnd() - 0.5) * 470;
       const z = (rnd() - 0.5) * 410;
       if (nearCabin(x, z)) continue;
@@ -2289,14 +2394,13 @@ async function main() {
       if (h < 1.9) continue;
       const s = fieldSlope(world, x, z);
       const fm = forestMask(x, z, h, s);
-      // Gaps: keep clearings, but denser mid-canopy (hostile RETURN: sparse clone army).
+      // Gaps: keep clearings, pack mid-canopy denser for RIT forest read.
       const gapField = vnoise(x * 0.018 + 7, z * 0.018);
       const clearField = vnoise(x * 0.045 + 2, z * 0.045);
-      // Hostile image RETURN: pack the mid-canopy harder; clearings stay rare.
-      if (fm < 0.08 + rnd() * 0.2) continue;
-      if (clearField < 0.14 && rnd() < 0.28) continue;
-      if (gapField < 0.1 && rnd() < 0.18) continue;
-      if (vnoise(x * 0.012 + 5, z * 0.012) < 0.15 && rnd() < 0.14) continue;
+      if (fm < 0.05 + rnd() * 0.16) continue;
+      if (clearField < 0.12 && rnd() < 0.22) continue;
+      if (gapField < 0.08 && rnd() < 0.14) continue;
+      if (vnoise(x * 0.012 + 5, z * 0.012) < 0.12 && rnd() < 0.1) continue;
       const inland = smooth01(3, 14, h);
       // Age ecology: open/gap → young; mid canopy → mature; deep inland shade → veteran.
       let wantAge = 1;
@@ -2304,9 +2408,10 @@ async function main() {
       else if (fm > 0.7 && inland > 0.5) wantAge = 2;
       else if (rnd() < 0.22) wantAge = 2;
       else if (rnd() < 0.28) wantAge = 0;
-      const ageScale = wantAge === 0 ? 0.55 + rnd() * 0.28 : wantAge === 2 ? 1.05 + rnd() * 0.28 : 0.85 + rnd() * 0.28;
-      const tall = ((h < 4 ? 6.2 : 7.2) + inland * (5.5 + rnd() * 3) + rnd() * 4) * ageScale;
-      const sy = 0.78 + rnd() * 0.5;
+      const ageScale = wantAge === 0 ? 0.5 + rnd() * 0.35 : wantAge === 2 ? 1.0 + rnd() * 0.38 : 0.78 + rnd() * 0.4;
+      // Wider height + stretch variance so the stand is not a clone army.
+      const tall = ((h < 4 ? 5.6 : 6.8) + inland * (5.8 + rnd() * 4.2) + rnd() * 5.5) * ageScale;
+      const sy = 0.68 + rnd() * 0.7;
       // Mild tint only — silhouette must already differ via prototype, not paint.
       const tint = [0.86 + rnd() * 0.22, 0.88 + rnd() * 0.18, 0.84 + rnd() * 0.2];
       // Coast keeps pandanus and frangipani. Steep high ridges take emergents.
@@ -2322,7 +2427,9 @@ async function main() {
       // Buttress flare ≈ 0.05·tall; old 0.15 m bury left the downhill rim floating on slopes.
       scatter.add(picked.id, x, stemY(x, z, h, 0.055 * tall * sy), z, rnd() * 6.28, tall, tint, sy, flex * (0.85 + rnd() * 0.3), rnd());
       treeWindIx.push(scatter.kind.length - 1);
-      walkHits.push(x, z, 0.03 * tall);
+      // Bole collision matches visual trunk (kapok fat, pandanus thin) — old 0.03·tall was a needle.
+      const boleK = picked.form === 1 ? 0.058 : picked.form === 5 ? 0.032 : picked.form === 3 ? 0.048 : 0.042;
+      walkHits.push(x, z, Math.max(0.2, Math.min(0.95, boleK * tall * sy)));
       treeSites.push(x, z, h, tall);
       placedForms.push(picked.form);
       placedSeeds.push(picked.seed);
@@ -3165,7 +3272,8 @@ async function main() {
     // A second, tight shadow map around the eye. The island map has 33 cm texels,
     // which cannot hold the shadow of a leaflet. This one has 2.5 cm texels.
     // Near map only needs leaflet-scale shadows around the eye; beyond that the island map is enough.
-    const NEAR_R = 20, NEAR_RES = 2048;
+    // Lite: half near-shadow resolution (softer leaflet contacts; island cascade stays 2048).
+    const NEAR_R = 20, NEAR_RES = qName === 'lite' ? 1024 : 2048;
     const nearView = targetOf(device, NEAR_RES, NEAR_RES, shadowFmt).createView();
     const nearPass = passOf(undefined, null, nearView);
     const NEARVP = new Float32Array(16);
@@ -3182,7 +3290,8 @@ async function main() {
     const encodeCoast = (enc, t, dt, on) => {
       coastEnabled = on;
       coastFluid.encode(enc, t, dt, {
-        amp: wp.amp * env.sea, heading: wp.dir, wind: env.wind, speed: wp.spd, frequency: wp.frq
+        amp: wp.amp * env.sea, heading: wp.dir, wind: env.wind, speed: wp.spd, frequency: wp.frq,
+        pace: costPace
       }, on);
     };
     window.__coastFluidStats = coastFluid.stats;
@@ -3296,7 +3405,14 @@ async function main() {
       }
       w = Math.max(2, (w * dynScale) | 0); h = Math.max(2, (h * dynScale) | 0);
       canvas.width = w; canvas.height = h;
-      context.configure({ device: device, format: format, alphaMode: 'opaque' });
+      // Preferred format + opaque swapchain (WWDC25 / WebGPU canvas contract).
+      context.configure({
+        device: device,
+        format: format,
+        alphaMode: 'opaque',
+        colorSpace: 'srgb',
+        usage: GPUTextureUsage.RENDER_ATTACHMENT
+      });
       destroyTex(sceneTex); destroyTex(sceneDepth); destroyTex(swapDepth); destroyTex(reflTex); destroyTex(reflDepth); destroyTex(airTex); destroyTex(cloudTex); destroyTex(histTex);
       destroyTex(sceneMS); destroyTex(reflMS);
       sceneTex = targetOf(device, w, h, sceneFmt, GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC);
@@ -3814,7 +3930,15 @@ async function main() {
       if (mode === 2) { if (!wp.paused) time += dt * wp.sim; }
       else time += dt;
       frames++;
-      if (frames === 1) mark('frame1');
+      if (frames === 1) {
+        mark('frame1');
+        // Drop the boot sky cover once the first swapchain present has content.
+        const bootCover = $('bootcover');
+        if (bootCover) {
+          bootCover.classList.add('gone');
+          setTimeout(() => { try { bootCover.remove(); } catch (e) {} }, 400);
+        }
+      }
       if (!ready && frames > 1) {
         ready = true;
         mark('ready');
@@ -3940,6 +4064,14 @@ async function main() {
           camX += velX * dt; camY += velY * dt; camZ += velZ * dt;
           const floor = fieldSample(world, camX, camZ) + 0.4;
           if (camY < floor) { camY = floor; if (velY < 0) velY = 0; }
+          // Basic trunk collision while flying through the canopy band (not open sky).
+          if (camY < floor + 22) {
+            const met = walkFree(camX, camZ, camY);
+            if (met) {
+              camX = walkOut[0]; camZ = walkOut[1];
+              if (met > 1) { velX *= 0.35; velZ *= 0.35; }
+            }
+          }
         } else {
           const ground = fieldSample(world, camX, camZ);
           const wy = waveY(world, camX, camZ, time);
@@ -4088,17 +4220,24 @@ async function main() {
         const want = skyFor === null ? 1 : 1 + Math.abs(key - skyFor) * 900;
         skyFor = key;
         skyPace = Math.max(1, Math.min(skyPace + 1, Math.max(want, skyPace - 0.25)));
+        // Under dyn pace, don't burn extra sky strips chasing the clock — keep ≥1.
+        if (costPace >= 3) skyPace = Math.min(skyPace, 1.15);
+        else if (costPace >= 2) skyPace = Math.min(skyPace, 1.6);
+        else if (costPace >= 1) skyPace = Math.min(skyPace, 2.2);
         // Volume always owns low cloud at any eye height. Underwater early-out is continuous
         // underK() in fsCloudVol — never flip cloudOwn / sky.reset() on dive (that flashed).
         cloudOwn = true;
         cloudOwnBake = true;
         // Hour / weather snaps mark the sky dirty so weather map + volume match at once.
-        if (env.skyDirty) { env.skyDirty = false; sky.reset(); skyPace = Math.max(skyPace, 8); }
+        if (env.skyDirty) { env.skyDirty = false; sky.reset(); skyPace = Math.max(skyPace, costPace >= 2 ? 4 : 8); }
         // Float 265 is the tail after grassFade. Float 87 stays the sea-disk exponent.
         uf[265] = 1;
         uf[266] = uwDebugMode;
+        uf[267] = costPace;
         sky.plan(uf, skyPace);
       }
+      // dynPace for blit AO/contact sheds — set every frame (sky block may skip).
+      uf[267] = costPace;
       // Reflected camera, for the water mirror — skipped entirely when reflections are off.
       if (uf[86] > 0.5) {
         cameraVectors(yaw, -(pitch + present.pitch), rfwd, rright, rup);
@@ -4273,7 +4412,9 @@ async function main() {
         if (tw) desc.timestampWrites = tw;
       };
       if (!NO.ocean) {
-        ocean.encode(enc, time, Math.max(0.25, wp.amp * env.sea), OCEAN_CHOP, takePass('ocean'));
+        ocean.encode(enc, time, Math.max(0.25, wp.amp * env.sea), OCEAN_CHOP, takePass('ocean'), {
+          pace: costPace, frame: frames
+        });
       }
       if (!wp.paused || (!NO.water && !NO.shoresim && shoreSim.isEnabled()) !== coastEnabled) {
         encodeCoast(enc, time, wp.paused ? 0 : dt * wp.sim, !NO.water && !NO.shoresim && shoreSim.isEnabled());
@@ -4618,7 +4759,11 @@ async function main() {
         } else if (cpuFrameMs > 12 || sum / ftN > 0.02) {
           bound = cpuCullMs > 4 ? '  ·  CPU cull heavy' : '  ·  check GPU timing';
         }
-        statsEl.textContent = fps + ' fps  ·  ' + q.name + '  ·  ' + viewW + '×' + viewH + (dynScale < 1 ? ' (' + Math.round(dynScale * 100) + '%)' : '') + (costPace ? '  ·  pace ' + costPace : '') + gpu + cpu + bound
+        const ginfo = window.__gpu;
+        const gpuTag = (qstr.has('perf') || DEMO_MODE) && ginfo
+          ? ('  ·  ' + [ginfo.architecture || ginfo.vendor || 'gpu', ginfo.power].filter(Boolean).join('/'))
+          : '';
+        statsEl.textContent = fps + ' fps  ·  ' + q.name + '  ·  ' + viewW + '×' + viewH + (dynScale < 1 ? ' (' + Math.round(dynScale * 100) + '%)' : '') + (costPace ? '  ·  pace ' + costPace : '') + gpu + cpu + bound + gpuTag
           + '  ·  ' + stream.line();
       }
       if (score) {
@@ -4777,6 +4922,11 @@ async function main() {
         showModeHint(false);
         tryLockPointer();
       }
+      if (DEMO_MODE) {
+        showHint = 10;
+        const tip = $('hint');
+        if (tip) tip.textContent = 'RIT demo: Places 1–8 · H toggles fps · N music · weak GPU → Lite';
+      }
       paintMoveMode();
     });
     menuBtn.addEventListener('click', () => {
@@ -4930,20 +5080,28 @@ async function main() {
     {
       // Anchor 3D FLIP patch to the starting camera shoreline, populate spectral ocean,
       // seed particles, and pre-warm surf waves so frame 1 shows active breaking waves.
-      shoreSim.syncCamera(camX, camY, camZ, Math.sin(yaw), -Math.cos(yaw), true);
-      window.__fluidStats = { ...shoreSim.getStats(), oceanCascades: 3, oceanGrid: `${OCEAN_N}x${OCEAN_N}`, gpuMs: 0 };
-      const seedEnc = device.createCommandEncoder();
-      ocean.encode(seedEnc, 0.0, 1.0, OCEAN_CHOP);
-      shoreSim.seed(seedEnc);
-      device.queue.submit([seedEnc.finish()]);
-      const warmSteps = !NO.shoresim && !NO.water && shoreSim.isEnabled() ? (READ ? 32 : 24) : 0;
-      for (let i = 0; i < warmSteps; i++) {
-        const wEnc = device.createCommandEncoder();
-        const tW = time - (warmSteps - i) * 0.032;
-        if (i % 4 === 0) ocean.encode(wEnc, tW, 1.0, OCEAN_CHOP);
-        encodeCoast(wEnc, tW, 0.032, true);
-        shoreSim.encode(wEnc, tW, 0.032);
-        device.queue.submit([wEnc.finish()]);
+      // Guard: a Metal validation / OOM during warm used to leave an opaque black canvas
+      // with no fail UI (Pages report: black ~4s into load).
+      try {
+        shoreSim.syncCamera(camX, camY, camZ, Math.sin(yaw), -Math.cos(yaw), true);
+        window.__fluidStats = { ...shoreSim.getStats(), oceanCascades: 3, oceanGrid: `${OCEAN_N}x${OCEAN_N}`, gpuMs: 0 };
+        const seedEnc = device.createCommandEncoder();
+        ocean.encode(seedEnc, 0.0, 1.0, OCEAN_CHOP);
+        shoreSim.seed(seedEnc);
+        device.queue.submit([seedEnc.finish()]);
+        const warmSteps = !NO.shoresim && !NO.water && shoreSim.isEnabled() ? (READ ? 32 : 24) : 0;
+        for (let i = 0; i < warmSteps; i++) {
+          const wEnc = device.createCommandEncoder();
+          const tW = time - (warmSteps - i) * 0.032;
+          if (i % 4 === 0) ocean.encode(wEnc, tW, 1.0, OCEAN_CHOP);
+          encodeCoast(wEnc, tW, 0.032, true);
+          shoreSim.encode(wEnc, tW, 0.032);
+          device.queue.submit([wEnc.finish()]);
+        }
+      } catch (warmErr) {
+        console.error(warmErr);
+        window.__gpuerr = 'shore-warm ' + ((warmErr && warmErr.message) || warmErr);
+        fail('Shore fluid failed to start. Try Surf Off or ?q=lite, then reload.\n' + ((warmErr && warmErr.message) || warmErr));
       }
     }
 

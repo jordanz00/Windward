@@ -64,7 +64,8 @@ assert(shaderSrc.includes('return 0.02 + 0.98 * pow(1.0 - n, p) / (1.0 + 22.7 * 
   assert(shaderSrc.includes('fresShore'), 'P0-C fresShore drives shore Fresnel/glitter');
   assert(shaderSrc.includes('WPR-07 / Cox–Munk: same glitter PDF as the FFT sheet'), 'FLIP sheet Cox–Munk glitter exists');
   assert(shaderSrc.includes('fn coxMunkGlint('), 'shared Cox–Munk glitter helper exists');
-  assert(shaderSrc.includes('let fresShore = mix(fres, 0.02 + (fres - 0.02) * 0.38, thinSand * 0.7);'), 'FLIP thin-sand Fresnel matches FFT fresShore');
+  assert(shaderSrc.includes('fresShore = mix(fres, 0.02 + (fres - 0.02) * 0.38, thinSand * 0.7);'), 'FFT thin-sand Fresnel shore handoff');
+  assert(shaderSrc.includes('let fresShore = mix(fres, 0.02 + (fres - 0.02) * 0.38, max(thinSand, thinSwash) * 0.78);'), 'FLIP thin-sand Fresnel matches FFT family with thinSwash');
   assert(shaderSrc.includes('moonLift * 0.55'), 'WPR-08 night moon fills waterBody hemi');
   assert(shaderSrc.includes('let bakeHemi = skyIrr(vec3<f32>(0.0, 1.0, 0.0));'), 'WPR-08 water hemi samples the same skyIrr bake as ground');
   assert(shaderSrc.includes('mix(skyHemi, bakeHemi, 0.55)'), 'WPR-08 water hemi mixes haze with baked irradiance');
@@ -98,16 +99,15 @@ assert(!shaderSrc.includes('exp(W_KD * (-deep) * 0.7)'),
 assert((shaderSrc.match(/foamShade\(/g) || []).length >= 3, 'both sheets call the foam light');
 assert(shaderSrc.includes('base = waterColumn(sceneCol, depth, sunLit, shoreBed, wb);'), 'FFT sheet uses the column on the bed');
 assert(shaderSrc.includes('base = waterColumn(sceneCol, max(optPath, 0.02), sunLit, onSandK, wb);'), 'FLIP sheet uses the column on its thickness');
-assert(shaderSrc.includes('let foamMix = mix(foam * 0.86, laceMix, shoreK);'), 'open-sea whitecap cover stays 0.86');
-assert(shaderSrc.includes('let foamMix = mix(foam * 0.92, foam * smoothstep(0.08, 0.72, foam), onSand);'), 'FLIP foam on sand stays the lace mix');
+assert(shaderSrc.includes('let laceCover = mix(foam * 0.86, foam * smoothstep(0.04, 0.78, foam), shoreK);'), 'open-sea whitecap cover stays 0.86 via laceCover');
+assert(shaderSrc.includes('let laceCover = mix(foam * 0.92, foam * smoothstep(0.08, 0.72, foam), onSand);'), 'FLIP foam on sand stays the lace mix');
 assert(shaderSrc.includes('1.0 - fOwn * 0.65'), 'spectral slopes quiet as the FLIP sheet takes the pixel');
-// Since 713a4de, FLIP drives the owned interior as well as the feather, on
-// the same mesh. Lock the actual vertex handoff, not the retired annular blend.
+// Crash-sim (#235): η mesh clamp widened so plunging crests meet FFT without ±0.28 clip.
 const waterVertex = shaderSrc.split('@vertex fn vsWater(')[1]?.split('\n@')[0] || '';
 assert(waterVertex.includes('let meet = smoothstep(0.04, 0.62, fOwn) * sh.inside * has * fine;')
   && waterVertex.includes('let has = smoothstep(0.025, 0.10, sh.h);')
   && waterVertex.includes('let fine = 1.0 - smoothstep(0.65, 2.1, cell);')
-  && waterVertex.includes('let eta = clamp(sh.eta, ySurf - 0.28, ySurf + 0.28);')
+  && waterVertex.includes('let eta = clamp(sh.eta, ySurf - 0.40, ySurf + 0.95);')
   && waterVertex.includes('ySurf = mix(ySurf, eta, meet);'), 'one mesh feathers into the bounded FLIP free surface');
 assert(!shaderSrc.includes('vec3<f32>(0.54, 0.68, 0.72)'), 'foam shadow is no longer a cyan paint');
 assert(shaderSrc.includes('let lineA = max(smoothstep(0.055, -0.045, gnd), smoothstep(0.06, 0.28, in.wash));'),

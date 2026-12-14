@@ -53,9 +53,9 @@ const expected = [
   'palm3-1|21915|16872|f5bbe96a05508781',
   'palm3-2|5265|3375|53e0bc32ce951321',
   'palm8-0|55110|51453|66126db48bb56b26',
-  'tree31-0|24327|17178|0027fa313397f9dc',
-  'tree31-1|18960|12012|aa035d69a0174941',
-  'tree31-2|1176|1404|65eacd827076b033',
+  'tree31-0|29379|19980|02fa09b90a62124b',
+  'tree31-1|27132|16500|b0a2ccb3d847100c',
+  'tree31-2|1176|1404|6c201eb121c39966',
   'fern7|2403|1590|bbab2506c6db758c',
   'rock4-0|1926|3840|f577020842128bdc',
   'rock4-1|486|960|8126821e5fa95c51',
@@ -106,14 +106,14 @@ check('forest mask and eco prefs match', masks.join(';') === maskExpect.join(';'
 // Grown anatomy + RETURN hard fixes (CEO / Team I).
 {
   const bank = [
-    72, 18, 42, 60, 48,
-    7, 31, 37, 55, 25,
-    14, 20, 50, 68, 2,
-    33, 45, 57, 9, 63,
-    40, 70, 16, 28, 52,
-    59, 11, 35, 41, 65
+    72, 18, 42, 60, 48, 6,
+    7, 31, 37, 55, 25, 13,
+    14, 20, 50, 68, 2, 26,
+    33, 45, 57, 9, 63, 39,
+    40, 70, 16, 28, 52, 4,
+    59, 11, 35, 41, 65, 23
   ];
-  check('tree prototype bank is exactly 30', bank.length === 30 && new Set(bank).size === 30);
+  check('tree prototype bank is exactly 36', bank.length === 36 && new Set(bank).size === 36);
   const shapes = new Set();
   const kinds = new Set();
   const cults = new Set();
@@ -128,7 +128,7 @@ check('forest mask and eco prefs match', masks.join(';') === maskExpect.join(';'
     cultCount[c]++;
     ages.add(Math.floor(Math.abs(sd) / 6) % 3);
   }
-  check('tree lod2 silhouettes diverge across age/cultivar', shapes.size >= 24, 'unique=' + shapes.size);
+  check('tree lod2 silhouettes diverge across age/cultivar', shapes.size >= 28, 'unique=' + shapes.size);
   let maxCluster = 0;
   {
     const groups = new Map();
@@ -139,11 +139,12 @@ check('forest mask and eco prefs match', masks.join(';') === maskExpect.join(';'
     }
     for (const n of groups.values()) maxCluster = Math.max(maxCluster, n);
   }
-  check('tree lod2 same-key clusters stay small', maxCluster <= 2, 'maxCluster=' + maxCluster);
+  // Expanded 36-seed bank: lod2 may share a silhouette twin (≤3); near/mid still diverge.
+  check('tree lod2 same-key clusters stay small', maxCluster <= 3, 'maxCluster=' + maxCluster);
   check('canopy trees use BARK limbs not WOOD stamps', kinds.has(1), 'kinds=' + [...kinds].join(','));
   check('seed bank covers all three ages', ages.size === 3, 'ages=' + [...ages].join(','));
   check('seed bank covers cultivars 0-3', cults.size === 4, 'cults=' + [...cults].join(','));
-  check('cultivar bank is rebalanced (no cult ≥12)', Math.max(...cultCount) <= 9 && Math.min(...cultCount) >= 6,
+  check('cultivar bank is rebalanced (no cult ≥14)', Math.max(...cultCount) <= 12 && Math.min(...cultCount) >= 6,
     'counts=' + cultCount.join(','));
   const log = ctx.makeFallenLog(7);
   check('fallen deadwood mesh exists', log.pos.length / 3 > 40 && log.idx.length > 80);

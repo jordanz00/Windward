@@ -46,7 +46,7 @@ test('FLIP spray sim runs; domain is larger than the #116 postage stamp', () => 
   assert.match(shore, /cPipes\.seedSprays/);
   assert.match(shore, /const FLUID_LU = 80\.0/);
   assert.match(shore, /const FLUID_LV = 30\.0/);
-  assert.match(shore, /const FLUID_Y1 = 1\.90/);
+  assert.match(shore, /const FLUID_Y1 = 2\.60/);
   assert.match(shore, /let flipRatio = 0\.86/);
   assert.match(shore, /let omegaX = clamp/);
   assert.match(shore, /let fftChop = oceanTapArr\(oceanArr, 2/);
@@ -59,7 +59,7 @@ test('FLIP spray sim runs; domain is larger than the #116 postage stamp', () => 
   assert.equal(shore.includes('The body of the volume keeps the FLIP mix and does not retap it'), false);
   assert.equal(app.includes('drawFluid'), false);
   assert.equal(shader.includes('fn foldShore'), false);
-  assert.match(shader, /clamp\(sh\.eta, ySurf - 0\.28, ySurf \+ 0\.28\)/);
+  assert.match(shader, /clamp\(sh\.eta, ySurf - 0\.40, ySurf \+ 0\.95\)/);
   assert.match(shader, /ySurf = mix\(ySurf, eta, meet\);/);
   assert.match(shader, /o\.wash = wash;/);
   assert.match(shader, /let pN = normalize\(vec3<f32>\(-in\.nrm\.x, 1\.0, -in\.nrm\.z\)\);/);

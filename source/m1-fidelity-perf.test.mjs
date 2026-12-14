@@ -34,6 +34,10 @@ test('coast spray is paced; hist is a stub while TAA is bypassed', () => {
 
 test('blit skips GI/contact-shadow on sky; scaler holds ≥30 with pace-before-pixels', () => {
   assert.match(shaders, /if \(dep < 0\.9995\)/);
+  assert.match(shaders, /dynPace: f32/);
+  assert.match(shaders, /F\.dynPace < 2\.5/);
+  assert.match(shaders, /F\.dynPace < 1\.5/);
+  assert.match(app, /uf\[267\] = costPace/);
   assert.match(scale, /WW_FPS_TARGET = 30/);
   assert.match(scale, /fps < WW_FPS_TARGET && s\.pace < 3/);
   assert.match(scale, /fps > 50 && s\.pace > s\.floor/);
@@ -41,6 +45,17 @@ test('blit skips GI/contact-shadow on sky; scaler holds ≥30 with pace-before-p
   assert.match(scale, /wwScaleSampleMs/);
   assert.match(app, /ww-dyn30/);
   assert.match(app, /dynSlow >= 3/);
+  assert.match(app, /costPace >= 3\) skyPace = Math\.min\(skyPace, 1\.15\)/);
+});
+
+test('coast one-step and ocean short-cascade follow dyn pace', () => {
+  assert.match(coast, /oneStep = pace >= 2 && capped <= 0\.02/);
+  assert.match(coast, /f\[5\] = 0/);
+  assert.match(app, /pace: costPace/);
+  assert.match(app, /ocean\.encode\([\s\S]*pace: costPace/);
+  const oceanSrc = readFileSync(join(root, 'source/ocean.js'), 'utf8');
+  assert.match(oceanSrc, /skipShort = pace >= 2 && \(frame & 1\) === 1/);
+  assert.match(oceanSrc, /skipShort && i === 2/);
 });
 
 test('SSFR efficiency follows dyn pace without particle cuts', () => {
@@ -50,6 +65,10 @@ test('SSFR efficiency follows dyn pace without particle cuts', () => {
   assert.match(shore, /base \* 0\.64/);
   assert.match(app, /shoreSim\.setEfficiency\(costPace\)/);
   assert.match(shore, /particles: 196608/);
+  // Pace ≥2 reuses last thickness every other frame (no particle cut).
+  assert.match(shore, /needsThickRedraw/);
+  assert.match(shore, /effPace < 2 \|\| \(thickTick & 1\) === 0/);
+  assert.match(shore, /loadOp: redrawThick \? 'clear' : 'load'/);
 });
 
 test('dyn pace shortens plant reach and near-shadow cadence under floor', () => {

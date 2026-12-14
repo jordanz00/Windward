@@ -35,12 +35,13 @@ test('boot drop ladder includes lite; fluid defaults softer on lite', () => {
   assert.match(app, /fluidDefault = qName === 'lite' \? 'low'/);
   assert.match(app, /qName === 'lite'[\s\S]*?scaleCtl\.pace = 2/);
   assert.match(app, /reachFloor = qName === 'lite' \? 180/);
+  assert.match(app, /NEAR_RES = qName === 'lite' \? 1024 : 2048/);
 });
 
 test('UI and fail path document WebGPU + Lite', () => {
   assert.match(build, /data-q="lite">Lite</);
   assert.match(app, /failNoGpu/);
-  assert.match(app, /no CPU-only 3D path/);
+  assert.match(app, /no CPU-only \/ software-rasterizer path/);
   assert.match(health, /low-power-pass\.test/);
 });
 
@@ -49,6 +50,7 @@ test('detectQuality logic: weak → lite, strong → high', () => {
   const snip = app.slice(app.indexOf('function detectQuality'), app.indexOf('function isLowPowerPreset'));
   const ctx = {
     PRESETS: { lite: 1, low: 1, med: 1, high: 1 },
+    DEMO_MODE: false,
     qstr: new URLSearchParams(''),
     navigator: { deviceMemory: 4, hardwareConcurrency: 4, connection: { saveData: false } },
     matchMedia: () => ({ matches: false }),

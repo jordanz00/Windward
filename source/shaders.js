@@ -72,7 +72,8 @@ struct Frame {
   grassFade: f32,
   cloudOwn: f32,
   uwDebug: f32,
-  uwPad: f32,
+  // Frame-loop dyn costPace (0–3). Blit sheds contact-shadow / GTAO under load.
+  dynPace: f32,
   body: array<vec4<f32>, 8>,
   // Cetacean breach contacts: xyz = (x, birthTime, z), w = signed force (exit < 0, enter > 0).
   splash: array<vec4<f32>, 8>,
@@ -1473,23 +1474,32 @@ struct GeoV {
     col = mix(col, applyFog(skyReflect(reflect(-Vt, nw)), in.world), sat(fr * tideGloss * 1.05));
   }
   if (washFilm > 0.04 && underK() < 0.5) {
-    // The tongue above the static tide. shade() already has the film's F0, so
-    // this is only the sky the water would mirror, and only where tideGloss is not.
-    // WPR-03/07: Cox–Munk dual-lobe glitter (same family as FFT/FLIP sheets), not Blinn wash.
+    // Wet beach film (RIT MagIC): terrain has no SSR bind — sky/irradiance only.
+    // Do NOT lacquer: wet preset already owns F0/gloss in evalBRDF; keep a thin
+    // residual Fresnel + gated Cox–Munk so Place 1 reads as damp sand, not plastic.
     let Vw = normalize(F.camPos - in.world);
-    let nw = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), 0.78));
-    let frWet = 0.02 + 0.98 * pow5(1.0 - sat(dot(nw, Vw)));
+    let nw = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), 0.48));
+    let ndvW = sat(dot(nw, Vw));
+    let filmRough = mix(0.14, 0.055, washFilm);
+    let frWet = waterFresnel(ndvW, filmRough);
     let aboveTide = smoothstep(0.04, 0.2, in.world.y);
     let shL = sunShadowN(in.world, n) * cloudShade(in.world.xz, in.world.y);
     let filmK = washFilm * aboveTide * (1.0 - tideGloss) * (1.0 - washFoam * 0.7);
-    let glRough = mix(0.09, 0.028, washFilm);
-    col += coxMunkGlint(nw, Vw, glRough * glRough, frWet * filmK) * shL;
-    col = mix(col, applyFog(skyReflect(reflect(-Vw, nw)), in.world), sat(frWet * washFilm * 0.78 * (1.0 - tideGloss)));
+    // Preset wet already carries Charlie/F0 — residual lobe only on heavy wash.
+    let residual = sat(washFilm - terrainMat.wet * 0.55) * 0.72 + 0.28;
+    let glRough = mix(0.11, 0.04, washFilm);
+    var Rw = reflect(-Vw, nw);
+    Rw.y = abs(Rw.y) * 0.28 + max(Rw.y, 0.0) * 0.72;
+    Rw = normalize(Rw);
+    // Prefer irradiance + muted sky so wet sand is a film, not a mirror lacquer.
+    let wetRefl = mix(skyIrr(nw) * 0.72 + skyReflect(Rw) * 0.28, skyReflect(Rw), 0.22);
+    col += coxMunkGlint(nw, Vw, glRough * glRough, frWet * filmK * residual * 0.55) * shL;
+    col = mix(col, applyFog(wetRefl, in.world), sat(frWet * filmK * residual * 0.58));
   }
   if (washFoam > 0.02) {
-    // Lace is white sand-foam under the same shade() light as the beach.
-    let foamCol = shade(in.world, n, vec3<f32>(0.93, 0.95, 0.93), 0.0, 0.0);
-    col = mix(col, foamCol, washFoam * 0.72);
+    // Lace as aerated optical depth over sand, not chalk albedo lerp.
+    let foamCol = foamShade(n, washFoam, sunShadowN(in.world, n) * cloudShade(in.world.xz, in.world.y), skyIrr(n));
+    col = foamOptical(col, foamCol, washFoam * 0.85, 0.08 + washFoam * 0.12, 1.0);
   }
   // ?fdebug=cov coverage overlay on terrain: onshore swash band (amber) + active 3D FLIP patch box (magenta)
   if (SH.pad > 3.5) {
@@ -2570,12 +2580,29 @@ fn waterColumn(sceneCol: vec3<f32>, metres: f32, sunLit: f32, bedK: f32, lit: Wa
 // Bubbles take the sun on the lit side and the sky in shadow. Thin cover stays in the sky.
 fn foamShade(N: vec3<f32>, cover: f32, sunLit: f32, hemi: vec3<f32>) -> vec3<f32> {
   let ndl = sat(dot(N, F.sunDir) * 0.62 + 0.38);
-  let alb = vec3<f32>(0.94, 0.95, 0.92);
+  // Warm grey bubble scatter — chalk 0.94 reads as soap foam under MagIC eyes.
+  let alb = vec3<f32>(0.78, 0.82, 0.80);
   let sky = hemi * 0.22;
   let sun = F.sunCol * ndl * mix(0.55, 1.08, sunLit);
   // Dupuy–Bruneton: bubble multiple-scatter wrap so foam is not a Lambert slab.
   let wrap = sat((-dot(N, F.sunDir)) * 0.35 + 0.12) * sat(cover);
   return alb * (sky + sun * mix(0.45, 1.0, sat(cover)) + F.sunCol * wrap * 0.28 * sunLit);
+}
+// Photoreal foam: optical-depth aeration — green water transmits under lace; not chalk paint.
+// Soft-sat dens so dense whitewater stays aerated water, not detergent white.
+fn foamOptical(base: vec3<f32>, foamCol: vec3<f32>, cover: f32, optPath: f32, sunLit: f32) -> vec3<f32> {
+  let dens = sat(cover);
+  let densSoft = dens * mix(0.72, 0.92, dens);
+  let path = max(optPath, 0.04);
+  let tau = densSoft * densSoft * (0.95 + 1.85 * path);
+  // Bubble extinction: red dies first; green-blue survives under thin lace.
+  let sigma = vec3<f32>(2.45, 1.42, 1.18);
+  let T = exp(-tau * sigma);
+  let ms = foamCol * (0.48 + 0.42 * sunLit) * vec3<f32>(0.88, 1.00, 0.96);
+  // Keep ≥12% of base through dense lace so crest stays tinted water.
+  let keep = mix(1.0, 0.12, densSoft);
+  let floorT = vec3<f32>(keep * 0.35);
+  return base * max(T, floorT) + ms * (1.0 - T) * densSoft;
 }
 // A crest a few decimetres thick. The same W_KD: red dies, green-blue comes through.
 fn crestGlow(V: vec3<f32>, amount: f32, sunLit: f32) -> vec3<f32> {
@@ -3119,7 +3146,8 @@ fn islandShoreWave(xz: vec2<f32>, coast: vec4<f32>) -> CoastWave {
   let mCn = mix(1.38, 2.62, shoal);
   let raised = max(0.5 + 0.5 * c1, 1e-4);
   let cn = pow(raised, mCn);
-  let eta = clamp(a1 * (1.68 * cn - 0.50) + a2 * c2 * 0.42, -0.38, 0.92);
+  // Same crash envelope as shore.openWaveAt (was 0.92 — Tier B undercut FLIP lips).
+  let eta = clamp(a1 * (1.68 * cn - 0.50) + a2 * c2 * 0.42, -0.70, 1.85);
 
   let seaN = coastNormal(xz);
   let dCn = mCn * pow(raised, mCn - 1.0) * (-0.5 * s1);
@@ -3304,7 +3332,8 @@ fn spectralSurf(xz: vec2<f32>, coast: vec4<f32>, depth: f32) -> vec3<f32> {
     let cell = seaCell(length(xz - F.camPos.xz));
     let fine = 1.0 - smoothstep(0.65, 2.1, cell);
     let meet = smoothstep(0.04, 0.62, fOwn) * sh.inside * has * fine;
-    let eta = clamp(sh.eta, ySurf - 0.28, ySurf + 0.28);
+    // Let the particle free surface raise the mesh lip (old ±0.28 m erased plunging crests).
+    let eta = clamp(sh.eta, ySurf - 0.40, ySurf + 0.95);
     ySurf = mix(ySurf, eta, meet);
     push = sh.vel * meet * 0.08;
     let pLen = length(push);
@@ -3477,6 +3506,27 @@ fn ssrHit(origin: vec3<f32>, R: vec3<f32>, rough: f32) -> vec4<f32> {
     }
   }
   return vec4<f32>(0.0);
+}
+
+// Reflection resolve shared by wet film / water / SSFR (sky → planar → SSR).
+fn reflectStack(world: vec3<f32>, R: vec3<f32>, rough: f32, foamGate: f32) -> vec3<f32> {
+  var reflCol = skyReflect(R);
+  if (F.reflOn > 0.5) {
+    var ruv = vec2<f32>(
+      sat(dot(R, F.right) * 0.5 + 0.5),
+      sat(0.5 - dot(R, F.upv) * 0.5)
+    );
+    ruv = clamp(ruv, vec2<f32>(0.004), vec2<f32>(0.996));
+    let rs = textureSampleLevel(reflTex, reflSamp, ruv, 0.0);
+    let reflConf = sat(rs.a) * (1.0 - foamGate * 0.7);
+    reflCol = mix(reflCol, rs.rgb / max(rs.a, 1e-3), reflConf * 0.55);
+    let ssr = ssrHit(world, R, rough);
+    reflCol = mix(reflCol, ssr.rgb, ssr.a * (1.0 - foamGate * 0.65));
+  } else {
+    let ssr = ssrHit(world, R, rough);
+    reflCol = mix(reflCol, ssr.rgb, ssr.a * (1.0 - foamGate * 0.65));
+  }
+  return reflCol;
 }
 
 @fragment fn fsBoltVol(in: SkyV) -> @location(0) vec4<f32> {
@@ -4135,9 +4185,14 @@ fn bloomAdd(px: vec2<i32>, center: vec3<f32>) -> vec3<f32> {
   var lit = sceneCol;
   if (dep < 0.9995) {
     lit = silhouetteAA(px, sceneCol);
-    let gi = giGather(px, dep);
-    lit = lit * mix(1.0, gi.a, 0.45) + gi.rgb * 0.14;
-    lit *= mix(1.0, ssShadow(px, dep), 0.34);
+    // Pace ≥3: skip GTAO/SSGI; ≥2: skip contact-shadow marches. Healthy pace = full.
+    if (F.dynPace < 2.5) {
+      let gi = giGather(px, dep);
+      lit = lit * mix(1.0, gi.a, 0.45) + gi.rgb * 0.14;
+    }
+    if (F.dynPace < 1.5) {
+      lit *= mix(1.0, ssShadow(px, dep), 0.34);
+    }
   }
   var linear = airOver(lit, in.clip.xy) + bloomAdd(px, sceneCol);
   linear = taaResolve(px, linear, dep);
@@ -4412,19 +4467,19 @@ fn hidden(clip: vec4<f32>) -> bool {
   // Photorealism P0-C: thin sheet over sand eases Fresnel toward wet-sand F0 so shore optics
   // meet terrain wet film (P0-B) without a hard water/sand cut. FFT η / FLIP solvers untouched.
   var fresShore = fres;
+  var bedPath = 0.12;
   if (dep < 0.99999) {
     let bedY = worldAt(in.clip.xy, dep).y;
     let thinSand = smoothstep(0.32, 0.05, in.world.y - bedY) * smoothstep(-0.1, 0.08, bedY);
     fresShore = mix(fres, 0.02 + (fres - 0.02) * 0.38, thinSand * 0.7);
+    bedPath = max(in.world.y - bedY, 0.04);
   }
   let fresK = fresShore * reflK * (1.0 - foam * 0.62) * film;
   var col = mix(base, reflCol, fresK);
-  // Open-sea whitecaps keep their cover. Shore lace stays translucent until
-  // the crest is actually full of bubbles, so a partial cover is not a paint.
+  // Optical-depth foam (not chalk albedo lerp). Shore lace stays translucent until dense.
   let shoreK = smoothstep(0.12, 0.55, shoreFoam);
-  let laceMix = foam * smoothstep(0.04, 0.78, foam);
-  let foamMix = mix(foam * 0.86, laceMix, shoreK);
-  col = mix(col, foamCol, foamMix);
+  let laceCover = mix(foam * 0.86, foam * smoothstep(0.04, 0.78, foam), shoreK);
+  col = foamOptical(col, foamCol, laceCover, bedPath * 0.55 + foam * 0.22, sunLit);
 
   // Cox–Munk sun glitter (tight sparkle + wind sheen in one PDF; FFT sheet).
   let foamK = 1.0 - foam * 0.88;
@@ -4678,6 +4733,8 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   // Dense fine kernels accumulate less thickness per splat — lean on path length so the sheet
   // still reads as absorbing water rather than clear glass beads.
   let optPath = max(thick * 0.92, aboveBed * 0.62 * overSea);
+  // Thin swash on dry/intertidal sand → wet dielectric film, not clear glass beads.
+  let thinSwash = smoothstep(0.42, 0.08, thick) * smoothstep(-0.08, 0.14, bedY) * smoothstep(0.55, 0.08, aboveBed);
   var base = wb.deep;
   if (dep < 0.99999) {
     let bend = N.xz * clamp(optPath, 0.02, 1.6) * 6.5 * F.mat.z;
@@ -4699,6 +4756,13 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
     }
     let onSandK = smoothstep(-0.06, 0.16, bedY);
     base = waterColumn(sceneCol, max(optPath, 0.02), sunLit, onSandK, wb);
+    if (thinSwash > 0.08) {
+      // Pore-dark wet sand under a film; keep a thin absorbing path so crash body stays volume.
+      let wetAlb = sceneCol * vec3<f32>(0.72, 0.70, 0.66);
+      let filmPath = max(optPath, aboveBed * 0.85 + 0.04);
+      let wetCol = waterColumn(wetAlb, filmPath, sunLit, 1.0, wb);
+      base = mix(base, wetCol, thinSwash * 0.82);
+    }
   } else {
     base = waterColumn(wb.deep * 0.15, max(optPath, 1.2), sunLit, 0.0, wb);
   }
@@ -4709,31 +4773,20 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   let sssAmt = (thinWall * 0.82 + steepFace * 0.68) * elevated * (1.0 - foam * 0.72);
   base += crestGlow(V, sssAmt, sunLit);
 
-  // Schlick Fresnel + sky & planar reflection
+  // Schlick Fresnel + sky / planar / SSR (wet-sand F0 on thin swash).
   let reflK = sat(F.mat.y);
   let rough = clamp(0.018 + sat(F.mat.x) * 0.045 + foam * 0.18 + spd * 0.025, 0.016, 0.28);
   let fres = waterFresnel(ndv, rough);
   // WPR-07: same thin-sand Fresnel ease as the FFT sheet (P0-C) so FLIP/terrain meet.
   let sandSheetF = smoothstep(-0.06, 0.16, bedY) * smoothstep(0.62, 0.1, thick);
   let thinSand = smoothstep(0.32, 0.05, aboveBed) * smoothstep(-0.1, 0.08, bedY);
-  let fresShore = mix(fres, 0.02 + (fres - 0.02) * 0.38, thinSand * 0.7);
-  let fresUse = fresShore * mix(1.0, 0.68, sandSheetF);
+  let fresShore = mix(fres, 0.02 + (fres - 0.02) * 0.38, max(thinSand, thinSwash) * 0.78);
+  // Thin swash tip: kill glass-bead Fresnel harder so FLIP meets wet sand, not chrome.
+  let fresUse = fresShore * mix(1.0, 0.62, sandSheetF) * mix(1.0, 0.32, thinSwash);
   var Rdir = reflect(-V, N);
   Rdir.y = abs(Rdir.y) * 0.35 + max(Rdir.y, 0.0) * 0.65;
   Rdir = normalize(Rdir);
-  var reflCol = skyReflect(Rdir);
-  if (F.reflOn > 0.5) {
-    var ruv = uv;
-    ruv.y -= clamp(N.x * 0.08, -0.10, 0.10) * reflK;
-    ruv.x += clamp(N.z * 0.05, -0.06, 0.06) * reflK;
-    ruv = clamp(ruv, vec2<f32>(0.004), vec2<f32>(0.996));
-    let rs = textureSampleLevel(reflTex, reflSamp, ruv, 0.0);
-    // Confidence-weighted planar blend (WPR research: miss → sky, not a hard cut).
-    let reflConf = sat(rs.a) * (1.0 - foam * 0.7) * reflK * mix(1.0, 0.55, sandSheetF);
-    reflCol = mix(reflCol, rs.rgb / max(rs.a, 1e-3), reflConf * 0.65);
-    let ssr = ssrHit(W, Rdir, rough);
-    reflCol = mix(reflCol, ssr.rgb, ssr.a * (1.0 - foam * 0.7) * reflK);
-  }
+  let reflCol = reflectStack(W, Rdir, rough, foam) * reflK * mix(1.0, 0.7, sandSheetF);
 
   // Billowing 3D bubble micro-relief on aerated crashing whitewater
   let fRel = vec2<f32>(
@@ -4743,10 +4796,10 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   let foamN = normalize(N + vec3<f32>(fRel.x, 0.0, fRel.y));
   let foamCol = foamShade(foamN, foam, sunLit, wb.hemi);
 
-  var col = mix(base, reflCol, fresUse * reflK * (1.0 - foam * 0.78));
+  var col = mix(base, reflCol, fresUse * (1.0 - foam * 0.55));
   let onSand = smoothstep(-0.05, 0.16, bedY);
-  let foamMix = mix(foam * 0.92, foam * smoothstep(0.08, 0.72, foam), onSand);
-  col = mix(col, foamCol, foamMix);
+  let laceCover = mix(foam * 0.92, foam * smoothstep(0.08, 0.72, foam), onSand);
+  col = foamOptical(col, foamCol, laceCover, max(optPath, 0.06), sunLit);
 
   // WPR-07 / Cox–Munk: same glitter PDF as the FFT sheet (wind-anisotropic Beckmann).
   let glRough = clamp(rough * 0.85 + spd * 0.02, 0.016, 0.12);

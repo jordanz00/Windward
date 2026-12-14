@@ -397,11 +397,17 @@ function createSpectralOcean(device, oceanMod, oceanLayout, pipes) {
     return { size: sp.size, chop: sp.chop, ub, dispView, gradView, bg };
   });
   const u = new Float32Array(4);
-  function encode(enc, time, ampScale, chopScale, tsWrites) {
+  function encode(enc, time, ampScale, chopScale, tsWrites, efficiency) {
     const amp = Math.max(0.15, ampScale || 1.0);
     const ch = chopScale != null ? chopScale : 1.0;
+    const pace = (efficiency && efficiency.pace) | 0;
+    const frame = (efficiency && efficiency.frame) | 0;
+    // Cascade index 2 = 4.5 m chop. Under dyn pace ≥2, alternate that cascade;
+    // 180 m / 28 m stay every frame so the open sea does not go glassy.
+    const skipShort = pace >= 2 && (frame & 1) === 1;
     const p = enc.beginComputePass(tsWrites ? { timestampWrites: tsWrites } : undefined);
     for (let i = 0; i < cascades.length; i++) {
+      if (skipShort && i === 2) continue;
       const c = cascades[i];
       u[0] = time;
       u[1] = c.size;

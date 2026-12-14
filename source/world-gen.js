@@ -928,14 +928,17 @@ function windShelter(h, upNear, upFar) {
 // Power taper keeps the bole fat longer, then narrows into the crown (not a linear cone).
 function addLimb(m, pts, r0, r1, sides, col, sway0, sway1, flare) {
   tube(m, pts, sides, true, (t, ang, len) => {
-    const taperT = Math.pow(t, 0.78);
+    // Organic bole: power taper + oval + spiral flute + irregular bark ridges (not a lathe).
+    const taperT = Math.pow(t, 0.72);
     const base = r0 + (r1 - r0) * taperT;
-    const oval = 1 + 0.14 * Math.cos(ang) + 0.11 * Math.sin(ang * 3 + t * 8);
-    const ridge = 1 + 0.07 * Math.sin(ang * 5 + t * 14) + 0.045 * Math.sin(ang * 2 - t * 6.5);
+    const oval = 1 + 0.18 * Math.cos(ang) + 0.13 * Math.sin(ang * 3 + t * 7.4)
+      + 0.06 * Math.sin(ang * 2.2 - t * 4.1);
+    const ridge = 1 + 0.09 * Math.sin(ang * 5 + t * 14) + 0.055 * Math.sin(ang * 2 - t * 6.5)
+      + 0.03 * Math.sin(ang * 7.1 + t * 3.3);
     const flareAmt = flare
-      ? flare * Math.pow(1 - t, flare > 1.5 ? 2 : 5) * (0.5 + Math.max(0, Math.cos(ang * (flare > 1.5 ? 4 : 3))))
+      ? flare * Math.pow(1 - t, flare > 1.5 ? 1.85 : 4.6) * (0.5 + Math.max(0, Math.cos(ang * (flare > 1.5 ? 4 : 3))))
       : 0;
-    const shade = 0.86 + 0.16 * Math.sin(ang * 3.1 + t * 9.2) * (0.55 + 0.45 * (1 - t));
+    const shade = 0.84 + 0.18 * Math.sin(ang * 3.1 + t * 9.2) * (0.55 + 0.45 * (1 - t));
     return [
       base * oval * ridge + base * flareAmt,
       col[0] * shade, col[1] * shade, col[2] * shade,
@@ -960,11 +963,15 @@ function addCrownShell(m, cx, cy, cz, size, flat, yaw, petals, contrast, col, sw
     const row = [];
     for (let k = 0; k <= sides; k++) {
       const a = k / sides * 6.2831853;
-      const petal = 1 - contrast + contrast * Math.pow(0.5 + 0.5 * Math.cos(a * petals + yaw), 1.4);
-      const asym = 0.84 + 0.18 * Math.cos(a + yaw * 1.37 + salt);
-      const grit = 0.9 + 0.12 * Math.sin(a * (3 + (salt % 3)) + t * 3.1 + salt);
+      const petal = 1 - contrast + contrast * Math.pow(0.5 + 0.5 * Math.cos(a * petals + yaw), 1.35);
+      // Lived-in crown outline: wind-biased asym + fine grit so pads are not stamped lobes.
+      const asym = 0.78 + 0.22 * Math.cos(a + yaw * 1.37 + salt)
+        + 0.08 * Math.sin(a * 2.15 - yaw * 0.6 + salt * 0.31);
+      const grit = 0.86 + 0.16 * Math.sin(a * (3 + (salt % 3)) + t * 3.1 + salt)
+        + 0.05 * Math.sin(a * 5.3 + t * 5.7 + salt);
       const rad = Math.max(0.01, size * shoulder * tuck * petal * asym * grit);
-      const hang = Math.sin(a + yaw) * size * flat * 0.16 * (1 - t);
+      const hang = Math.sin(a + yaw) * size * flat * 0.22 * (1 - t)
+        + Math.cos(a * 2 + salt) * size * flat * 0.05 * t;
       const px = cx + Math.cos(a) * rad;
       const py = cy + yk * size * flat + hang;
       const pz = cz + Math.sin(a) * rad;
@@ -1001,12 +1008,15 @@ function makeTree(seed, lod) {
   let th = (form === 1 ? 0.68 + rnd() * 0.16 : form === 5 ? 0.4 + rnd() * 0.1 : form === 2 ? 0.33 + rnd() * 0.09 : 0.37 + rnd() * 0.12) * ageH;
   if (cult === 1) th *= 0.9;
   if (cult === 3 && form !== 1) th *= 1.06;
-  const leanAmp = form === 5 ? 0.34 : form === 4 ? 0.28 : age === 2 ? 0.16 : 0.1;
-  const lean = (rnd() - 0.5) * leanAmp * (cult === 2 ? 1.35 : 1) * (age === 0 ? 0.55 : 1);
-  const bow = (rnd() - 0.5) * (form === 4 ? 0.18 : 0.06) * (cult === 0 ? 0.6 : 1.2);
-  // Second trunk kink — veterans and coastal lean cultivars read as lived-in, not extruded.
-  const kink = (cult === 2 || age === 2 ? 0.045 : 0.018) * (rnd() - 0.5);
-  const kinkT = 0.35 + cult * 0.12 + rnd() * 0.15;
+  // Stronger lived-in lean/bow — MagIC eyes reject extruded poles.
+  const leanAmp = form === 5 ? 0.42 : form === 4 ? 0.36 : age === 2 ? 0.24 : 0.16;
+  const lean = (rnd() - 0.5) * leanAmp * (cult === 2 ? 1.45 : 1) * (age === 0 ? 0.65 : 1);
+  const bow = (rnd() - 0.5) * (form === 4 ? 0.26 : form === 5 ? 0.2 : 0.12) * (cult === 0 ? 0.7 : 1.35);
+  // Dual kink — veterans and coastal lean cultivars read as grown wood, not extruded.
+  const kink = (cult === 2 || age === 2 ? 0.07 : 0.032) * (rnd() - 0.5);
+  const kink2 = (0.02 + rnd() * 0.035) * (rnd() - 0.5) * (age === 0 ? 0.4 : 1);
+  const kinkT = 0.28 + cult * 0.12 + rnd() * 0.2;
+  const kinkT2 = 0.55 + rnd() * 0.25;
   let r0 = form === 5 ? 0.014 + rnd() * 0.005 : form === 1 ? 0.04 + rnd() * 0.008 : 0.028 + rnd() * 0.008;
   r0 *= age === 0 ? 0.72 : age === 2 ? 1.18 : 1;
   // Weathered bole: cooler/darker near the foot, warmer mid-bark (lichen lives in the shader).
@@ -1018,10 +1028,14 @@ function makeTree(seed, lod) {
   const tipRatio = (form === 1 ? 0.38 : form === 5 ? 0.42 : form === 2 ? 0.48 : 0.4) * (age === 0 ? 1.05 : 0.95);
   const at = (t, L) => {
     const kn = kink * Math.sin(Math.max(0, (t - kinkT) * 6.2832));
+    const kn2 = kink2 * Math.sin(Math.max(0, (t - kinkT2) * 5.1));
+    // Compound S-curve so the bole wanders in plan, not a quadratic lean only.
+    const s1 = Math.sin(t * 3.15 + form);
+    const s2 = Math.sin(t * 5.4 + cult);
     return [
-      (L || lean) * t * t + bow * Math.sin(t * 3.1 + t * 8) + kn,
+      (L || lean) * t * t + bow * s1 + kn + kn2 * 0.85 + bow * 0.35 * s2 * t,
       th * t,
-      bow * Math.sin(t * 2.2 + form) + kn * 0.6
+      bow * Math.sin(t * 2.2 + form) * 1.15 + kn * 0.7 + kn2 * 0.55 + lean * 0.12 * s1
     ];
   };
   const rings = [12, 5, 2][lod];
@@ -1038,10 +1052,10 @@ function makeTree(seed, lod) {
   // Mid-bole secondary limbs — readable forks below the crown (skip far LOD).
   // Cultivar 0 = high first fork; cultivar 3 = low heavy limbs.
   if (lod < 2 && form !== 2) {
-    const nSec = (form === 1 ? 3 : form === 5 ? 1 : 2)
-      + (age === 2 ? 2 : age === 0 ? 0 : 1)
-      + (cult === 3 ? 1 : 0)
-      + ((rnd() * 2) | 0);
+    const nSec = (form === 1 ? 4 : form === 5 ? 2 : 3)
+      + (age === 2 ? 2 : age === 0 ? 1 : 1)
+      + (cult === 3 ? 2 : 0)
+      + ((rnd() * 3) | 0);
     for (let s = 0; s < nSec; s++) {
       const t0 = (cult === 3 ? 0.22 : cult === 0 ? 0.48 : 0.32) + rnd() * 0.32;
       const a = s * 2.399 + rnd() * 1.1 + cult * 0.4;
@@ -1239,9 +1253,9 @@ function makeTree(seed, lod) {
     // detail: the coarser mesh keeps the skyline and every fourth spray, leaves bigger.
     // Open habits (frangipani / pandanus) thin sprays; emergents keep denser pads.
     const lr = seeded(sd * 53 + i * 131 + 7);
-    const densK = form === 4 ? 0.9 : form === 5 ? 0.95 : form === 1 ? 1.2 : 1.4;
-    // Hostile image RETURN: crowns must read mass at first glance, not stamp pads.
-    const nSpray = Math.max(28, Math.min(72, Math.round(1800 * size * size * densK)));
+    const densK = form === 4 ? 1.05 : form === 5 ? 1.1 : form === 1 ? 1.35 : 1.55;
+    // Crowns must read organic mass — denser leaf sprays, still capped for LOD cost.
+    const nSpray = Math.max(34, Math.min(88, Math.round(2100 * size * size * densK)));
     const big = lod ? 2.05 : 1;
     const leafW = form === 2 ? 0.36 : form === 4 ? 0.22 : form === 5 ? 0.2 : 0.28;
     const leafLenK = form === 2 ? 1.15 : form === 1 ? 0.9 : form === 5 ? 0.82 : 1;
@@ -1290,7 +1304,7 @@ function makeTree(seed, lod) {
     // Leaves that actually cut the sky: longer, dripping, on the shoulder of each pad.
     // Level 1 keeps every other one so the outline does not round off as you step back.
     const rim = seeded(sd * 91 + i * 17 + 3);
-    const nRim = form === 4 ? 9 : 14;
+    const nRim = form === 4 ? 12 : form === 5 ? 13 : 18;
     for (let u = 0; u < nRim; u++) {
       const a0 = rim(), a1 = rim(), a2 = rim();
       // Keep every rim leaf on mid LOD so the crown outline does not round off mid-dissolve.

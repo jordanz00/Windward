@@ -66,6 +66,8 @@ fn faceFlux(q: vec4<f32>, bed: f32, r: vec4<f32>, rb: f32, n: vec2<f32>) -> vec4
 }
 
 fn incident(xz: vec2<f32>, b: vec4<f32>, t: f32, gain: f32) -> vec4<f32> {
+  // Phase-lock to shore.openWaveAt / islandShoreWave (C∞ cnoidal). Old Stokes-ish
+  // incident fought the FLIP driver and smeared the bore under the "locked crest" claim.
   let cs = cos(C.heading);
   let sn = sin(C.heading);
   let rp = vec2<f32>(xz.x * cs - xz.y * sn, xz.x * sn + xz.y * cs);
@@ -73,18 +75,43 @@ fn incident(xz: vec2<f32>, b: vec4<f32>, t: f32, gain: f32) -> vec4<f32> {
   let chop = oceanTapArr(fftOcean, 2, rp / 28.0).y;
   let exposure = length(b.zw);
   let normal = b.zw / max(exposure, 0.01);
-  let group = 0.72 + 0.24 * sin(dot(xz, vec2<f32>(0.065, -0.07)) + t * 0.33);
-  let phase = 0.34 * C.frequency * b.y + t * 1.65 * C.speed
-    + 0.62 * sin(dot(xz, vec2<f32>(0.040, 0.061))) + swell * 0.48;
-  let crest = cos(phase);
-  let wave = (crest + 0.19 * cos(2.0 * phase) + 0.26 * cos(phase * 0.73 + 1.0))
-    * C.amp * exposure * group * 0.72;
-  let edge = smoothstep(25.0, 37.0, b.y);
-  let eta = mix(wave + swell * 0.28, swell * 0.67 + chop * 0.32, edge);
-  let h = max(0.0, eta * gain - b.x);
-  let local = max(-b.x, 0.28);
-  // Incoming long-wave characteristic; crest pushes shoreward, trough pulls seaward.
-  let un = -eta * gain * sqrt(CG / local);
+  let sDist = b.y;
+  let bed = b.x;
+  let amp = max(C.amp, 0.25) * clamp(exposure, 0.55, 1.05);
+  let spd = max(C.speed, 0.4);
+  let frq = clamp(C.frequency, 0.5, 1.8);
+  let D = clamp(-bed, 0.35, 6.0);
+  let alongMod = 0.42 * sin(xz.x * 0.041 - xz.y * 0.033)
+    + 0.28 * sin(xz.x * 0.073 + xz.y * 0.058 + 1.1)
+    + 0.16 * sin(xz.x * 0.118 - xz.y * 0.092 + 2.4);
+  let alongMod2 = -0.22 * sin(xz.x * 0.056 + xz.y * 0.047)
+    + 0.18 * cos(xz.x * 0.089 - xz.y * 0.071);
+  let k1 = 0.44 * frq;
+  let w1 = sqrt(CG * k1 * tanh(min(k1 * max(D, 1.3), 6.0))) * spd;
+  let grp = 0.78 + 0.24 * sin(0.065 * sDist + 0.16 * t + alongMod * 0.6);
+  let a1 = 0.64 * amp * grp;
+  let ph1 = k1 * sDist + alongMod + w1 * t;
+  let k2 = 0.66 * frq;
+  let w2 = sqrt(CG * k2 * tanh(min(k2 * max(D, 1.0), 6.0))) * spd;
+  let a2 = 0.18 * amp;
+  let ph2 = k2 * sDist + alongMod2 + w2 * t + 1.4;
+  let shoal = smoothstep(18.0, 4.5, sDist) * smoothstep(-0.2, 2.2, sDist);
+  let c1 = cos(ph1);
+  let c2 = cos(ph2);
+  let mCn = mix(1.38, 2.62, shoal);
+  let raised = max(0.5 + 0.5 * c1, 1e-4);
+  let cn = pow(raised, mCn);
+  let etaSwell = a1 * (1.68 * cn - 0.50) + a2 * c2 * 0.42;
+  let edge = smoothstep(25.0, 37.0, sDist);
+  let etaNear = etaSwell + swell * 0.24;
+  let ySpec = (swell + chop * 0.52) * clamp(mix(0.32, 1.12, clamp(C.amp, 0.0, 1.0)), 0.32, 1.12);
+  let eta = clamp(mix(ySpec, ySpec * 0.28 + etaNear * 0.94, (1.0 - edge) * 0.88 + 0.12), -0.70, 1.85) * gain;
+  let h = max(0.0, eta - bed);
+  let local = max(-bed, 0.28);
+  // Characteristic inflow from ∂η/∂t-style orbital (crest → shoreward).
+  let dCn = mCn * pow(raised, mCn - 1.0) * (-0.5 * sin(ph1));
+  let dEtaDt = -(a1 * 1.68 * dCn * w1 + a2 * w2 * c2 * 0.42) * gain;
+  let un = mix(-eta * sqrt(CG / local), dEtaDt / max(sqrt(CG / local), 0.35), 0.55);
   return vec4<f32>(h, normal * un * h, 0.0);
 }
 
@@ -251,7 +278,12 @@ async function createCoastFluid(device, world, oceanView) {
     // Two substeps at most 25 ms each; for h <= 6.0 and |v| <= 6 m/s,
     // the 2D sum CFL stays below 0.5. The frame loop already caps wall dt.
     // Keep the full island grid; only pace spray (not cell size) for M1 FPS.
-    f[5] = Math.min(dt, 0.05) * 0.5; f[6] = time;
+    // Under dyn pace ≥2 with small dt: one physics substep + dt=0 identity copy
+    // so state[0] stays the consumer buffer without a second flux solve.
+    const capped = Math.min(dt, 0.05);
+    const pace = (controls && controls.pace) | 0;
+    const oneStep = pace >= 2 && capped <= 0.02 && tick !== 0;
+    f[5] = oneStep ? capped : capped * 0.5; f[6] = time;
     f[7] = Math.min(1.8, Math.max(0, controls.amp));
     f[8] = controls.heading; f[9] = controls.wind;
     f[10] = Math.max(0.4, controls.speed); f[11] = Math.min(1.8, Math.max(0.5, controls.frequency));
@@ -263,7 +295,13 @@ async function createCoastFluid(device, world, oceanView) {
     // Two substeps leave the latest field in state[0] (coastFluid.state / spray src).
     // Tick 0 primes the incident train on both passes (same uniforms.tick).
     pass.setBindGroup(0, groups[0]); pass.dispatchWorkgroups(tileCount);
-    pass.setBindGroup(0, groups[1]); pass.dispatchWorkgroups(tileCount);
+    if (oneStep) {
+      f[5] = 0;
+      device.queue.writeBuffer(uniforms, 0, raw);
+      pass.setBindGroup(0, groups[1]); pass.dispatchWorkgroups(tileCount);
+    } else {
+      pass.setBindGroup(0, groups[1]); pass.dispatchWorkgroups(tileCount);
+    }
     // Spray every other tick — mist persists visually; halves emitter compute on Metal.
     if (tick !== 0 && (tick & 1) === 1) {
       pass.setPipeline(stepSpray);

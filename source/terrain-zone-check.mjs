@@ -166,14 +166,14 @@ function legacyDune(x, z) {
   assert(rms > 0.012 && peak < 0.13, `east beach height changed without a step (rms ${rms.toFixed(4)} m, peak ${peak.toFixed(4)} m)`);
 }
 
-// Keep in sync with treeSeeds in app.js — exactly 30 prototypes (5 per habit), cult ~7/7/8/8.
+// Keep in sync with treeSeeds in app.js — 36 prototypes (6 per habit).
 const SEEDS = [
-  72, 18, 42, 60, 48,
-  7, 31, 37, 55, 25,
-  14, 20, 50, 68, 2,
-  33, 45, 57, 9, 63,
-  40, 70, 16, 28, 52,
-  59, 11, 35, 41, 65
+  72, 18, 42, 60, 48, 6,
+  7, 31, 37, 55, 25, 13,
+  14, 20, 50, 68, 2, 26,
+  33, 45, 57, 9, 63, 39,
+  40, 70, 16, 28, 52, 4,
+  59, 11, 35, 41, 65, 23
 ];
 
 function legacyForms(h, slope, inland, moist, fm) {
@@ -291,9 +291,9 @@ function beachFrac(forms) {
     nnN++;
     if (planted[i].form === planted[best].form) nnNew++;
     if (planted[i].legacyForm === planted[best].legacyForm) nnOld++;
-    // Align hotspot metric with picker threshold (0.34), not a looser 0.5.
-    const frac = zone.localFormFrac(planted[i].x, planted[i].z, planted[i].form, 484, pickState);
-    if (frac > 0.34) hotLocal++;
+    // Align hotspot metric with picker threshold (0.42 / 18 m), not a looser 0.5.
+    const frac = zone.localFormFrac(planted[i].x, planted[i].z, planted[i].form, 324, pickState);
+    if (frac > 0.42) hotLocal++;
   }
   nnNew /= nnN;
   nnOld /= nnN;

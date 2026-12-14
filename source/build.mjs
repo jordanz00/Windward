@@ -307,6 +307,7 @@ export function buildPage({ dev = false, skipCompression = false } = {}) {
 </head>
 <body>
 <canvas id="c"></canvas>
+<div id="bootcover" aria-hidden="true"></div>
 <div id="scrim"></div>
 <div id="panel">
 <p class="kicker">WebGPU</p>
@@ -344,7 +345,7 @@ export function buildPage({ dev = false, skipCompression = false } = {}) {
 <b>Menu</b><span>Esc releases the mouse, then opens this card.</span>
 </div>
 </details>
-<p class="fine">Chrome or Edge (WebGPU required — no CPU-only 3D path). Weak PC/phone: choose <b>Lite</b> or open with <code>?q=lite</code>. On a phone, drag left to move and right to look. MIT.</p>
+<p class="fine">Chrome or Edge + WebGPU (Metal on Mac). RIT/friends: <code>?rit</code> · Places <b>1–8</b> · <code>?perf</code> for fps/GPU. Weak GPU: <b>Lite</b> / <code>?q=lite</code>. Not Safari. MIT.</p>
 </div>
 <nav id="places" aria-label="Places"></nav>
 <div id="chrome">
