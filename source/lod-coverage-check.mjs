@@ -8,6 +8,10 @@ assert.ok(shader.includes('if (coarse) { mask = 15u ^ mask; }'), '4× coverage c
 assert.ok(shader.includes('if (coarse == fine) { discard; }'), '1× coverage complements the same decision');
 assert.match(shader, /let fine = share >= lodBayer\(vec2<u32>\(in\.clip\.xy\)\);/);
 assert.match(shader, /mask = mask & sampleSet\(min\(nCov, 4u\)\)/, 'the leaf edge still masks coverage separately');
+// Smooth geom / grass / FLIP ownership handoffs (anti-pop contracts).
+assert.match(shader, /smoothstep\(fadeEnd \* 0\.42, fadeEnd, gd\)/);
+assert.match(shader, /let geomFar = mix\(1600\.0, 3600\.0, elevK\)/);
+assert.match(shader, /smoothstep\(lv - 2\.0, lv - 18\.0, v\)/);
 
 const sampleSet = [0, 1, 9, 11, 15];
 const count = (mask) => [1, 2, 4, 8].filter((bit) => mask & bit).length;

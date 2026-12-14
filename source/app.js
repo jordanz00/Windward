@@ -216,8 +216,8 @@ function seaK(n) {
   }
   return k;
 }
-// Split every nearshore ring so an edge inside 120 m is at most 0.12 m.
-// Rings past that stay on the original disk, so offshore waves keep their grid.
+// Continuous nearshore packing: face length eases from 0.12 m at the crash zone
+// out to ~0.30 m by 130 m, then the stock radial disk. No hard 50/120 m cliff.
 function seaMesh(n) {
   const k = seaK(n), ek = Math.exp(k);
   const tOf = (r) => Math.log(1 + (r / 8000) * (ek - 1)) / k * 0.72;
@@ -226,9 +226,11 @@ function seaMesh(n) {
   for (let j = 0; j < n; j++) {
     const t1 = j / (n - 1);
     const r1 = rad(Math.min(t1, 0.72));
-    if (j > 0 && r1 < 120) {
+    if (j > 0 && r1 < 140) {
       const r0 = rad((j - 1) / (n - 1));
-      const parts = Math.max(1, Math.ceil((r1 - r0) / 0.12));
+      const u = Math.min(1, Math.max(0, (r1 - 35) / 95));
+      const edge = 0.12 + 0.18 * u * u * (3 - 2 * u);
+      const parts = Math.max(1, Math.ceil((r1 - r0) / edge));
       for (let s = 1; s < parts; s++) ts.push(tOf(r0 + (r1 - r0) * s / parts));
     }
     ts.push(t1);
@@ -1716,8 +1718,8 @@ async function main() {
     const VS = GPUShaderStage.VERTEX, FS = GPUShaderStage.FRAGMENT;
     // One letter a binding; the letters are listed in gpu.js.
     const ubLayout = layoutOf(device, VS | FS, 'u');
-    // Trailing `r` is the Hipparcos star catalog (storage); `a` is the 3-cascade spectral FFT ocean array.
-    const geoLayout = layoutOf(device, VS | FS, 'uttdcuttasdfra');
+    // Trailing `r` Hipparcos; `a` FFT ocean; then coast flow / topo / CoastGrid uniforms.
+    const geoLayout = layoutOf(device, VS | FS, 'uttdcuttasdfrarru');
     const simLayout = layoutOf(device, FS, 'tu');
     const zLetter = MS > 1 ? 'm' : 'd';
     const waterLayout = layoutOf(device, VS | FS, 't' + zLetter + 'fs-ttf------t');
@@ -2002,21 +2004,21 @@ async function main() {
     let shoreObstacles = []; // filled while planting coastal rocks; SWE bed stamps
     const pick = (ids, x, z) => ids[Math.abs(Math.floor(x * 7.3 + z * 3.1)) % ids.length];
     const protoSet = (seeds, make, radius) => seeds.map((sd) => scatter.proto([make(sd)], radius));
-    const rockIds = [4, 11, 17, 23, 29, 37, 41, 52, 59, 68, 77, 88].map((sd) => scatter.proto([makeRock(sd, 0), makeRock(sd, 1)], 1.3, [70]));
+    const rockIds = [4, 11, 17, 23, 29, 37, 41, 52, 59, 68, 77, 88].map((sd) => scatter.proto([makeRock(sd, 0), makeRock(sd, 1)], 1.3, [95]));
     // Close palms keep every leaflet; coarser crowns carry the silhouette far past the beach.
     // Softer LOD handoffs — abrupt mid/far crown swaps read as tree-top flicker.
     // Slightly longer near/mid cuts: continuous screen-space fade owns the handoff.
     // Push mid cuts farther so mid/near dolly keeps fine crowns (hostile collapseSuspect at fwd85→70).
-    const palmIds = [3, 8, 21, 34, 47, 55].map((sd) => scatter.proto([makePalm(sd, 0), makePalm(sd, 1), makePalm(sd, 2)], 10.5, [170, 340], [120, 280]));
+    const palmIds = [3, 8, 21, 34, 47, 55].map((sd) => scatter.proto([makePalm(sd, 0), makePalm(sd, 1), makePalm(sd, 2)], 10.5, [195, 390], [140, 310]));
     // A palm leans the way the ground falls, toward the open light over the water.
     const leanYaw = (x, z) => {
       const gx = fieldSample(world, x + 3, z) - fieldSample(world, x - 3, z), gz = fieldSample(world, x, z + 3) - fieldSample(world, x, z - 3);
       return Math.atan2(-gz, -gx) + (rnd() - 0.5) * 1.4;
     };
     const shrubIds = protoSet([5, 9, 14, 22, 27], makeShrub, 1.2);
-    const canopyIds = [6, 13, 18, 25].map((sd) => scatter.proto([makeCanopy(sd, 0), makeCanopy(sd, 1)], 2.4, [55]));
+    const canopyIds = [6, 13, 18, 25].map((sd) => scatter.proto([makeCanopy(sd, 0), makeCanopy(sd, 1)], 2.4, [72]));
     const fernIds = protoSet([7, 12, 19, 24, 30, 33], makeFern, 1.6);
-    const broadIds = [2, 15, 28, 36, 41].map((sd) => scatter.proto([makeBroad(sd, 0), makeBroad(sd, 1)], 2.8, [58]));
+    const broadIds = [2, 15, 28, 36, 41].map((sd) => scatter.proto([makeBroad(sd, 0), makeBroad(sd, 1)], 2.8, [78]));
     let palms = 0, broads = 0, shrubs = 0, rocks = 0, stacks = 0, ferns = 0, canopies = 0;
     const palmSites = [];
     const fernBudget = Math.max(72, (q.broad * 1.85) | 0);
@@ -2104,7 +2106,7 @@ async function main() {
       }
     }
     const blooms = [], perch = [];
-    const flowerIds = [0, 1, 2, 3, 4, 5, 6, 7].map((sd) => { const f = makeFlowerShrub(sd + 1, 0); return { id: scatter.proto([f.mesh, makeFlowerShrub(sd + 1, 1).mesh], 2.4, [55]), blooms: f.blooms }; });
+    const flowerIds = [0, 1, 2, 3, 4, 5, 6, 7].map((sd) => { const f = makeFlowerShrub(sd + 1, 0); return { id: scatter.proto([f.mesh, makeFlowerShrub(sd + 1, 1).mesh], 2.4, [72]), blooms: f.blooms }; });
     const plantFlower = (x, z) => {
       const h = fieldSample(world, x, z);
       if (h < 0.7 || h > 9 || fieldSlope(world, x, z) > 0.35) return false;
@@ -2144,8 +2146,8 @@ async function main() {
       // pandanus 5
       59, 11, 35, 41, 65
     ];
-    // Forest trees: longer mid cut so canopy LOD eases through the ordered dissolve.
-    const treeIds = treeSeeds.map((sd) => scatter.proto([makeTree(sd, 0), makeTree(sd, 1), makeTree(sd, 2)], 7.5, [120, 260], [70, 190]));
+    // Forest trees: longer mid/far cuts + wider dissolve band so crowns morph, not pop.
+    const treeIds = treeSeeds.map((sd) => scatter.proto([makeTree(sd, 0), makeTree(sd, 1), makeTree(sd, 2)], 7.5, [145, 310], [85, 220]));
     let trees = 0;
     const treeSites = [];
     const treeWindIx = [];
@@ -3154,6 +3156,15 @@ async function main() {
     const noiseView = sky.noise.createView();
     let skyFor = null, skyPace = 1, cloudOwn = false, cloudOwnBake = false;
     const ocean = createSpectralOcean(device, oceanMod, oceanLayout, oceanPipes);
+    const coastFluid = await createCoastFluid(device, world, ocean.arrView);
+    let coastEnabled = false;
+    const encodeCoast = (enc, t, dt, on) => {
+      coastEnabled = on;
+      coastFluid.encode(enc, t, dt, {
+        amp: wp.amp * env.sea, heading: wp.dir, wind: env.wind, speed: wp.spd, frequency: wp.frq
+      }, on);
+    };
+    window.__coastFluidStats = coastFluid.stats;
     mark('ocean');
     let savedFluid = '';
     try { savedFluid = localStorage.getItem('ww-fluid') || ''; } catch (e) {}
@@ -3172,7 +3183,7 @@ async function main() {
       shore || { x: -150, z: 6, fx: -1, fz: 0 },
       ocean.arrView,
       shoreObstacles,
-      { msaa: MS, swapFormat: format, geoLayout, fluidQuality: initFluidQ, fdebug: qFDebug }
+      { msaa: MS, swapFormat: format, geoLayout, fluidQuality: initFluidQ, fdebug: qFDebug, coastFluid }
     );
     window.__dumpFluid = () => shoreSim.dumpParticles([camX, camY, camZ]);
     window.__setFluidDebug = (m) => { shoreSim.setDebug(m); };
@@ -3276,7 +3287,8 @@ async function main() {
       swapDepthView = swapDepth.createView();
       bgAir = groupOf(device, airLayout, [sd, null, null, null, null, null, null, null, null, null, null, null, cv], 1);
       const geoGroup = (buf, rip) => groupOf(device, geoLayout,
-        [buf, hview, rip, shadowView, shadowSamp, shoreSim.ubuf, shoreSim.stateView, shoreSim.wetView, sky.view, skySamp, nearView, sky.shade, starBuf, ocean.arrView]);
+        [buf, hview, rip, shadowView, shadowSamp, shoreSim.ubuf, shoreSim.stateView, shoreSim.wetView, sky.view, skySamp, nearView, sky.shade, starBuf, ocean.arrView,
+          coastFluid.state, coastFluid.topo, coastFluid.uniforms]);
       bgGeoSet = [geoGroup(ubuf, ripViews[0]), geoGroup(ubuf, ripViews[1])];
       bgGeoR = geoGroup(rbuf, ripViews[0]);
       bgUB = groupOf(device, ubLayout, [ubuf]);
@@ -4071,8 +4083,9 @@ async function main() {
       while (dyaw > Math.PI) dyaw -= Math.PI * 2;
       while (dyaw < -Math.PI) dyaw += Math.PI * 2;
       const angMove = Math.abs(dyaw) + Math.abs(pitch - cullKey[4]);
-      const needCull = !cullReady || eyeMove > 0.45 || angMove > 0.012 || Math.abs(plantReach - cullKey[5]) > 0.5
-        || reflOn !== cullKey[6] || Math.hypot(nearCand[0] - cullKey[7], nearCand[2] - cullKey[8]) > 0.55;
+      // Tight rebuild so dissolve coverage tracks the eye instead of jumping a band per frame.
+      const needCull = !cullReady || eyeMove > 0.16 || angMove > 0.005 || Math.abs(plantReach - cullKey[5]) > 0.35
+        || reflOn !== cullKey[6] || Math.hypot(nearCand[0] - cullKey[7], nearCand[2] - cullKey[8]) > 0.35;
       let instEnd = lastInstEnd;
       const tCull0 = performance.now();
       if (needCull) {
@@ -4187,7 +4200,11 @@ async function main() {
       if (!NO.ocean) {
         ocean.encode(enc, time, Math.max(0.25, wp.amp * env.sea), OCEAN_CHOP, takePass('ocean'));
       }
-      if (!wp.paused && !NO.shoresim) {
+      if (!wp.paused || (!NO.water && !NO.shoresim && shoreSim.isEnabled()) !== coastEnabled) {
+        encodeCoast(enc, time, wp.paused ? 0 : dt * wp.sim, !NO.water && !NO.shoresim && shoreSim.isEnabled());
+      }
+      // Underwater: skip FLIP/wet update (SSFR already gated). Saves jacobi on 196k parts.
+      if (!wp.paused && !NO.shoresim && !under) {
         shoreSim.encode(enc, time, dt, { x: camX, y: camY, z: camZ, fx: Math.sin(yaw), fz: -Math.cos(yaw) });
       }
       if (mode === 2 && !wp.paused && needPipe('sim')) {
@@ -4339,7 +4356,7 @@ async function main() {
             pass.setPipeline(pipes.fluidShade);
             pass.setBindGroup(0, geoNow); pass.setBindGroup(1, bgWater);
             pass.draw(3);
-            shoreSim.drawSpray(pass, geoNow);
+            shoreSim.drawSpray(pass, geoNow, coastEnabled);
           }
         }
         pass.setBindGroup(1, bgAir);
@@ -4397,9 +4414,8 @@ async function main() {
         passBusy = true;
         passRead = { names: passNames.slice() };
       }
-      if (sceneTex && histTex) {
-        enc.copyTextureToTexture({ texture: sceneTex }, { texture: histTex }, [viewW, viewH]);
-      }
+      // histTex copy only needed when TAA mixes history; taaResolve is bypassed while
+      // Halton jitter is a no-op, so skip the full-res bandwidth hit.
       submitList[0] = enc.finish();
       device.queue.submit(submitList);
       if (passRead) {
@@ -4828,11 +4844,12 @@ async function main() {
       ocean.encode(seedEnc, 0.0, 1.0, OCEAN_CHOP);
       shoreSim.seed(seedEnc);
       device.queue.submit([seedEnc.finish()]);
-      const warmSteps = shoreSim.getStats().particles > 0 ? (READ ? 32 : 24) : 0;
+      const warmSteps = !NO.shoresim && !NO.water && shoreSim.isEnabled() ? (READ ? 32 : 24) : 0;
       for (let i = 0; i < warmSteps; i++) {
         const wEnc = device.createCommandEncoder();
-        const tW = (i + 1) * 0.032;
+        const tW = time - (warmSteps - i) * 0.032;
         if (i % 4 === 0) ocean.encode(wEnc, tW, 1.0, OCEAN_CHOP);
+        encodeCoast(wEnc, tW, 0.032, true);
         shoreSim.encode(wEnc, tW, 0.032);
         device.queue.submit([wEnc.finish()]);
       }

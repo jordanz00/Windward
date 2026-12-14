@@ -42,6 +42,7 @@ const parts = [
   { file: 'sky.js', tier: 'critical', delivery: 'inline', role: 'Volumetric cloud noise & sky panorama' },
   { file: 'shaders.js', tier: 'critical', delivery: 'inline', role: 'Core render/water/terrain/post WGSL' },
   { file: 'ocean.js', tier: 'critical', delivery: 'inline', role: '3-cascade FFT spectral ocean' },
+  { file: 'coast-fluid.js', tier: 'critical', delivery: 'inline', role: 'World-space finite-volume surf and spray' },
   { file: 'shore.js', tier: 'critical', delivery: 'inline', role: '3D FLIP/PIC shoreline fluid + SSFR' },
   { file: 'wildlife-core.js', tier: 'secondary', delivery: 'inline', role: 'Shared wildlife steering, sim LOD, weather, cull, draw' },
   { file: 'fish.js', tier: 'secondary', delivery: 'inline', role: 'Marine reef & fish simulation' },

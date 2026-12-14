@@ -46,7 +46,12 @@ test('FLIP spray sim runs; domain is larger than the #116 postage stamp', () => 
   assert.match(shore, /cPipes\.seedSprays/);
   assert.match(shore, /const FLUID_LU = 80\.0/);
   assert.match(shore, /const FLUID_LV = 30\.0/);
-  assert.match(shore, /vel\.y = 3\.6/);
+  assert.match(shore, /const FLUID_Y1 = 1\.90/);
+  assert.match(shore, /let flipRatio = 0\.86/);
+  assert.match(shore, /let omegaX = clamp/);
+  assert.match(shore, /let fftChop = oceanTapArr\(oceanArr, 2/);
+  assert.match(shore, /let surfW = smoothstep\(26\.0, 12\.0, sDist\)/);
+  assert.match(shore, /let mie = pow\(mu, 5\.0\)/);
   assert.match(shore, /dCam > 220/);
   assert.match(shore, /let ow0 = openWaveAt\(p\.x, p\.z, p\.y, bi0\.x, bi0\.y, bi0\.z\);/);
   assert.equal(shore.includes('The body of the volume keeps the FLIP mix and does not retap it'), false);
@@ -57,11 +62,13 @@ test('FLIP spray sim runs; domain is larger than the #116 postage stamp', () => 
   assert.match(shader, /o\.wash = wash;/);
   assert.match(shader, /let pN = normalize\(vec3<f32>\(-in\.nrm\.x, 1\.0, -in\.nrm\.z\)\);/);
   assert.match(shader, /let crestLift = front/);
+  assert.match(shader, /let waveCaus = caustic\(lensPos, foot\)/);
+  assert.match(shader, /let foamShadow = 1\.0 - foam/);
   assert.match(shore, /let mCn = mix\(1\.38, 2\.62, shoal\)/);
   assert.match(shore, /let a1 = 0\.64 \* amp \* grp/);
   assert.match(shader, /let a1 = 0\.64 \* amp \* grp/);
-  assert.match(app, /r1 < 120/);
-  assert.match(app, /0\.12/);
+  assert.match(app, /r1 < 140/);
+  assert.match(app, /edge = 0\.12 \+ 0\.18 \* u \* u \* \(3 - 2 \* u\)/);
 });
 
 test('default fluid is not Surf Off unless ?fluid=off', () => {
@@ -81,4 +88,22 @@ test('vsShore / vsBreaker stay in the shader but are not the drawn free surface'
   assert.equal(shader.includes('fn foldShore'), false);
   assert.equal(app.includes('drawFluid'), false);
   assert.match(shader, /dxz \+= cw\.dispXZ \* cw\.weight \* geom/);
+});
+
+test('world-space coast fluid drives the whole shoreline, not only the camera FLIP patch', () => {
+  const coast = readFileSync(join(root, 'source/coast-fluid.js'), 'utf8');
+  assert.match(coast, /fn advanceCoast/);
+  assert.match(coast, /fn advanceCoastSpray/);
+  assert.match(coast, /const COAST_CELL = 1\.25/);
+  assert.match(coast, /async function createCoastFluid/);
+  assert.match(app, /createCoastFluid\(device, world, ocean\.arrView\)/);
+  assert.match(app, /encodeCoast\(enc, time/);
+  assert.match(app, /coastFluid\.state, coastFluid\.topo, coastFluid\.uniforms/);
+  assert.match(shore, /coastFlow\[coastIndex\(CGRID, cp\)\]/);
+  assert.match(shore, /createShore requires coastFluid/);
+  assert.match(shader, /fn coastOwnership/);
+  assert.match(shader, /fn coastSurface/);
+  assert.match(shader, /ySurf = mix\(ySurf, surface\.x, coastOwn\)/);
+  assert.match(shader, /o\.live = coastOwn/);
+  assert.match(shader, /o\.sheet = coastDepth/);
 });

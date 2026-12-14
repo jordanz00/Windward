@@ -54,7 +54,7 @@ const expected = [
   'palm3-2|5265|3375|53e0bc32ce951321',
   'palm8-0|55110|51453|66126db48bb56b26',
   'tree31-0|24327|17178|0027fa313397f9dc',
-  'tree31-1|18204|11508|f9e67eef46803afc',
+  'tree31-1|18960|12012|aa035d69a0174941',
   'tree31-2|1176|1404|65eacd827076b033',
   'fern7|2403|1590|bbab2506c6db758c',
   'rock4-0|1926|3840|f577020842128bdc',
@@ -237,8 +237,10 @@ check('the drawn instance is the near palm', instOk);
     return { lod: shrub.packed.ranges.findIndex((r) => draws[0] === r.first),
       single: draws.end === 1 && out[draws[3] * 12 + 6] === 0 };
   });
-  check('near-shadow caster is one unweighted depth draw on either side of 20 m',
-    depths.every((d) => d.single), `selected LODs=${depths.map((d) => d.lod).join('/')}`);
+  // Former hard LOD0↔1 cliff at 20 m is gone: near-shadow stays on one coarser LOD.
+  check('near-shadow casters stay on one unweighted LOD across the former 20 m cliff',
+    depths.every((d) => d.single) && depths[0].lod === depths[1].lod,
+    `selected LODs=${depths.map((d) => d.lod).join('/')}`);
 }
 
 let ph = 0xcbf29ce484222325n;

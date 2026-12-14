@@ -1251,7 +1251,8 @@ function makeTree(seed, lod) {
       const ga = k * 2.39996 + i + (r0l - 0.5) * 0.35;
       const petal = 1 - fam.contrast + fam.contrast * Math.pow(0.5 + 0.5 * Math.cos(ga * fam.petals + ang), 1.4);
       const skyline = Math.abs(t - 0.55) < 0.12 || petal > 0.8;
-      const keep = lod === 0 || skyline || (k % 3 === 0);
+      // Mid LOD keeps denser skyline pads so the dissolve silhouette matches near crowns.
+      const keep = lod === 0 || skyline || (lod === 1 ? (k % 2 === 0) : (k % 3 === 0));
       // Extra canopy gaps on open / sparse habits so pads do not read as a solid foam.
       if (form >= 4 && r3l < 0.14 && !skyline) continue;
       if (lod === 2 || !keep) continue;
@@ -1292,7 +1293,8 @@ function makeTree(seed, lod) {
     const nRim = form === 4 ? 9 : 14;
     for (let u = 0; u < nRim; u++) {
       const a0 = rim(), a1 = rim(), a2 = rim();
-      if (lod === 2 || (lod === 1 && (u % 2))) continue;
+      // Keep every rim leaf on mid LOD so the crown outline does not round off mid-dissolve.
+      if (lod === 2) continue;
       const a = ang + u / nRim * 6.2832 + (a0 - 0.5) * 0.4;
       const petal = 1 - fam.contrast + fam.contrast * Math.pow(0.5 + 0.5 * Math.cos(a * fam.petals + ang), 1.4);
       const rad = size * shellK * petal * (0.85 + a1 * 0.2);
@@ -1607,7 +1609,10 @@ Scatter.prototype.collect = function (out, at, vp, ex, ey, ez, reach, coarser, i
               ok = cw > -hr && Math.abs(cxi) < cw + hr * 2.8 && Math.abs(cv) < cw + hr * 2.8 && hr > dist * (coarser ? 0.03 : Math.max(0.0016, (this.pxw || 0) * 1.5));
             }
             if (ok) {
-              let lod = (!vp && coarser === 1 && r <= 5.0 && dist < 20.0 ? 0 : coarser) + (cellBias > 0 ? cellBias : 0);
+              // Near-shadow collectors stay on the coarser caster list. A hard
+              // LOD0↔1 cliff at 20 m used to flicker canopy shadow while walking.
+              // Depth passes cannot dissolve two silhouettes into one sample.
+              let lod = coarser + (cellBias > 0 ? cellBias : 0);
               const last = p.lods.length - 1, cuts = coarser ? p.far : p.cuts;
               const bias = Math.min(28, r * 1.8);
               // The view's cuts are set for a canvas some 1400 pixels high. On a smaller one a
@@ -1625,14 +1630,19 @@ Scatter.prototype.collect = function (out, at, vp, ex, ey, ez, reach, coarser, i
                 // Transparent underwater vegetation opts out: its fragment
                 // shader does not decode LOD coverage.
                 if (vp && this.fade !== false) {
-                  let band = Math.min(Math.max(c * 0.85, 48), 150) * (1.0 + 0.18 * stagger);
+                  // Wider ordered dissolve so crowns morph instead of popping.
+                  let band = Math.min(Math.max(c * 0.95, 64), 160) * (1.0 + 0.20 * stagger);
                   // Finish one dissolve before starting the next (also on small canvases).
                   if (lod + 1 < last && lod + 1 < cuts.length) {
-                    band = Math.min(band, (cuts[lod + 1] - cuts[lod]) * near);
+                    band = Math.min(band, (cuts[lod + 1] - cuts[lod]) * near * 0.90);
+                  } else {
+                    // Last hop: keep the band inside a finishable window past the cut.
+                    band = Math.min(band, Math.max(72, c * 0.55));
                   }
                   const u = (dist - c) / band;
                   if (u < 1) {
-                    const s = u * u * (3 - 2 * u);
+                    // Quintic smoothstep — flatter ends so Bayer coverage eases in/out.
+                    const s = u * u * u * (u * (u * 6 - 15) + 10);
                     q = Math.round((1 - s) * 64);
                     if (q > 0) {
                       if (q === 64) q = 0; // Fine-only, no extra batch at full coverage.

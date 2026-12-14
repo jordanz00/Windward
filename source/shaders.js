@@ -109,6 +109,10 @@ struct ShoreU {
 @group(0) @binding(11) var cshMap: texture_2d<f32>;
 @group(0) @binding(12) var<storage, read> starCat: array<vec4<f32>>;
 @group(0) @binding(13) var oceanArr: texture_2d_array<f32>;
+${COAST_GRID_WGSL}
+@group(0) @binding(14) var<storage, read> coastFlow: array<vec4<f32>>;
+@group(0) @binding(15) var<storage, read> coastTopo: array<vec4<f32>>;
+@group(0) @binding(16) var<uniform> CGRID: CoastGrid;
 
 @group(1) @binding(0) var sceneTex: texture_2d<f32>;
 @group(1) @binding(1) var sceneDepth: texture_depth_${samples > 1 ? 'multisampled_' : ''}2d;
@@ -253,6 +257,41 @@ fn shoreFetch(xz: vec2<f32>) -> ShoreS {
   return o;
 }
 fn texel4(i: vec2<i32>) -> vec4<f32> { return textureLoad(htex, i, 0); }
+
+fn coastOwnership(distance: f32, bed: f32) -> f32 {
+  if (CGRID.enabled == 0u) { return 0.0; }
+  return smoothstep(-14.0, -5.0, distance) * (1.0 - smoothstep(11.0, 34.0, distance))
+    * (1.0 - smoothstep(1.0, 3.0, bed));
+}
+fn coastRead(xz: vec2<f32>) -> vec4<f32> {
+  let t = coastCoord(CGRID, xz);
+  let p = vec2<i32>(floor(t));
+  let f = fract(t);
+  let a = coastFlow[coastIndex(CGRID, p)];
+  let b = coastFlow[coastIndex(CGRID, p + vec2<i32>(1, 0))];
+  let c = coastFlow[coastIndex(CGRID, p + vec2<i32>(0, 1))];
+  let d = coastFlow[coastIndex(CGRID, p + 1)];
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+fn coastSurfaceCell(ip: vec2<i32>) -> vec2<f32> {
+  let i = coastIndex(CGRID, ip);
+  let h = coastFlow[i].x;
+  return vec2<f32>(coastTopo[i].x + h, h);
+}
+// Height and slope from the same world-grid footprint. Limit the normal on
+// a wet/dry front so an exposed, steep piece of beach doesn't become a water normal.
+fn coastSurface(xz: vec2<f32>) -> vec4<f32> {
+  let t = coastCoord(CGRID, xz);
+  let p = vec2<i32>(floor(t));
+  let f = fract(t);
+  let a = coastSurfaceCell(p);
+  let b = coastSurfaceCell(p + vec2<i32>(1, 0));
+  let c = coastSurfaceCell(p + vec2<i32>(0, 1));
+  let d = coastSurfaceCell(p + 1);
+  let v = mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  let slope = vec2<f32>(mix(b.x - a.x, d.x - c.x, f.y), mix(c.x - a.x, d.x - b.x, f.x)) / CGRID.cell;
+  return vec4<f32>(v, clamp(slope, vec2<f32>(-0.85), vec2<f32>(0.85)));
+}
 
 // Returns vec4(bed, scale, sDist, shoreExp) from the whole-island rgba32float height & coast SDF texture.
 fn sampleCoast(xz: vec2<f32>) -> vec4<f32> {
@@ -868,7 +907,9 @@ fn shadeWet(world: vec3<f32>, nrm: vec3<f32>, albedo: vec3<f32>, leaf: f32, glos
     if (world.y < 0.02) {
       let k = smoothstep(0.0, 0.25, depth) * exp(-depth * 0.28);
       let foot = length(toCam) * 2.0 * F.tanHalf / F.res.y / max(abs(V.y), 0.12);
-      let caus = caustic(world, foot);
+      let shC = shoreFetch(world.xz);
+      let causPos = vec3<f32>(world.x - shC.vel.x * 0.12 * shC.inside, world.y, world.z - shC.vel.y * 0.12 * shC.inside);
+      let caus = caustic(causPos, foot);
       if (F.uwDebug > 0.5 && F.uwDebug < 1.5) {
         return caus * (0.35 + 0.65 * sh) * sat(nl * 0.85 + 0.25);
       }
@@ -880,7 +921,22 @@ fn shadeWet(world: vec3<f32>, nrm: vec3<f32>, albedo: vec3<f32>, leaf: f32, glos
       // so shade + present() do not double-count vs the surface Fresnel window.
       let causK = mix(2.05, 0.42, underK());
       let nearShore = mix(1.35, 1.0, sat(depth / 2.6));
-      light += sunR * max(nl, 0.14) * sh * (caus * causK * nearShore - 0.04 * k) * absorb;
+      let foamAtten = 1.0 - shC.foam * shC.inside * 0.82;
+      light *= 1.0 - shC.foam * shC.inside * smoothstep(0.06, 0.35, shC.h) * 0.22;
+      light += sunR * max(nl, 0.14) * sh * (caus * causK * nearShore * foamAtten - 0.04 * k) * absorb;
+    }
+  } else if (world.y < 0.55) {
+    // Live shoreline wave & swash caustics on shallow submerged beach sand/rocks above y = 0
+    let shW = shoreFetch(world.xz);
+    if (shW.inside > 0.05 && shW.h > 0.015) {
+      let wDepth = shW.h;
+      let footW = length(toCam) * 2.0 * F.tanHalf / F.res.y / max(abs(V.y), 0.12);
+      let causW = caustic(vec3<f32>(world.x - shW.vel.x * 0.14, -max(wDepth, 0.06), world.z - shW.vel.y * 0.14), footW);
+      let rampW = smoothstep(0.015, 0.14, wDepth) * exp(-wDepth * 0.35) * shW.inside;
+      let foamAttenW = 1.0 - shW.foam * 0.85;
+      let absW = exp(W_KD * (-wDepth) / max(Lw.y, 0.12));
+      light *= 1.0 - shW.foam * smoothstep(0.04, 0.28, wDepth) * shW.inside * 0.24;
+      light += sunR * max(nl, 0.14) * sh * causW * (1.85 * rampW * foamAttenW) * absW;
     }
   }
   {
@@ -1295,6 +1351,13 @@ struct GeoV {
       * (0.28 + 0.72 * n2(in.world.xz * 2.2 + vec2<f32>(F.time * 0.12, 0.0)));
     washFoam = foamCover(in.world.xz, leave * sat(sh.foam), footT);
   }
+  let coastOwn = coastOwnership(coastT.z, coastT.x);
+  if (coastOwn > 0.01 && abs(in.world.y - coastT.x) < 0.36) {
+    let flow = coastRead(in.world.xz);
+    let cover = smoothstep(0.008, 0.085, flow.x) * coastOwn;
+    washFilm = max(washFilm, cover * 0.82);
+    washDamp = max(washDamp, cover * 0.55);
+  }
   // The tongue uses the same along-shore phase as islandShoreWave. It climbs
   // with the crest and drains between crests. Lace sits on the leading edge.
   if (coastT.z > -3.6 && coastT.z < 1.2 && slope < 0.72) {
@@ -1314,15 +1377,15 @@ struct GeoV {
     let yS = in.world.y;
     let shoreK = smoothstep(-2.6, -0.12, coastT.z) * (1.0 - slope * 1.1);
     let film = smoothstep(tongue + grain, tongue - 0.045, yS) * smoothstep(-0.14, 0.012, yS) * shoreK;
-    washFilm = max(washFilm, film);
+    washFilm = max(washFilm, film * (1.0 - coastOwn));
     let mark = tongue + (0.08 + 0.14 * n2(in.world.xz * 0.55)) * (0.4 + 0.6 * swPulse);
     let damp = smoothstep(mark + grain, tongue + 0.01, yS) * smoothstep(-3.2, -0.2, coastT.z) * (1.0 - slope);
-    washDamp = max(washDamp, damp * 0.82);
+    washDamp = max(washDamp, damp * 0.82 * (1.0 - coastOwn));
     let distT = length(in.world - F.camPos);
     let footT = distT * F.tanHalf * 2.0 / max(F.res.y, 1.0) / max(abs(F.camPos.y - in.world.y) / max(distT, 0.1), 0.08);
     let lip = smoothstep(0.07, 0.0, abs(yS - (tongue + grain * 0.35)))
       * smoothstep(-1.4, 0.12, coastT.z) * swPulse * expW;
-    washFoam = max(washFoam, foamCover(in.world.xz, lip, footT));
+    washFoam = max(washFoam, foamCover(in.world.xz, lip * (1.0 - coastOwn), footT));
   }
   if (in.world.y > 0.08 && in.world.y < 28.0 && slope < 0.62) {
     let gPatch = n2(in.world.xz * 0.028);
@@ -1768,7 +1831,7 @@ fn crownBlocks(rest: vec3<f32>, seed: f32) -> bool {
   let gd = length(inst.xy - F.camPos.xz);
   // Dense camera-local lawn tufts (inst.z > 7) fade out smoothly with vsGrass;
   // island-wide meadow tufts stay full-scale so the locked island map stays valid while walking.
-  let keepG = select(1.0, 1.0 - smoothstep(17.4, 30.0, gd), inst.z > 7.0);
+  let keepG = select(1.0, 1.0 - smoothstep(12.0, 30.0, gd), inst.z > 7.0);
   if (keepG < 0.02) {
     o.clip = vec4<f32>(0.0, 0.0, 2.0, 1.0);
     return o;
@@ -2312,7 +2375,8 @@ struct GrassV {
   var lp = vec3<f32>(p.x * sc * (1.45 - 0.9 * tone), p.y * sc * (0.32 + 1.05 * tone), p.z * sc * (1.45 - 0.9 * tone));
   let fadeEnd = select(F.grassFade, 30.0, inst.z > 7.0);
   let gd = length(inst.xy - F.camPos.xz);
-  let keepG = select(1.0, 1.0 - smoothstep(fadeEnd * 0.58, fadeEnd, gd), fadeEnd > 1.0);
+  // Start shrinking earlier so meadow/lawn tufts ease out before the stream cull.
+  let keepG = select(1.0, 1.0 - smoothstep(fadeEnd * 0.42, fadeEnd, gd), fadeEnd > 1.0);
   var o: GrassV;
   o.tone = tone;
   if (keepG < 0.02 || (uv.y < 0.0 && weed < 0.5)) {
@@ -3110,9 +3174,9 @@ fn fluidZoneOwn(xz: vec2<f32>) -> f32 {
   let v = dot(d, SH.sea);
   let lu = SH.nx * SH.dx;
   let lv = SH.nz * SH.dx;
-  // Wide feathers so the 80×30 FLIP+SSFR patch remaps and meets Tier B / FFT with no pop.
-  let uIn = smoothstep(0.2, 10.0, u) * smoothstep(lu - 0.2, lu - 10.0, u);
-  let vIn = smoothstep(lv - 2.0, lv - 14.0, v) * smoothstep(-2.8, 3.2, v);
+  // Extra-wide feathers so the 80×30 FLIP+SSFR patch remaps into FFT/coast with no pop.
+  let uIn = smoothstep(0.2, 14.0, u) * smoothstep(lu - 0.2, lu - 14.0, u);
+  let vIn = smoothstep(lv - 2.0, lv - 18.0, v) * smoothstep(-3.6, 4.0, v);
   let bed = sampleCoast(xz).x;
   let shallowIn = smoothstep(-1.45, -0.05, bed);
   return uIn * vIn * shallowIn;
@@ -3163,9 +3227,10 @@ fn seaLod(dist: f32, depth: f32) -> vec2<f32> {
   let graze = sat(elev / max(dist * 0.42, 1.0));
   let cell = seaCell(dist);
   let shallow = 1.0 - smoothstep(0.4, 3.5, depth);
-  let swell = 1.0 - smoothstep(mix(4.2, 6.5, shallow), mix(20.0, 30.0, shallow), cell);
-  let chopL = (1.0 - smoothstep(mix(0.95, 1.8, shallow), mix(5.8, 9.5, shallow), cell))
-            * smoothstep(0.005, 0.22, graze);
+  // Broader Nyquist handoffs so cascade detail eases out instead of ringing off.
+  let swell = 1.0 - smoothstep(mix(3.6, 5.8, shallow), mix(24.0, 36.0, shallow), cell);
+  let chopL = (1.0 - smoothstep(mix(0.75, 1.5, shallow), mix(7.2, 11.5, shallow), cell))
+            * smoothstep(0.004, 0.28, graze);
   return vec2<f32>(swell, chopL);
 }
 
@@ -3177,10 +3242,10 @@ fn spectralSurf(xz: vec2<f32>, coast: vec4<f32>, depth: f32) -> vec3<f32> {
   let elev = max(abs(F.camPos.y), 0.15);
   let cell = seaCell(dist);
   let lod = seaLod(dist, depth);
-  // Continuous geom LOD from any eye height — widen near edge so displacement never pops in.
+  // Continuous geom LOD from any eye height — very wide near edge so displacement never pops in.
   let elevK = sat(elev / 200.0);
-  let geomFar = mix(1400.0, 3200.0, elevK);
-  let geomNear = mix(220.0, 420.0, elevK);
+  let geomFar = mix(1600.0, 3600.0, elevK);
+  let geomNear = mix(160.0, 360.0, elevK);
   let geom = smoothstep(geomFar, geomNear, dist);
   let open = mix(0.26, 1.0, scale);
   let dFade = smoothstep(0.02, 1.6, depth);
@@ -3215,6 +3280,7 @@ fn spectralSurf(xz: vec2<f32>, coast: vec4<f32>, depth: f32) -> vec3<f32> {
   let coast = sampleCoast(xz);
   let depth = max(-coast.x, 0.05);
   let disp = spectralSurf(xz, coast, depth);
+  let coastOwn = coastOwnership(coast.z, coast.x);
   let fOwn = fluidZoneOwn(xz);
   // One mesh. Open sea is spectralSurf. Inside the camera's shore volume the
   // FLIP column drives the same vertices: crash, wash, run-up, backwash.
@@ -3225,6 +3291,13 @@ fn spectralSurf(xz: vec2<f32>, coast: vec4<f32>, depth: f32) -> vec3<f32> {
   var push = vec2<f32>(0.0);
   var pSlope = vec2<f32>(0.0);
   var wash = 0.0;
+  var coastDepth = 0.0;
+  if (coastOwn > 0.0) {
+    let surface = coastSurface(xz);
+    coastDepth = surface.y;
+    ySurf = mix(ySurf, surface.x, coastOwn);
+    pSlope = surface.zw;
+  }
   if (fOwn > 0.02) {
     let sh = shoreFetch(xz);
     let has = smoothstep(0.025, 0.10, sh.h);
@@ -3240,22 +3313,22 @@ fn spectralSurf(xz: vec2<f32>, coast: vec4<f32>, depth: f32) -> vec3<f32> {
       let e = max(SH.dx, 0.45);
       let hx = shoreFetch(xz + vec2<f32>(e, 0.0)).eta;
       let hz = shoreFetch(xz + vec2<f32>(0.0, e)).eta;
-      pSlope = vec2<f32>(hx - sh.eta, hz - sh.eta) / e;
-      let sLen = length(pSlope);
-      if (sLen > 0.55) { pSlope *= 0.55 / sLen; }
+      let localSlope = vec2<f32>(hx - sh.eta, hz - sh.eta) / e;
+      pSlope = mix(pSlope, localSlope * min(1.0, 0.55 / max(length(localSlope), 1e-4)), meet);
     }
     wash = meet;
   }
   // Shin-deep water lies down outside the particle sheet. The sheet itself
   // is the wash, so it is not flattened back into the sand.
-  let lay = smoothstep(1.8, 0.12, depth) * smoothstep(7.0, 1.0, coast.z) * (1.0 - wash);
+  let lay = smoothstep(1.8, 0.12, depth) * smoothstep(7.0, 1.0, coast.z) * (1.0 - max(wash, coastOwn));
   ySurf = mix(ySurf, ySurf * 0.6, lay);
   let flat = 1.0 - lay * 0.7;
   var o: WaterV;
-  o.world = vec3<f32>(xz.x + (disp.x + push.x) * flat, ySurf, xz.y + (disp.z + push.y) * flat);
+  let horizontal = (disp.xz * (1.0 - coastOwn) + push) * flat;
+  o.world = vec3<f32>(xz.x + horizontal.x, ySurf, xz.y + horizontal.y);
   o.xz0 = xz;
-  o.sheet = 0.0;
-  o.live = 1.0 - fOwn;
+  o.sheet = coastDepth;
+  o.live = coastOwn;
   o.nrm = vec3<f32>(pSlope.x, 0.0, pSlope.y);
   o.wash = wash;
   o.clip = F.viewProj * vec4<f32>(o.world, 1.0);
@@ -3309,16 +3382,17 @@ fn giGather(px: vec2<i32>, dep: f32) -> vec4<f32> {
   let origin = worldAt(vec2<f32>(px) + 0.5, dep);
   let n = depthNormal(px, dep);
   let lim = vec2<i32>(F.res) - vec2<i32>(1);
-  let spin = fract(F.time * 0.37) * 2.0944;
+  // Two spun rays × three taps (was 3×4). Wider spacing keeps similar AO radius at half the loads.
+  let spin = fract(F.time * 0.37) * 3.1416;
   var occ = 0.0;
   var bounce = vec3<f32>(0.0);
-  for (var s = 0; s < 3; s++) {
-    let a = f32(s) * 1.0472 + 0.31 + spin;
+  for (var s = 0; s < 2; s++) {
+    let a = f32(s) * 1.5708 + 0.31 + spin;
     let dir = vec2<f32>(cos(a), sin(a));
     var h = 0.0;
     var b = vec3<f32>(0.0);
-    for (var k = 1; k <= 4; k++) {
-      let sp = clamp(vec2<i32>(vec2<f32>(px) + dir * f32(k) * 4.0), vec2<i32>(0), lim);
+    for (var k = 1; k <= 3; k++) {
+      let sp = clamp(vec2<i32>(vec2<f32>(px) + dir * f32(k) * 5.5), vec2<i32>(0), lim);
       let sd = textureLoad(sceneDepth, sp, 0);
       if (sd >= 0.9995) { continue; }
       let sw = worldAt(vec2<f32>(sp) + 0.5, sd);
@@ -3331,8 +3405,8 @@ fn giGather(px: vec2<i32>, dep: f32) -> vec4<f32> {
     occ += h;
     bounce += b;
   }
-  let ao = mix(1.0, 1.0 - occ * 0.28, 0.82);
-  return vec4<f32>(bounce * 0.22, ao);
+  let ao = mix(1.0, 1.0 - occ * 0.34, 0.82);
+  return vec4<f32>(bounce * 0.26, ao);
 }
 fn gtao(px: vec2<i32>, dep: f32) -> f32 {
   return giGather(px, dep).a;
@@ -3345,8 +3419,9 @@ fn ssShadow(px: vec2<i32>, dep: f32) -> f32 {
   let lim = vec2<i32>(F.res) - vec2<i32>(1);
   var p = origin + F.sunDir * 0.07;
   var occ = 0.0;
-  for (var i = 0; i < 6; i++) {
-    p += F.sunDir * (0.11 + f32(i) * 0.07);
+  // Four longer strides cover ~same march length as the prior six short steps.
+  for (var i = 0; i < 4; i++) {
+    p += F.sunDir * (0.16 + f32(i) * 0.11);
     let clip = F.viewProj * vec4<f32>(p, 1.0);
     if (clip.w <= 1e-4) { break; }
     let ndc = clip.xy / clip.w;
@@ -3357,7 +3432,7 @@ fn ssShadow(px: vec2<i32>, dep: f32) -> f32 {
     if (sd >= 0.9995) { continue; }
     let sw = worldAt(vec2<f32>(sp) + 0.5, sd);
     let along = dot(sw - origin, F.sunDir);
-    if (along > 0.04 && length(sw - p) < 0.38 + f32(i) * 0.06) {
+    if (along > 0.04 && length(sw - p) < 0.42 + f32(i) * 0.08) {
       occ = max(occ, exp(-along * 0.35));
     }
   }
@@ -3365,32 +3440,10 @@ fn ssShadow(px: vec2<i32>, dep: f32) -> f32 {
 }
 
 // Karis TAA: reproject with prevVP, neighborhood-clamp history. Sky/stars skip (WPR-02 opaque).
+// Halton projection jitter is currently a no-op (camera-wobble fix), so history mix only
+// softens without AA benefit — bypass until jitter is opt-in again.
 fn taaResolve(px: vec2<i32>, col: vec3<f32>, dep: f32) -> vec3<f32> {
-  if (dep >= 0.9995) { return col; }
-  let world = worldAt(vec2<f32>(px) + 0.5, dep);
-  let prev = F.prevVP * vec4<f32>(world, 1.0);
-  let ndc = prev.xy / max(prev.w, 1e-4);
-  let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-  if (min(uv.x, uv.y) < 0.0 || max(uv.x, uv.y) > 1.0) { return col; }
-  let lim = vec2<i32>(F.res) - vec2<i32>(1);
-  let hp = clamp(vec2<i32>(uv * F.res), vec2<i32>(0), lim);
-  var hist = textureLoad(histTex, hp, 0).rgb;
-  if (dot(hist, vec3<f32>(0.2126, 0.7152, 0.0722)) < 1e-4) { return col; }
-  var mn = col;
-  var mx = col;
-  for (var y = -1; y <= 1; y++) {
-    for (var x = -1; x <= 1; x++) {
-      let s = textureLoad(sceneTex, clamp(px + vec2<i32>(x, y), vec2<i32>(0), lim), 0).rgb;
-      mn = min(mn, s);
-      mx = max(mx, s);
-    }
-  }
-  hist = clamp(hist, mn, mx);
-  let still = sat(1.0 - length(vec2<f32>(hp - px)) * 0.12);
-  // Reactive: large luma jumps (leaves/waves) drop history — Yang TAA survey.
-  let dL = abs(dot(col, vec3<f32>(0.2126, 0.7152, 0.0722)) - dot(hist, vec3<f32>(0.2126, 0.7152, 0.0722)));
-  let react = 1.0 - sat(dL * 2.4);
-  return mix(col, hist, 0.86 * still * react);
+  return col;
 }
 
 // Stochastic-style SSR against scene depth (pmndrs reflections / FFX SSSR idea, no Hi-Z).
@@ -3402,8 +3455,9 @@ fn ssrHit(origin: vec3<f32>, R: vec3<f32>, rough: f32) -> vec4<f32> {
   var Rd = normalize(R + vec3<f32>(jx, 0.0, jy) * rough * 0.55);
   var p = origin + Rd * 0.18;
   let lim = vec2<i32>(F.res) - vec2<i32>(1);
-  for (var i = 0; i < 10; i++) {
-    p += Rd * (0.28 + f32(i) * 0.14);
+  // Seven longer steps ≈ prior ten-step reach; miss still falls back to sky/planar.
+  for (var i = 0; i < 7; i++) {
+    p += Rd * (0.36 + f32(i) * 0.18);
     let clip = F.viewProj * vec4<f32>(p, 1.0);
     if (clip.w <= 1e-4) { break; }
     let ndc = clip.xy / clip.w;
@@ -3416,9 +3470,9 @@ fn ssrHit(origin: vec3<f32>, R: vec3<f32>, rough: f32) -> vec4<f32> {
     let along = dot(sw - origin, Rd);
     if (along < 0.08) { continue; }
     let err = length(sw - p);
-    if (err < 0.55 + f32(i) * 0.1) {
+    if (err < 0.58 + f32(i) * 0.12) {
       let edge = 1.0 - smoothstep(0.92, 0.998, max(abs(uv.x - 0.5), abs(uv.y - 0.5)) * 2.0);
-      let conf = sat(1.0 - rough * 2.4) * sat(1.0 - f32(i) / 10.0) * edge;
+      let conf = sat(1.0 - rough * 2.4) * sat(1.0 - f32(i) / 7.0) * edge;
       return vec4<f32>(textureLoad(sceneTex, sp, 0).rgb, conf);
     }
   }
@@ -4145,9 +4199,12 @@ fn hidden(clip: vec4<f32>) -> bool {
 
   let slopeVar = dot(slopeChop + slopeGlint, slopeChop + slopeGlint);
   var N = normalize(vec3<f32>(-slopeTot.x, 1.0, -slopeTot.y));
-  if (in.wash > 0.02) {
+  let simNormal = max(in.live, in.wash * 0.8);
+  if (simNormal > 0.02) {
     let pN = normalize(vec3<f32>(-in.nrm.x, 1.0, -in.nrm.z));
-    N = normalize(mix(N, pN, in.wash * 0.8));
+    // Resolved bore slope plus the ocean's small-scale surface structure.
+    let nSim = normalize(pN + vec3<f32>(-slopeChop.x - slopeGlint.x, 0.0, -slopeChop.y - slopeGlint.y) * 0.68);
+    N = normalize(mix(N, nSim, simNormal));
   }
   let nearShoreKeep = 1.0 - 0.45 * smoothstep(2.8, 0.4, depthW) * band.x;
   N = normalize(vec3<f32>(
@@ -4198,6 +4255,11 @@ fn hidden(clip: vec4<f32>) -> bool {
   // Solver foam rides this mesh, broken along the coast so it is not a stripe.
   let shSea = shoreFetch(in.xz0);
   shoreFoam = sat(max(shoreFoam, shSea.foam * shSea.inside * foamGap));
+  if (in.live > 0.01) {
+    let flow = coastRead(in.xz0);
+    let entrained = sat(flow.w / max(flow.x, 0.025));
+    shoreFoam = mix(shoreFoam, max(entrained, shSea.foam * shSea.inside * fOwn), in.live);
+  }
   let foamDens = sat(openFoam + shoreFoam);
   // Lace only. Mixing the raw band back in painted a solid white stripe.
   let foam = foamCover(in.xz0, foamDens, foot);
@@ -4396,9 +4458,10 @@ fn hidden(clip: vec4<f32>) -> bool {
   }
   // WPR-07: runup (in.wash) holds the sheet on wet sand; thinSand still lowers Fresnel.
   let lineA = max(smoothstep(0.055, -0.045, gnd), smoothstep(0.06, 0.28, in.wash));
+  let flowingLine = max(smoothstep(0.008, 0.055, min(in.sheet, in.world.y - gnd)), smoothstep(0.06, 0.28, in.wash));
   let buriedA = 1.0 - smoothstep(0.10, 0.30, gnd - in.world.y);
   // The mesh stays opaque over open water. Fading it here used to open a hole for a second sheet.
-  let alpha = clear * lineA * buriedA;
+  let alpha = clear * mix(lineA, flowingLine, in.live) * buriedA;
   if (alpha < 0.006 && !haveU) { discard; }
   let aboveT = present(airOver(col, in.clip.xy), in.clip.xy);
   if (haveU) {
@@ -4613,19 +4676,31 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   if (dep < 0.99999) {
     let bend = N.xz * clamp(optPath, 0.02, 1.6) * 6.5 * F.mat.z;
     var look = clamp(in.clip.xy + bend, vec2<f32>(1.0), F.res - vec2<f32>(1.0));
-    let rd = textureLoad(sceneDepth, vec2<i32>(look), 0);
-    if (rd < zNdc - 0.0002) { look = in.clip.xy; }
-    let sceneCol = textureLoad(sceneTex, vec2<i32>(look), 0).rgb;
+    var rd = textureLoad(sceneDepth, vec2<i32>(look), 0);
+    if (rd < zNdc - 0.0002) { look = in.clip.xy; rd = dep; }
+    var sceneCol = textureLoad(sceneTex, vec2<i32>(look), 0).rgb;
+    // Live 3D wave-refracted shallow caustics + grounded foam shadow under the crashing fluid
+    let bedW = worldAt(look, rd);
+    let foamShadow = 1.0 - foam * smoothstep(0.05, 0.42, optPath) * 0.34;
+    sceneCol *= foamShadow;
+    if (sunLit > 0.02 && F.sunDir.y > 0.03 && bedW.y > -3.0 && optPath > 0.025) {
+      let lensPos = vec3<f32>(bedW.x + N.x * optPath * 0.55, -max(optPath, 0.08), bedW.z + N.z * optPath * 0.55);
+      let waveCaus = caustic(lensPos, foot);
+      let lensFocus = 1.0 + sat(length(N.xz) * 1.45) * 0.72;
+      let shallowK = smoothstep(0.025, 0.16, optPath) * exp(-optPath * 0.42) * smoothstep(-3.0, -0.25, bedW.y);
+      let clearK = (1.0 - foam * 0.88) * sunLit * shallowK;
+      sceneCol += sceneCol * waveCaus * F.sunCol * (0.95 * lensFocus * clearK);
+    }
     let onSandK = smoothstep(-0.06, 0.16, bedY);
     base = waterColumn(sceneCol, max(optPath, 0.02), sunLit, onSandK, wb);
   } else {
     base = waterColumn(wb.deep * 0.15, max(optPath, 1.2), sunLit, 0.0, wb);
   }
 
-  // Crest glow only on an elevated face over open water, not on a thin sheet on sand.
-  let thinWall = smoothstep(2.6, 0.45, thick) * smoothstep(0.20, 0.48, thick);
-  let elevated = smoothstep(0.16, 0.72, W.y) * smoothstep(0.24, 0.65, aboveBed) * overSea;
-  let sssAmt = (thinWall * 0.65 + steepFace * 0.55) * elevated * (1.0 - foam * 0.72);
+  // Crest glow on thin elevated curling faces over water (backlit emerald-turquoise SSS)
+  let thinWall = smoothstep(2.6, 0.42, thick) * smoothstep(0.18, 0.48, thick);
+  let elevated = smoothstep(0.14, 0.70, W.y) * smoothstep(0.20, 0.62, aboveBed) * overSea;
+  let sssAmt = (thinWall * 0.82 + steepFace * 0.68) * elevated * (1.0 - foam * 0.72);
   base += crestGlow(V, sssAmt, sunLit);
 
   // Schlick Fresnel + sky & planar reflection
@@ -4654,7 +4729,13 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
     reflCol = mix(reflCol, ssr.rgb, ssr.a * (1.0 - foam * 0.7) * reflK);
   }
 
-  let foamCol = foamShade(N, foam, sunLit, wb.hemi);
+  // Billowing 3D bubble micro-relief on aerated crashing whitewater
+  let fRel = vec2<f32>(
+    n2(W.xz * 4.2 + vec2<f32>(F.time * 0.55, W.y * 1.4)) - 0.5,
+    n2(W.xz * 4.2 + vec2<f32>(7.3 - W.y * 1.2, -F.time * 0.48)) - 0.5
+  ) * 0.42 * smoothstep(0.15, 0.75, foam) * smoothstep(45.0, 5.0, distS);
+  let foamN = normalize(N + vec3<f32>(fRel.x, 0.0, fRel.y));
+  let foamCol = foamShade(foamN, foam, sunLit, wb.hemi);
 
   var col = mix(base, reflCol, fresUse * reflK * (1.0 - foam * 0.78));
   let onSand = smoothstep(-0.05, 0.16, bedY);

@@ -10,7 +10,7 @@ const SHORE_NZ = 64;
 const FLUID_LU = 80.0;
 const FLUID_LV = 30.0;
 const FLUID_Y0 = -0.95;
-const FLUID_Y1 = 1.45;
+const FLUID_Y1 = 1.90;
 const FLUID_LY = FLUID_Y1 - FLUID_Y0;
 const FLUID_MAX_P = 196608;
 const FLUID_MAX_SPRAY = 6144;
@@ -86,6 +86,9 @@ struct GridAcc {
 @group(0) @binding(10) var srcW: texture_2d<f32>;
 @group(0) @binding(11) var dstW: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(12) var dstS: texture_storage_2d<rgba16float, write>;
+${COAST_GRID_WGSL}
+@group(0) @binding(13) var<storage, read> coastFlow: array<vec4<f32>>;
+@group(0) @binding(14) var<uniform> CGRID: CoastGrid;
 
 const FP_SCALE: f32 = 4096.0;
 const INV_FP: f32 = 1.0 / 4096.0;
@@ -143,7 +146,9 @@ fn bedNormalLocal(u: f32, v: f32) -> vec3<f32> {
 // (whole-island procedural surf) lock crests and troughs with zero seam around all 360 degrees.
 fn openWaveAt(u: f32, v: f32, y: f32, bed: f32, sDist: f32, shoreExp: f32) -> vec4<f32> {
   let xz = toWorldXZ(u, v);
-  let fft = oceanTapArr(oceanArr, 0, rotSea(xz) / 180.0);
+  let rSea = rotSea(xz);
+  let fft = oceanTapArr(oceanArr, 0, rSea / 180.0);
+  let fftChop = oceanTapArr(oceanArr, 2, rSea / 28.0);
   let amp = max(U.amp, 0.25) * clamp(shoreExp, 0.55, 1.05);
   let spd = max(U.spd, 0.4);
   let frq = clamp(U.frq, 0.5, 1.8);
@@ -168,8 +173,10 @@ fn openWaveAt(u: f32, v: f32, y: f32, bed: f32, sDist: f32, shoreExp: f32) -> ve
   let ph2 = k2 * sDist + alongMod2 + w2 * U.time + 1.4;
 
   // Same C∞ cnoidal train as islandShoreWave. No Stokes saw / phase-skew kink.
-  // Spectral fft.y is added after so it does not slide the phase.
+  // Spectral fft.y is added after so it does not slide the phase; seaward of 12 m
+  // smoothly hand off into the multi-cascade FFT open ocean (matches spectralSurf).
   let shoal = smoothstep(18.0, 4.5, sDist) * smoothstep(-0.2, 2.2, sDist);
+  let surfW = smoothstep(26.0, 12.0, sDist);
   let c1 = cos(ph1);
   let s1 = sin(ph1);
   let c2 = cos(ph2);
@@ -178,14 +185,18 @@ fn openWaveAt(u: f32, v: f32, y: f32, bed: f32, sDist: f32, shoreExp: f32) -> ve
   let raised = max(0.5 + 0.5 * c1, 1e-4);
   let cn = pow(raised, mCn);
   let etaSwell = a1 * (1.68 * cn - 0.50) + a2 * c2 * 0.42;
-  let eta = clamp(etaSwell + fft.y * 0.24, -0.58, 0.98);
+  let seaE = clamp(mix(0.32, 1.12, clamp(U.amp, 0.0, 1.0)), 0.32, 1.12);
+  let dFade = smoothstep(0.02, 1.6, max(-bed, 0.05));
+  let ySpec = (fft.y + fftChop.y * 0.52) * seaE * dFade;
+  let etaNear = etaSwell + fft.y * 0.24;
+  let eta = clamp(mix(ySpec, ySpec * 0.28 + etaNear * 0.94, surfW * 0.88 + 0.12 * smoothstep(14.0, 6.0, sDist)), -0.62, 1.12);
 
   let relH = clamp((y - bed) / max(eta - bed, 0.35), 0.0, 1.25);
   let orbDecay = mix(0.45, 1.25, relH);
   let dCn = mCn * pow(raised, mCn - 1.0) * (-0.5 * s1);
-  let vvOrb = -(a1 * 1.68 * dCn * w1 + a2 * w2 * c2 * 0.42) * orbDecay * 1.18;
-  let vyOrb = -(a1 * w1 * s1 + a2 * w2 * s2) * orbDecay * 0.85;
-  let crest = smoothstep(0.22, 0.92, cn) * smoothstep(1.0, 12.5, sDist);
+  let vvOrb = -(a1 * 1.68 * dCn * w1 + a2 * w2 * c2 * 0.42) * orbDecay * 1.22 * mix(0.42, 1.0, surfW);
+  let vyOrb = -(a1 * w1 * s1 + a2 * w2 * s2) * orbDecay * 0.88 * mix(0.45, 1.0, surfW);
+  let crest = smoothstep(0.22, 0.92, cn) * smoothstep(0.8, 13.0, sDist);
   return vec4<f32>(eta, vyOrb, vvOrb, crest);
 }
 
@@ -380,37 +391,71 @@ fn gridForces(@builtin(global_invocation_id) id: vec3<u32>) {
     let subDef = max(eqSurf - 0.08 - y, 0.0) * smoothstep(-0.02, -0.32, bed);
     vel.y += min(subDef * 3.8, 1.9) * U.dt;
 
-    // Seaward open-sea coupling zone
-    let seaRim = smoothstep(U.lv - 7.5, U.lv - 1.2, v);
-    let deepRim = smoothstep(9.5, 15.0, sDist);
-    let couple = max(seaRim, deepRim * 0.68);
+    // Seaward open-sea coupling zone (smoothly matches spectral FFT ocean at outer rim)
+    let seaRim = smoothstep(U.lv - 9.0, U.lv - 1.2, v);
+    let deepRim = smoothstep(10.5, 17.0, sDist);
+    let couple = max(seaRim, deepRim * 0.72);
     if (couple > 0.01) {
-      let targetV = vec3<f32>(0.0, ow.y, ow.z);
-      let pull = clamp(couple * U.dt * 8.2, 0.0, 0.85);
+      var targetV = vec3<f32>(0.0, ow.y, ow.z);
+      var targetY = ow.x;
+      if (CGRID.enabled != 0u && sDist < 34.0) {
+        let cp = vec2<i32>(round(coastCoord(CGRID, toWorldXZ(u, v))));
+        let flow = coastFlow[coastIndex(CGRID, cp)];
+        let w = smoothstep(0.06, 0.24, flow.x) * (1.0 - smoothstep(25.0, 34.0, sDist));
+        let worldVel = flow.yz / max(flow.x, 0.06);
+        targetV = mix(targetV, vec3<f32>(dot(worldVel, U.along), ow.y, dot(worldVel, U.sea)), w);
+        targetY = mix(targetY, bed + flow.x, w);
+      }
+      let pull = clamp(couple * U.dt * 8.6, 0.0, 0.88);
       vel = mix(vel, targetV, pull);
-      let surfErr = ow.x - y;
-      vel.y += clamp(surfErr, -0.50, 0.60) * couple * U.dt * 5.2;
+      let surfErr = targetY - y;
+      vel.y += clamp(surfErr, -0.55, 0.65) * couple * U.dt * 5.6;
     }
 
-    // Shoaling & plunging breaker dynamics over the rising beach slope
+    // Shoaling, undertow shear & plunging breaker vorticity over the rising beach slope
     let depthAboveBed = max(y - bed, 0.0);
-    let bedDrag = smoothstep(0.35, 0.0, depthAboveBed) * smoothstep(11.5, -2.0, sDist);
-    vel.x *= max(0.0, 1.0 - bedDrag * U.dt * 3.8);
-    vel.z *= max(0.0, 1.0 - bedDrag * U.dt * 3.8);
+    let bedDrag = smoothstep(0.38, 0.0, depthAboveBed) * smoothstep(12.0, -2.5, sDist);
+    vel.x *= max(0.0, 1.0 - bedDrag * U.dt * 3.6);
+    vel.z *= max(0.0, 1.0 - bedDrag * U.dt * 3.6);
 
-    let brkBand = smoothstep(0.3, 2.4, sDist) * smoothstep(13.5, 5.5, sDist);
-    let upperCrest = smoothstep(0.12, 0.42, depthAboveBed) * smoothstep(-0.04, 0.22, y) * smoothstep(1.06, 0.72, y);
-    let movingIn = smoothstep(0.25, -1.1, vel.z);
-    if (brkBand * upperCrest > 0.01) {
-      let curlDrive = brkBand * upperCrest * (0.45 + 0.55 * movingIn) * clamp(U.amp * shoreExp, 0.50, 1.35);
-      vel.z -= curlDrive * 9.2 * U.dt;
-      let liftMask = smoothstep(-0.25, 0.65, vel.y) * smoothstep(0.88, 0.18, y);
-      vel.y += curlDrive * liftMask * 7.4 * U.dt;
+    let brkBand = smoothstep(0.3, 2.2, sDist) * smoothstep(14.5, 5.2, sDist);
+    // Lower-column seaward undertow under shoaling crests drives natural overturning shear (dvz/dy < 0)
+    let lowerCol = smoothstep(0.45, 0.06, depthAboveBed) * smoothstep(-0.08, -0.55, bed);
+    if (brkBand * lowerCol > 0.01) {
+      vel.z += brkBand * lowerCol * (0.45 + 0.55 * ow.w) * 3.6 * U.dt;
     }
 
-    let inSwash = smoothstep(2.6, -0.2, sDist) * smoothstep(-3.2, -0.8, sDist);
+    let upperCrest = smoothstep(0.14, 0.44, depthAboveBed) * smoothstep(-0.02, 0.24, y) * smoothstep(1.48, 0.88, y);
+    let movingIn = smoothstep(0.25, -1.0, vel.z);
+    if (brkBand * upperCrest > 0.01) {
+      let curlDrive = brkBand * upperCrest * (0.45 + 0.55 * movingIn) * clamp(U.amp * shoreExp, 0.55, 1.45);
+      // Spanwise barrel vorticity boost from P2G neighbors preserves rolling plunging curl on coarse grid
+      let ym = select(id.y - 1u, 0u, id.y == 0u);
+      let yp = min(id.y + 1u, U.gy - 1u);
+      let zm = select(id.z - 1u, 0u, id.z == 0u);
+      let zp = min(id.z + 1u, U.gz - 1u);
+      let iU = cIdx(id.x, yp, id.z);
+      let iD = cIdx(id.x, ym, id.z);
+      let iF = cIdx(id.x, id.y, zp);
+      let iB = cIdx(id.x, id.y, zm);
+      let wU = f32(atomicLoad(&acc[iU].w)) * INV_FP;
+      let wD = f32(atomicLoad(&acc[iD].w)) * INV_FP;
+      let wF = f32(atomicLoad(&acc[iF].w)) * INV_FP;
+      let wB = f32(atomicLoad(&acc[iB].w)) * INV_FP;
+      let vzU = select(vel.z, f32(atomicLoad(&acc[iU].vz)) * INV_FP / max(wU, 1e-4), wU > 0.025);
+      let vzD = select(vel.z, f32(atomicLoad(&acc[iD].vz)) * INV_FP / max(wD, 1e-4), wD > 0.025);
+      let vyF = select(vel.y, f32(atomicLoad(&acc[iF].vy)) * INV_FP / max(wF, 1e-4), wF > 0.025);
+      let vyB = select(vel.y, f32(atomicLoad(&acc[iB].vy)) * INV_FP / max(wB, 1e-4), wB > 0.025);
+      let omegaX = clamp((vzU - vzD) / (2.0 * dy) - (vyF - vyB) / (2.0 * dv), -6.0, 6.0);
+      let rollK = clamp(-omegaX * 0.14, 0.0, 0.9);
+      vel.z -= curlDrive * (10.4 + rollK * 3.8) * U.dt;
+      let liftMask = smoothstep(-0.35, 0.65, vel.y) * smoothstep(1.18, 0.22, y);
+      vel.y += curlDrive * (liftMask * 7.8 + rollK * 2.2 * smoothstep(1.05, 0.35, y)) * U.dt;
+    }
+
+    let inSwash = smoothstep(2.8, -0.2, sDist) * smoothstep(-3.8, -0.8, sDist);
     if (inSwash > 0.01 && bed > -0.10) {
-      vel.z += 2.8 * inSwash * smoothstep(0.0, 0.32, bed) * U.dt;
+      vel.z += 2.9 * inSwash * smoothstep(0.0, 0.34, bed) * U.dt;
     }
 
     if (depthAboveBed < dy * 1.2) {
@@ -421,7 +466,7 @@ fn gridForces(@builtin(global_invocation_id) id: vec3<u32>) {
   } else {
     gOld[idx] = vec4<f32>(0.0, 0.0, 0.0, 0.0);
   }
-  vel = clamp(vel, vec3<f32>(-5.5, -4.5, -5.5), vec3<f32>(5.5, 2.8, 5.5));
+  vel = clamp(vel, vec3<f32>(-6.2, -5.2, -6.5), vec3<f32>(6.2, 3.8, 6.2));
   gVel[idx] = vec4<f32>(vel, cType);
   pBufA[idx] = 0.0;
   pBufB[idx] = 0.0;
@@ -582,7 +627,7 @@ fn projectVel(@builtin(global_invocation_id) id: vec3<u32>) {
     (pU - pD) / (2.0 * dy),
     (pF - pB) / (2.0 * dv)
   );
-  vel = clamp(vel, vec3<f32>(-5.5, -4.5, -5.5), vec3<f32>(5.5, 2.8, 5.5));
+  vel = clamp(vel, vec3<f32>(-6.2, -5.2, -6.5), vec3<f32>(6.2, 3.8, 6.2));
   gVel[idx] = vec4<f32>(vel, c.w);
   gOld[idx] = vec4<f32>(vel - gOld[idx].xyz, gOld[idx].w);
 }
@@ -664,27 +709,34 @@ fn g2pAdvect(@builtin(global_invocation_id) id: vec3<u32>) {
   let tr = trilinGrid(p.x, p.y, p.z);
   let vPic = tr[0];
   let vDel = tr[1];
-  let flipRatio = 0.78;
-  // Wave pool. The body stays in the FLIP grid. A particle on the crest, in the
-  // shoal, leaves the surface on a short throw and then falls. In the air it is
-  // not pulled back into the grid, so the lip can pitch and crash.
+  let flipRatio = 0.86;
+  // Real-time FLIP plunging wave lip: body rides the divergence-free grid while
+  // crest particles detach into a forward-pitching ballistic arc that curls over
+  // the hollow face and crashes into the trough and beach sand.
   let bi0 = bedInfo(p.x, p.z);
   let ow0 = openWaveAt(p.x, p.z, p.y, bi0.x, bi0.y, bi0.z);
-  let airborne = p.y > ow0.x + 0.08 && p.y > bi0.x + 0.22;
-  let ballistic = airborne || vf0.y > 1.5 || vf0.y < -0.9;
+  let airborne = p.y > ow0.x + 0.07 && p.y > bi0.x + 0.20;
+  let ballistic = airborne || vf0.y > 1.35 || vf0.y < -0.95;
   if (ballistic) {
     vel.y -= 9.81 * U.dt;
+    // Slight air resistance + onshore wind push on airborne water ligaments
+    vel.x = mix(vel.x, U.windX * 0.15, U.dt * 0.35);
+    vel.z = mix(vel.z, U.windZ * 0.15, U.dt * 0.35);
   } else {
     vel = mix(vPic, vel + vDel, flipRatio);
   }
-  let brk = smoothstep(1.2, 3.2, bi0.y) * smoothstep(12.0, 6.5, bi0.y);
-  let skin = smoothstep(-0.04, 0.28, p.y - (ow0.x - 0.20));
-  if (!ballistic && brk * skin > 0.15 && ow0.w > 0.15 && vel.y < 1.2) {
-    vel.y = 3.6;
-    vel.z = min(vel.z, -3.1);
+  let brk = smoothstep(1.0, 3.0, bi0.y) * smoothstep(13.0, 6.0, bi0.y);
+  let skin = smoothstep(-0.04, 0.26, p.y - (ow0.x - 0.22));
+  let lipVar = fHash(i * 13u + 7u);
+  if (!ballistic && brk * skin > 0.14 && ow0.w > 0.16 && vel.y < 1.35) {
+    // Forward-arching plunging lip (smooth vertical lift + strong onshore pitch)
+    let arcK = clamp(brk * skin * ow0.w * 2.2, 0.25, 1.0);
+    vel.y = mix(vel.y, (1.75 + 1.35 * lipVar) * arcK + 0.45, 0.62);
+    vel.z = min(vel.z, -(2.9 + 1.45 * lipVar) * (0.72 + 0.28 * arcK));
+    vel.x += (fHash(i * 17u + 3u) - 0.5) * 0.85 * arcK;
   }
-  if (p.y > U.y0 + U.ly - 0.22) { vel.y = min(vel.y, 0.0); }
-  vel = clamp(vel, vec3<f32>(-5.5, -4.5, -5.5), vec3<f32>(5.5, 4.6, 5.5));
+  if (p.y > U.y0 + U.ly - 0.18) { vel.y = min(vel.y, 0.0); }
+  vel = clamp(vel, vec3<f32>(-6.2, -5.5, -6.8), vec3<f32>(6.2, 4.4, 6.2));
 
   // Direct beach-slope drainage so thin swash sheets flow smoothly down sand instead of clumping
   let above0 = p.y - bi0.x;
@@ -708,20 +760,38 @@ fn g2pAdvect(@builtin(global_invocation_id) id: vec3<u32>) {
   let floorY = max(bed + mix(0.03, 0.008, onSand), U.y0 + 0.04);
 
   var impacted = 0.0;
+  // Trough splash-down: plunging lip slams back into the water surface, creating aerated bore + rebound
+  if (ballistic && p.y <= ow0.x + 0.06 && vel.y < -0.85) {
+    let splashE = clamp((-vel.y - 0.85) * 0.42, 0.0, 1.0);
+    impacted = max(impacted, splashE);
+    vel.z -= splashE * 1.15;
+    vel.x += (lipVar - 0.5) * splashE * 1.3;
+    if (lipVar > 0.72) {
+      vel.y = 0.75 + splashE * 1.35;
+    } else {
+      vel.y *= 0.25;
+    }
+  }
   if (p.y < floorY) {
     p.y = floorY;
     let bn = bedNormalLocal(p.x, p.z);
     let vn = dot(vel, bn);
-    if (vn < -0.45) { impacted = clamp(-vn * 0.40, 0.0, 1.0); }
+    if (vn < -0.45) {
+      let imp = clamp(-vn * 0.48, 0.0, 1.0);
+      impacted = max(impacted, imp);
+      // Deflect downward plunge energy into onshore bore surge & lateral fan
+      vel.z -= imp * 0.95 * (1.0 - onSand * 0.4);
+      vel.x += (lipVar - 0.5) * imp * 1.1;
+    }
     if (vn < 0.0) { vel -= bn * vn; }
     let receding = smoothstep(-0.15, 0.35, vel.z);
-    let dragRate = mix(mix(0.65, 1.55, onSand), 0.45, receding);
+    let dragRate = mix(mix(0.60, 1.45, onSand), 0.42, receding);
     let drag = exp(-U.dt * dragRate);
     vel.x *= drag;
     vel.z *= drag;
   }
-  if (p.y > (U.y0 + U.ly) - 0.10) {
-    p.y = (U.y0 + U.ly) - 0.10;
+  if (p.y > (U.y0 + U.ly) - 0.12) {
+    p.y = (U.y0 + U.ly) - 0.12;
     vel.y = min(vel.y, 0.0);
   }
 
@@ -730,23 +800,23 @@ fn g2pAdvect(@builtin(global_invocation_id) id: vec3<u32>) {
   let activeCells = max(f32(U.gx * U.gy * U.gz) * 0.24, 1.0);
   let densScale = clamp(f32(U.pCount) / activeCells * 0.85, 1.0, 3.2);
   let nbrMass = nbrFluidMass(p.x, p.y, p.z);
-  let dryThin = smoothstep(0.28, 0.01, bed);
+  let dryThin = smoothstep(0.32, 0.01, bed);
   let cohesion = clamp(smoothstep(1.9 * densScale, 4.4 * densScale, nbrMass) * mix(1.0, dryThin, onSand), 0.0, 1.0);
 
   let sp = length(vel);
   let aboveBed = p.y - bed;
-  let plunge = smoothstep(0.16, 0.50, aboveBed) * smoothstep(-0.35, -1.5, vel.y) * smoothstep(1.0, 3.0, sp);
-  let lipCrest = smoothstep(0.16, 0.48, p.y) * smoothstep(-0.9, -2.3, vel.z) * smoothstep(12.5, 1.0, sDist);
-  let bore = smoothstep(0.28, 0.02, aboveBed) * smoothstep(-0.20, 0.24, bed) * smoothstep(0.65, 2.2, sp);
-  let foamAdd = (plunge * 2.8 + lipCrest * 1.9 + impacted * 1.8 + bore * 1.85) * U.dt;
-  let decayRate = mix(0.50, 0.24, smoothstep(0.26, 0.04, aboveBed));
+  let plunge = smoothstep(0.14, 0.48, aboveBed) * smoothstep(-0.30, -1.4, vel.y) * smoothstep(0.95, 2.9, sp);
+  let lipCrest = smoothstep(0.16, 0.52, p.y) * smoothstep(-0.9, -2.4, vel.z) * smoothstep(13.0, 1.0, sDist);
+  let bore = smoothstep(0.30, 0.02, aboveBed) * smoothstep(-0.22, 0.26, bed) * smoothstep(0.60, 2.2, sp);
+  let foamAdd = (plunge * 3.1 + lipCrest * 2.1 + impacted * 2.4 + bore * 1.95) * U.dt;
+  let decayRate = mix(0.46, 0.22, smoothstep(0.28, 0.04, aboveBed));
   foam = clamp(foam * exp(-U.dt * decayRate) + foamAdd, 0.0, 1.0);
 
   let strandedOnSand = (bed > 0.0 && aboveBed < 0.14 && nbrMass < 3.0 * densScale && vel.z > -0.45)
-    || (bed > 0.08 && sp < 0.38 && aboveBed < 0.14);
+    || (bed > 0.10 && sp < 0.36 && aboveBed < 0.14);
   let outOfBounds = (p.x < 0.35) || (p.x > U.lu - 0.35)
-    || (p.z < 0.5) || (p.z > U.lv - 0.35)
-    || (bed > 0.32) || (sDist < -2.4) || (p.y > 1.25) || strandedOnSand;
+    || (p.z < 0.4) || (p.z > U.lv - 0.35)
+    || (bed > 0.44) || (sDist < -3.6) || (p.y > 1.78) || strandedOnSand;
   var outCoh = cohesion;
   if (outOfBounds) {
     let r0 = fHash(i * 7u + U.stepSeed * 13u + 19u);
@@ -778,33 +848,49 @@ fn stepSprays(@builtin(global_invocation_id) id: vec3<u32>) {
   var vs = sprays[i].velSize;
 
   if (pl.w > 0.0) {
-    vs.y -= 9.81 * U.dt;
-    vs.x = mix(vs.x, U.windX * 0.45, U.dt * 0.9);
-    vs.z = mix(vs.z, U.windZ * 0.45, U.dt * 0.9);
-    pl = vec4<f32>(pl.xyz + vs.xyz * U.dt, pl.w - U.dt * 0.95);
-    if (pl.y < -0.5) { pl.w = 0.0; }
+    let isMist = vs.w < 0.0;
+    let grav = select(9.81, 3.4, isMist);
+    let drag = select(0.45, 1.85, isMist);
+    let windK = select(0.32, 0.78, isMist);
+    vs.y -= grav * U.dt;
+    vs.x = mix(vs.x, U.windX * windK, U.dt * drag);
+    vs.z = mix(vs.z, U.windZ * windK, U.dt * drag);
+    let lifeRate = select(1.05, 0.68, isMist);
+    pl = vec4<f32>(pl.xyz + vs.xyz * U.dt, pl.w - U.dt * lifeRate);
+    if (pl.y < -0.35) { pl.w = 0.0; }
   }
 
   if (pl.w <= 0.0 && U.pCount > 0u) {
-    let pIdx = (i * 11u + U.stepSeed * 97u) % U.pCount;
-    let pf = parts[pIdx].posFoam;
-    let vf = parts[pIdx].velFlag;
-    let sp = length(vf.xyz);
-    let bi = bedInfo(pf.x, pf.z);
-    let lip = pf.w > 0.36 && pf.y > bi.x + 0.08 && sp > 1.1 && vf.z < -0.35 && bi.y > -0.5 && bi.y < 11.0;
-    let highEnergy = (pf.w > 0.52 || (pf.y > bi.x + 0.30 && vf.z < -1.6 && sp > 2.2) || lip)
-      && bi.y > -1.0 && bi.y < 13.0 && pf.y < 0.92;
-    if (highEnergy) {
-      let r0 = fHash(i * 5u + U.stepSeed * 19u + 11u);
-      let r1 = fHash(i * 5u + U.stepSeed * 37u + 53u);
-      let r2 = fHash(i * 5u + U.stepSeed * 61u + 97u);
-      let wxz = toWorldXZ(pf.x, pf.z);
-      let wVelXZ = U.along * (vf.x + (r0 - 0.5) * 1.4) + U.sea * (vf.z * 0.72 - 0.45 - r1 * 0.9);
-      let wy = max(pf.y + 0.06, bi.x + 0.10);
-      let wvy = 1.05 + r2 * 1.7 + max(-vf.y, 0.0) * 0.4;
-      pl = vec4<f32>(wxz.x, wy, wxz.y, 0.22 + r1 * 0.34);
-      // Fine mist droplets (~0.8–1.8 cm). Larger billboards read as translucent spheres.
-      vs = vec4<f32>(wVelXZ.x, wvy, wVelXZ.y, 0.008 + r0 * 0.010);
+    // Probe up to 3 candidate FLIP particles so crashes reliably burst with ballistic spray & mist
+    for (var probe = 0u; probe < 3u; probe++) {
+      let pIdx = (i * 11u + U.stepSeed * 97u + probe * 3571u) % U.pCount;
+      let pf = parts[pIdx].posFoam;
+      let vf = parts[pIdx].velFlag;
+      if (vf.w < 0.15) { continue; }
+      let sp = length(vf.xyz);
+      let bi = bedInfo(pf.x, pf.z);
+      let lip = pf.w > 0.30 && pf.y > bi.x + 0.08 && sp > 1.05 && vf.z < -0.4 && bi.y > -1.0 && bi.y < 12.0;
+      let plungeImp = (vf.y < -0.75 || pf.w > 0.48) && sp > 1.35 && bi.y > -1.8 && bi.y < 13.0;
+      let boreCrash = pf.w > 0.42 && pf.y > bi.x + 0.04 && sp > 1.65 && bi.y > -2.4 && bi.y < 8.0;
+      if ((lip || plungeImp || boreCrash) && pf.y < 1.65) {
+        let r0 = fHash(i * 5u + U.stepSeed * 19u + probe * 7u + 11u);
+        let r1 = fHash(i * 5u + U.stepSeed * 37u + probe * 13u + 53u);
+        let r2 = fHash(i * 5u + U.stepSeed * 61u + probe * 23u + 97u);
+        let wxz = toWorldXZ(pf.x, pf.z);
+        let isMist = r2 > 0.56;
+        let fanX = (r0 - 0.5) * select(2.6, 1.8, isMist);
+        let fanZ = select(vf.z * 0.78 - 0.65 - r1 * 1.45, vf.z * 0.45 - 0.35 - r1 * 0.75, isMist);
+        let wVelXZ = U.along * (vf.x * 0.85 + fanX) + U.sea * fanZ;
+        let wy = max(pf.y + 0.05, bi.x + 0.08);
+        let impLift = max(-vf.y, 0.0) * 0.65 + smoothstep(1.2, 3.8, sp) * 1.1;
+        let wvy = select(1.45 + r1 * 2.15 + impLift, 0.75 + r1 * 1.25 + impLift * 0.45, isMist);
+        let life = select(0.32 + r1 * 0.46, 0.55 + r1 * 0.65, isMist);
+        // Positive size = crisp ballistic splash droplet/jet; negative size = soft sunlit sea-mist plume.
+        let sz = select(0.018 + r0 * 0.026, -(0.055 + r0 * 0.075), isMist);
+        pl = vec4<f32>(wxz.x, wy, wxz.y, life);
+        vs = vec4<f32>(wVelXZ.x, wvy, wVelXZ.y, sz);
+        break;
+      }
     }
   }
   sprays[i].posLife = pl;
@@ -966,7 +1052,7 @@ struct SplatV {
   // Soft near/far LOD bands — hard 1.3 / 230 cuts made the sheet pop when approaching
   // from altitude or any angle. Cull only past the fade floor/ceiling.
   let nearFade = smoothstep(0.55, 2.8, dist);
-  let farFade = smoothstep(320.0, 170.0, dist);
+  let farFade = smoothstep(360.0, 140.0, dist);
   let rangeFade = nearFade * farFade;
   if (rangeFade < 0.01 || dist < 0.35) {
     o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
@@ -984,8 +1070,8 @@ struct SplatV {
   let wp = worldC + F.right * (c.x * radH) + F.upv * (c.y * radV);
   o.clip = F.viewProj * vec4<f32>(wp, 1.0);
   o.worldC = worldC;
-  let edgeU = smoothstep(0.5, 5.5, pf.x) * smoothstep(S.lu - 0.5, S.lu - 5.5, pf.x);
-  let edgeV = smoothstep(S.lv - 0.5, S.lv - 6.0, pf.z);
+  let edgeU = smoothstep(0.5, 8.5, pf.x) * smoothstep(S.lu - 0.5, S.lu - 8.5, pf.x);
+  let edgeV = smoothstep(S.lv - 0.5, S.lv - 8.5, pf.z);
   let underFade = 1.0 - smoothstep(0.45, 0.82, F.under);
   let speed = clamp(length(vf.xyz) * 0.22, 0.0, 1.5);
   o.info = vec4<f32>(radH, pf.w, speed, edgeU * edgeV * coh * rangeFade * underFade);
@@ -1044,7 +1130,7 @@ struct SplatOut {
   let worldC = vec3<f32>(wxz.x, pf.y, wxz.y);
   let dist = dot(worldC - F.camPos, F.fwd);
   let nearFade = smoothstep(0.55, 2.8, dist);
-  let farFade = smoothstep(320.0, 170.0, dist);
+  let farFade = smoothstep(360.0, 140.0, dist);
   let rangeFade = nearFade * farFade;
   if (rangeFade < 0.01 || dist < 0.35) {
     o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
@@ -1060,8 +1146,8 @@ struct SplatOut {
   let wp = worldC + F.right * (c.x * radH) + F.upv * (c.y * radV);
   o.clip = F.viewProj * vec4<f32>(wp, 1.0);
   o.worldC = worldC;
-  let edgeU = smoothstep(0.5, 5.5, pf.x) * smoothstep(S.lu - 0.5, S.lu - 5.5, pf.x);
-  let edgeV = smoothstep(S.lv - 0.5, S.lv - 6.0, pf.z);
+  let edgeU = smoothstep(0.5, 8.5, pf.x) * smoothstep(S.lu - 0.5, S.lu - 8.5, pf.x);
+  let edgeV = smoothstep(S.lv - 0.5, S.lv - 8.5, pf.z);
   let underFade = 1.0 - smoothstep(0.45, 0.82, F.under);
   o.info = vec4<f32>(baseR, pf.w, 0.0, edgeU * edgeV * coh * rangeFade * underFade);
   o.radV = radV;
@@ -1091,6 +1177,7 @@ struct SprayV {
   @location(1) alpha: f32,
   @location(2) dist: f32,
   @location(3) foam: f32,
+  @location(4) viewDir: vec3<f32>,
 }
 
 @vertex fn vsSpray(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> SprayV {
@@ -1103,29 +1190,47 @@ struct SprayV {
   let vs = sprays[ii].velSize;
   var o: SprayV;
   o.uv = c;
-  o.foam = 1.0;
+  o.foam = 0.0;
+  o.viewDir = vec3<f32>(0.0, 0.0, -1.0);
   if (pl.w <= 0.01 || F.under > 0.65) {
     o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
     o.alpha = 0.0;
     o.dist = 0.0;
-    o.foam = 0.0;
     return o;
   }
-  let d = dot(pl.xyz - F.camPos, F.fwd);
-  if (d < 0.8 || d > 170.0) {
+  let toP = pl.xyz - F.camPos;
+  let d = dot(toP, F.fwd);
+  if (d < 0.75 || d > 195.0) {
     o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
     o.alpha = 0.0;
     o.dist = 0.0;
-    o.foam = 0.0;
     return o;
   }
-  let lifeFade = clamp(pl.w * 2.8, 0.0, 1.0) * smoothstep(0.0, 0.18, pl.w);
-  // Keep mist sprites tiny and slightly flattened so they read as spray, not glass beads.
-  let rad = min(vs.w * (1.0 + (1.0 - clamp(pl.w, 0.0, 1.0)) * 0.45), d * 0.0048);
-  let wp = pl.xyz + F.right * (c.x * rad * 1.15) + F.upv * (c.y * rad * 0.72);
+  let isMist = vs.w < 0.0;
+  let rawSz = abs(vs.w);
+  let age = clamp(1.0 - pl.w * select(1.4, 0.9, isMist), 0.0, 1.0);
+  let lifeFade = smoothstep(0.0, 0.16, pl.w) * smoothstep(0.0, 0.10, age + 0.08);
+  // Ballistic liquid droplets stretch along projected screen-space velocity; sea-mist expands softly.
+  let vxS = dot(vs.xyz, F.right);
+  let vyS = dot(vs.xyz, F.upv);
+  let vLenS = length(vec2<f32>(vxS, vyS));
+  var axA = F.right;
+  var axB = F.upv;
+  if (!isMist && vLenS > 0.25) {
+    let dirS = vec2<f32>(vxS, vyS) / vLenS;
+    axA = F.right * dirS.x + F.upv * dirS.y;
+    axB = -F.right * dirS.y + F.upv * dirS.x;
+  }
+  let capRad = select(d * 0.0085, d * 0.018, isMist);
+  let rad = min(rawSz * (1.0 + age * select(0.35, 1.35, isMist)), capRad);
+  let stretch = select(clamp(1.0 + vLenS * 0.38, 1.0, 2.9), 1.15, isMist);
+  let wp = pl.xyz + axA * (c.x * rad * stretch) + axB * (c.y * rad * select(0.75, 0.85, isMist));
   o.clip = F.viewProj * vec4<f32>(wp, 1.0);
-  o.alpha = lifeFade * 0.28 * smoothstep(140.0, 18.0, d);
+  o.alpha = lifeFade * select(0.68, 0.34, isMist) * smoothstep(175.0, 20.0, d);
   o.dist = d;
+  // foam channel encodes mist class (1.0 = sea-mist wisp, 0.0 = crisp ballistic droplet streak)
+  o.foam = select(0.0, 1.0, isMist);
+  o.viewDir = normalize(toP);
   return o;
 }
 
@@ -1135,12 +1240,23 @@ struct SprayV {
   let pxScene = vec2<i32>(clamp(in.clip.xy, vec2<f32>(0.0), F.res - 1.0));
   let scZ = textureLoad(sceneDepth, pxScene, 0);
   if (in.clip.z >= scZ) { discard; }
-  // Soft mist falloff — a hard bright core looks like a floating sphere.
-  let core = exp(-r2 * 6.2) * (1.0 - r2 * r2);
-  let sunLift = clamp(F.sunDir.y * 1.8 + 0.35, 0.25, 1.15);
-  let waterMist = mix(F.horiz * 0.85, vec3<f32>(0.72, 0.86, 0.90) * (0.55 + 0.40 * F.sunCol), 0.58) * sunLift;
-  let col = clamp(waterMist / (vec3<f32>(1.0) + waterMist * 0.35), vec3<f32>(0.0), vec3<f32>(1.0));
-  return vec4<f32>(col, core * in.alpha);
+  let isMist = in.foam > 0.5;
+  let core = select(exp(-r2 * 4.4), exp(-r2 * 2.6), isMist) * (1.0 - r2 * r2);
+  // Physical Mie forward-scatter backlit glow + sun diffuse + sky ambient fill
+  let mu = max(dot(in.viewDir, F.sunDir), 0.0);
+  let mie = pow(mu, 5.0) * 1.35 + pow(mu, 18.0) * 1.15;
+  let sunVis = smoothstep(-0.04, 0.14, F.sunDir.y);
+  let skyFill = F.horiz * mix(0.68, 0.58, in.foam) * (0.55 + 0.45 * sunVis);
+  let sunLit = F.sunCol * (0.48 + mie * mix(0.65, 1.05, in.foam)) * sunVis;
+  let tint = mix(vec3<f32>(0.88, 0.95, 0.96), vec3<f32>(0.96, 0.98, 0.99), in.foam);
+  let hdr = (skyFill + sunLit * 0.72) * tint * F.exposure;
+  // Filmic shoulder + sRGB encode matching tonemap()
+  let a = hdr * (2.51 * hdr + 0.03);
+  let b = hdr * (2.43 * hdr + 0.59) + 0.14;
+  let s = a / b;
+  let mapped = clamp(s / (1.0 + max(s - 0.94, vec3<f32>(0.0)) * 0.55), vec3<f32>(0.0), vec3<f32>(1.0));
+  let col = pow(mapped, vec3<f32>(0.4545));
+  return vec4<f32>(col, clamp(core * in.alpha, 0.0, 0.88));
 }
 
 // Free droplets. The body of the water stays the one mesh. These are the
@@ -1154,6 +1270,7 @@ struct SprayV {
   var o: SprayV;
   o.uv = c;
   o.foam = 0.0;
+  o.viewDir = vec3<f32>(0.0, 0.0, -1.0);
   let n = arrayLength(&parts);
   let ii = inst * 6u;
   if (ii >= n || F.under > 0.82) {
@@ -1314,6 +1431,8 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
   const msaa = (opts && opts.msaa) || 1;
   const swapFmt = (opts && opts.swapFormat) || 'bgra8unorm';
   const geoLayout = opts && opts.geoLayout;
+  const coastFluid = opts && opts.coastFluid;
+  if (!coastFluid) throw new Error('createShore requires coastFluid (world shoreline flow)');
   const initQ = (opts && opts.fluidQuality) || 'med';
 
   const bedData = new Float32Array(nx * nz * 4);
@@ -1461,7 +1580,9 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
       { binding: 9, visibility: CS, texture: { sampleType: 'float', viewDimension: '2d-array' } },
       { binding: 10, visibility: CS, texture: { sampleType: 'unfilterable-float' } },
       { binding: 11, visibility: CS, storageTexture: { access: 'write-only', format: 'rgba16float' } },
-      { binding: 12, visibility: CS, storageTexture: { access: 'write-only', format: 'rgba16float' } }
+      { binding: 12, visibility: CS, storageTexture: { access: 'write-only', format: 'rgba16float' } },
+      { binding: 13, visibility: CS, buffer: { type: 'read-only-storage' } },
+      { binding: 14, visibility: CS, buffer: { type: 'uniform' } }
     ]
   });
   const simPL = device.createPipelineLayout({ bindGroupLayouts: [simLayout] });
@@ -1503,7 +1624,9 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
       { binding: 9, resource: oceanArrView },
       { binding: 10, resource: srcW },
       { binding: 11, resource: dstW },
-      { binding: 12, resource: stateView }
+      { binding: 12, resource: stateView },
+      { binding: 13, resource: { buffer: coastFluid.state } },
+      { binding: 14, resource: { buffer: coastFluid.uniforms } }
     ]
   });
   const simBGs = [makeSimBG(wetViews[0], wetViews[1]), makeSimBG(wetViews[1], wetViews[0])];
@@ -1596,7 +1719,7 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
   let ssfrZA = null, ssfrZB = null, ssfrZViewA = null, ssfrZViewB = null;
   let ssfrAA = null, ssfrAB = null, ssfrAViewA = null, ssfrAViewB = null;
   let ssfrTA = null, ssfrTB = null, ssfrTViewA = null, ssfrTViewB = null;
-  let ssfrBG = null, blurBGH1 = null, blurBGV1 = null, blurBGH2 = null, blurBGV2 = null;
+  let ssfrBG = null, coastSprayBG = null, blurBGH1 = null, blurBGV1 = null, blurBGH2 = null, blurBGV2 = null;
   let lastSceneDepth = null, lastViewW = 2, lastViewH = 2;
 
   let preset = FLUID_PRESETS[initQ] || FLUID_PRESETS.med;
@@ -1663,15 +1786,17 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
       blurBGV2 = mkBlurBG(blurUBufV2, ssfrZViewB, ssfrAViewB, ssfrTViewB, ssfrZViewA, ssfrAViewA, ssfrTViewA);
     }
     if (sceneDepthView) {
-      ssfrBG = device.createBindGroup({
+      const sprayGroup = (spray) => device.createBindGroup({
         layout: ssfrLayout,
         entries: [
           { binding: 0, resource: { buffer: splatUBuf } },
           { binding: 1, resource: { buffer: partBuf } },
-          { binding: 2, resource: { buffer: sprayBuf } },
+          { binding: 2, resource: { buffer: spray } },
           { binding: 3, resource: sceneDepthView }
         ]
       });
+      ssfrBG = sprayGroup(sprayBuf);
+      coastSprayBG = sprayGroup(coastFluid.spray);
     }
     return sizeChanged;
   }
@@ -1691,13 +1816,13 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
       holdRemap = false;
       return;
     }
-    // Wider hysteresis than the #116 stamp so an 80 m patch slides instead of popping.
+    // Extra-wide hysteresis so the 80 m FLIP patch slides instead of popping.
     // Enter reseed only on a large jump / reverse look; exit once settled.
     // Enter remap on a moderate slide; keep remapping until back inside the deadband.
-    if (dist > 42.0 || cosA < 0.42) holdReseed = true;
-    else if (dist < 18.0 && cosA > 0.78) holdReseed = false;
-    if (dist > 9.0) holdRemap = true;
-    else if (dist < 4.5) holdRemap = false;
+    if (dist > 55.0 || cosA < 0.32) holdReseed = true;
+    else if (dist < 22.0 && cosA > 0.82) holdReseed = false;
+    if (dist > 7.0) holdRemap = true;
+    else if (dist < 3.2) holdRemap = false;
 
     if (holdReseed) {
       uploadBedForAnchor(best);
@@ -1731,7 +1856,7 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     fuF[28] = oldSeaX; fuF[29] = oldSeaZ; fuF[30] = 0; fuF[31] = 0;
     device.queue.writeBuffer(fluidUBuf, 0, fuBuf);
 
-    // SSFR splat + dual-pass bilateral blur (#114-era particle surface).
+    // SSFR splat + stride-2 fuse blur + compact r=3 stride-1 polish (eliminates odd/even stride checkerboard).
     const isPosDbg = debugMode === 2;
     suF[0] = originX; suF[1] = originZ; suF[2] = lu; suF[3] = lv;
     suF[4] = alongX; suF[5] = alongZ; suF[6] = seaX; suF[7] = seaZ;
@@ -1739,7 +1864,7 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     device.queue.writeBuffer(splatUBuf, 0, suF);
 
     const r1 = isPosDbg ? 0 : preset.blurRad;
-    const r2 = isPosDbg ? 0 : Math.max(3, preset.blurRad - 2);
+    const r2 = isPosDbg ? 0 : 3;
     bH1[0] = 1; bH1[1] = 0; bH1[2] = r1; bH1[3] = ssfrW; bH1[4] = ssfrH; bH1[5] = 2;
     bV1[0] = 0; bV1[1] = 1; bV1[2] = r1; bV1[3] = ssfrW; bV1[4] = ssfrH; bV1[5] = 2;
     bH2[0] = 1; bH2[1] = 0; bH2[2] = r2; bH2[3] = ssfrW; bH2[4] = ssfrH; bH2[5] = 1;
@@ -1804,6 +1929,7 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     }
     if (needsReseed) {
       cp.setPipeline(cPipes.seedParts);
+      // Full buffer: deactivate slots above U.pCount after quality changes.
       cp.dispatchWorkgroups(Math.ceil(FLUID_MAX_P / 256));
       if (preset.spray > 0) {
         cp.setPipeline(cPipes.seedSprays);
@@ -1896,9 +2022,8 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
       const bp = enc.beginComputePass();
       bp.setPipeline(blurPipe);
       const bx = Math.ceil(ssfrW / 8), by = Math.ceil(ssfrH / 8);
-      // 2-pass separable narrow-range bilateral filter on depth + attr + thickness:
-      // Pass 1 (adaptive stride 2 in near-field) fuses fine particles into one continuous liquid sheet;
-      // Pass 2 (stride 1 polish) smooths residual micro-curvature for silky reflections.
+      // Pass 1 (adaptive stride 2) fuses particles into one sheet; compact Pass 2 (r=3, stride 1)
+      // removes stride-2 odd/even normal interleaving at ~40% of the old polish cost.
       bp.setBindGroup(0, blurBGH1); bp.dispatchWorkgroups(bx, by);
       bp.setBindGroup(0, blurBGV1); bp.dispatchWorkgroups(bx, by);
       bp.setBindGroup(0, blurBGH2); bp.dispatchWorkgroups(bx, by);
@@ -1907,13 +2032,17 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     }
   }
 
-  function drawSpray(pass, geoBG) {
+  function drawSpray(pass, geoBG, coastEnabled) {
     // #114-era fine sea-mist spray from plunging lips (not shore splash spheres).
     if (preset.spray <= 0 || !ssfrBG || debugMode === 3) return;
     pass.setPipeline(sprayPipe);
     pass.setBindGroup(0, geoBG);
     pass.setBindGroup(1, ssfrBG);
     pass.draw(6, preset.spray);
+    if (coastEnabled && coastSprayBG) {
+      pass.setBindGroup(1, coastSprayBG);
+      pass.draw(6, COAST_SPRAY);
+    }
   }
 
   function drawDroplets() {
@@ -2002,6 +2131,7 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     drawSpray: drawSpray,
     drawDroplets: drawDroplets,
     setQuality: setQuality,
+    isEnabled: () => preset.particles > 0,
     getStats: getStats,
     dumpParticles: dumpParticles,
     setDebug: (m) => { debugMode = m | 0; }
