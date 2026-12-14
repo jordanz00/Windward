@@ -21,19 +21,25 @@ test('foam is optical depth with soft density, not chalk albedo', () => {
   assert.match(shaders, /densSoft = dens \* mix/);
   assert.match(shaders, /alb = vec3<f32>\(0\.78, 0\.82, 0\.80\)/);
   assert.match(shaders, /foamOptical\(col, foamCol/);
+  assert.match(shaders, /keep = mix\(1\.0, 0\.22, densSoft\)/);
 });
 
 test('wet beach is de-lacquered: waterFresnel + residual lobe, not pow5 chrome', () => {
   assert.match(shaders, /fn reflectStack/);
   assert.match(shaders, /frWet = waterFresnel\(ndvW, filmRough\)/);
   assert.match(shaders, /residual = sat\(washFilm - terrainMat\.wet/);
-  assert.match(shaders, /frWet \* filmK \* residual \* 0\.58/);
+  assert.match(shaders, /frWet \* filmK \* residual \* 0\.34/);
   assert.match(shaders, /mix\(n, vec3<f32>\(0\.0, 1\.0, 0\.0\), 0\.48\)/);
+  assert.match(shaders, /wetFog = airMix\(wetRefl/);
 });
 
 test('thin SSFR swash becomes wet dielectric film with soft Fresnel', () => {
-  assert.match(shaders, /thinSwash = smoothstep\(0\.42, 0\.08, thick\)/);
+  assert.match(shaders, /thinSwash = smoothstep\(0\.52, 0\.06, thick\)/);
   assert.match(shaders, /wetAlb = sceneCol \* vec3/);
-  assert.match(shaders, /mix\(1\.0, 0\.32, thinSwash\)/);
+  assert.match(shaders, /mix\(1\.0, 0\.16, thinSwash\)/);
   assert.match(health, /rit-photoreal-look\.test/);
+});
+
+test('FFT sheet uses reflectStack with SSFR (one water reflection model)', () => {
+  assert.match(shaders, /reflectStack\(in\.world, Rdir, rough, foam\) \* reflK/);
 });

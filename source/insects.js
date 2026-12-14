@@ -410,13 +410,18 @@ BugLife.prototype.newHome = function (a, cx, cz) {
   if (B.id === 'beetle') { a.y = a.hy; a.t = 1 + rnd() * 3; }
   return true;
 };
-// How much of each kind is out, from the hour, the rain, the wind and the cloud.
+// How much of each kind is out, from the hour, the rain, the wind, the cloud,
+// and plant vigor at the observer (food/cover from the living field).
 BugLife.prototype.levels = function () {
   const sim = envSimHooks();
   const sy = sim.sunY, day = smooth01(0.0, 0.25, sy), low = smooth01(0.5, 0.18, sy) * smooth01(-0.1, 0.0, sy);
   const dark = smooth01(0.08, -0.06, sy), dry = 1 - Math.min(1, sim.rain * 3), calm = 1 - smooth01(7, 12, sim.speed), bright = 1 - 0.6 * sim.cover;
   // Morning ramp: insects wake gradually after first light.
   const morn = smooth01(5.8, 8.5, sim.hour) * (1 - smooth01(10, 12, sim.hour));
+  const field = typeof envFieldAt === 'function' ? envFieldAt(this.cx || 0, this.cz || 0) : null;
+  const vigor = field && field.vigor != null ? field.vigor : 0.55;
+  // Drought thins insects; never hard-zero so a dry ridge still has a few.
+  const food = 0.28 + 0.72 * vigor;
   const L = this.lvl;
   L[0] = dry * Math.max(day * (0.35 + 0.65 * bright), 0.55 * low) * (0.55 + 0.45 * morn + 0.45 * day);
   L[1] = day * dry * calm * bright * (0.5 + 0.5 * morn + 0.5 * day);
@@ -429,6 +434,7 @@ BugLife.prototype.levels = function () {
   L[7] = 0.5 + 0.5 * dry; L[8] = 1 - sim.rain * 0.85;
   L[9] = dark * dry * calm * (0.7 + 0.3 * (1 - sim.cover));
   for (let i = 10; i < L.length; i++) L[i] = day * dry * calm * bright;
+  for (let i = 0; i < L.length; i++) L[i] *= food;
 };
 BugLife.prototype.update = function (dt, time, cx, cy, cz) {
   if (typeof fieldHabitatAt === 'function') this.place = fieldHabitatAt(cx, cz);

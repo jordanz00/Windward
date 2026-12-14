@@ -208,14 +208,18 @@ BirdLife.prototype.levels = function () {
   const dawn = smooth01(5.5, 7.5, sim.hour) * (1 - smooth01(9, 11, sim.hour));
   const dusk = smooth01(16.5, 18, sim.hour) * (1 - smooth01(19.5, 21, sim.hour));
   const dry = 1 - Math.min(1, sim.rain * 2.8), calm = 1 - smooth01(9, 14, sim.speed);
+  // Forest birds track plant vigor → insect food at the observer. Sea/coast keep the clock.
+  const field = typeof envFieldAt === 'function' ? envFieldAt(this.cx || 0, this.cz || 0) : null;
+  const vigor = field && field.vigor != null ? field.vigor : 0.55;
+  const forage = 0.35 + 0.65 * vigor;
   const L = this.lvl;
   L[0] = Math.max(day, dusk * 0.7) * dry; // frigate
   L[1] = day * dry * (0.6 + 0.4 * calm); // pelican
   L[2] = day * dry; // tern
   L[3] = day * dry * (0.5 + 0.5 * calm); // sandpiper
   L[4] = day * dry * calm; // egret
-  L[5] = day * dry * calm * (0.45 + 0.55 * dawn + 0.35 * dusk); // parrot
-  L[6] = day * dry * calm * (0.5 + 0.8 * dawn); // flycatcher
+  L[5] = day * dry * calm * (0.45 + 0.55 * dawn + 0.35 * dusk) * forage; // parrot
+  L[6] = day * dry * calm * (0.5 + 0.8 * dawn) * forage; // flycatcher
   L[7] = Math.max(day, dusk) * dry * (0.4 + 0.6 * dawn + 0.5 * dusk);
   for (let i = 8; i < L.length; i++) L[i] = day * dry * calm;
   if (dark > 0.7) for (let i = 0; i < L.length; i++) L[i] *= 1 - dark * 0.92;

@@ -159,7 +159,7 @@ function dielectricF0(leaf, gloss, wet) {
   assert(tamt(1, 1, 1) > tamt(1, 1, 0), 'view-aligned sun raises the transmission lobe');
   assert(shaderSrc.includes('WPR-05 / OpenPBR thin-walled leaf'), 'evalBRDF documents WPR-05 thin-leaf');
   assert(shaderSrc.includes('vec3<f32>(0.88, 0.22, 0.52)'), 'chlorophyll extinction stays in evalBRDF');
-  assert(shaderSrc.includes('roof * leafK * 0.20'), 'canopy multi-scatter bounce stays under the roof');
+  assert(shaderSrc.includes('roof * leafK * 0.28'), 'canopy multi-scatter bounce stays under the roof');
   assert(!shaderSrc.includes('vec3<f32>(0.45, 1.55, 0.32)'), 'unbounded Crytek RGB boost is gone');
   assert(!shaderSrc.includes('vec3<f32>(0.42, 1.12, 0.36)'), 'crown mesh does not add a second RGB SSS lobe');
   ok('WPR-05 thin-leaf energy order');

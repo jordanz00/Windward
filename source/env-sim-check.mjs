@@ -123,11 +123,14 @@ check('birds flocks read envSimHooks', birdsSrc.includes('envSimHooks()'));
 check('birds wind uses envSimWindAt', birdsSrc.includes('envSimWindAt(f.cx, f.cz)'));
 check('birds have no bare envWindAt', !/\benvWindAt\s*\(/.test(birdsSrc));
 check('insects levels read envSimHooks', insectsSrc.includes('envSimHooks()'));
+check('insects levels read envFieldAt vigor', insectsSrc.includes('envFieldAt(') && insectsSrc.includes('field.vigor'));
 check('insects wind uses envSimWindAt', insectsSrc.includes('envSimWindAt('));
 check('insects have no bare envWindAt', !/\benvWindAt\s*\(/.test(insectsSrc));
 check('insects rain not via opaque env.v[1]', !/wwWeatherDrop\(\s*env\.v\[1\]/.test(insectsSrc));
+check('birds forest forage reads envFieldAt vigor', birdsSrc.includes('envFieldAt(') && birdsSrc.includes('field.vigor'));
 check('fish schools use envSimWindAt', fishSrc.includes('envSimWindAt(s.cx, s.cz)'));
 check('fish speed via envSimHooks', fishSrc.includes('envSimHooks().speed'));
+check('envFieldAt exposes vigor', envSimSrc.includes('vigor:') || envSimSrc.includes('vigor ='));
 check('no parallel WEATHER table in env-sim', !envSimSrc.includes('const WEATHER'));
 check('env-sim never writes env.v', !/env\.v\[\d+\]\s*=/.test(envSimSrc));
 

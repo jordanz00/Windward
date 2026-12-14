@@ -139,8 +139,37 @@ test('the named field read matches the grid', () => {
   ctx.fieldClimateBind(w);
   w.moist.fill(0.8);
   const sample = ctx.envFieldAt(0, 0);
-  assert.equal(sample.schemaVersion, 1);
+  assert.equal(sample.schemaVersion, 2);
   assert.ok(Math.abs(sample.moisture - 0.8) < 1e-6);
   assert.equal(sample.habitat, 'wet forest');
+  assert.ok(sample.vigor > 0.7, 'vigor ' + sample.vigor);
   assert.equal(ctx.envSim.schemaVersion, 2);
+});
+
+test('plant vigor is high near habitat ideal moisture and low in drought', () => {
+  climate(0, 0.2, 0);
+  const w = paintWorld(4, -70, 0.2);
+  ctx.fieldClimateBind(w);
+  w.moist.fill(0.72);
+  const lush = ctx.fieldPlantVigorAt(0, 0);
+  w.moist.fill(0);
+  const drought = ctx.fieldPlantVigorAt(0, 0);
+  assert.ok(lush > 0.85, 'lush ' + lush);
+  assert.ok(drought < 0.45, 'drought ' + drought);
+  assert.ok(lush > drought + 0.4, lush + ' vs ' + drought);
+});
+
+test('a dry week then rain recovers vigor without remeshing', () => {
+  climate(0, 0.5, 0);
+  const w = paintWorld(4, -70, 0.2);
+  ctx.fieldClimateBind(w);
+  w.moist.fill(0);
+  const dry = ctx.fieldPlantVigorAt(0, 0);
+  climate(1, 0, 1);
+  assert.equal(ctx.fieldClimateAdvance(24), true);
+  const after = ctx.fieldPlantVigorAt(0, 0);
+  assert.ok(after > dry + 0.2, dry + ' → ' + after);
+  const sample = ctx.envFieldAt(0, 0);
+  assert.equal(sample.schemaVersion, 2);
+  assert.ok(Math.abs(sample.vigor - after) < 1e-9);
 });

@@ -39,7 +39,13 @@ function record(name, ok, detail) {
 }
 
 function runNode(scriptRel, extraArgs = []) {
-  const r = spawnSync(process.execPath, [join(root, scriptRel), ...extraArgs], {
+  const full = join(root, scriptRel);
+  // node:test files need `--test` so failed assertions set a non-zero exit code.
+  const useTestRunner = scriptRel.endsWith('.test.mjs')
+    && existsSync(full)
+    && readFileSync(full, 'utf8').includes("node:test");
+  const argv = useTestRunner ? ['--test', full, ...extraArgs] : [full, ...extraArgs];
+  const r = spawnSync(process.execPath, argv, {
     cwd: root,
     encoding: 'utf8',
     timeout: 180000,
@@ -201,7 +207,7 @@ if (existsSync(join(root, 'source', 'security-gate.mjs'))) {
 }
 
 // 7. Fast Node unit checks
-for (const checkFile of ['source/wildlife-check.mjs', 'source/astro-check.mjs', 'source/stream-check.mjs', 'source/ocean-check.mjs', 'source/ocean-optics-check.mjs', 'source/sky-check.mjs', 'source/light-check.mjs', 'source/material-check.mjs', 'source/terrain-zone-check.mjs', 'source/underwater-check.mjs', 'source/seafloor-coverage-check.mjs', 'source/audio-mix-check.mjs', 'source/audio-graph-check.mjs', 'source/ambient-soundscape.test.mjs', 'source/low-power-pass.test.mjs', 'source/webgpu-boot.test.mjs', 'source/pages-black-boot.test.mjs', 'source/shore-crash-sim.test.mjs', 'source/rit-photoreal-look.test.mjs', 'source/rit-organic-foliage.test.mjs', 'source/world-gen-check.mjs', 'source/lod-coverage-check.mjs', 'source/scale-check.mjs', 'source/explore-check.mjs', 'source/perf-drain-check.mjs', 'source/wind-check.mjs', 'source/env-sim-check.mjs']) {
+for (const checkFile of ['source/wildlife-check.mjs', 'source/astro-check.mjs', 'source/stream-check.mjs', 'source/ocean-check.mjs', 'source/ocean-optics-check.mjs', 'source/sky-check.mjs', 'source/light-check.mjs', 'source/material-check.mjs', 'source/terrain-zone-check.mjs', 'source/underwater-check.mjs', 'source/seafloor-coverage-check.mjs', 'source/audio-mix-check.mjs', 'source/audio-graph-check.mjs', 'source/ambient-soundscape.test.mjs', 'source/low-power-pass.test.mjs', 'source/webgpu-boot.test.mjs', 'source/pages-black-boot.test.mjs', 'source/shore-crash-sim.test.mjs', 'source/rit-photoreal-look.test.mjs', 'source/rit-photoreal-push.test.mjs', 'source/rit-organic-foliage.test.mjs', 'source/world-gen-check.mjs', 'source/lod-coverage-check.mjs', 'source/scale-check.mjs', 'source/explore-check.mjs', 'source/perf-drain-check.mjs', 'source/wind-check.mjs', 'source/env-sim-check.mjs', 'source/field-climate.test.mjs']) {
   const name = checkFile.replace(/^source\/|\.mjs$/g, '');
   if (!existsSync(join(root, checkFile))) {
     record(name, false, `missing ${checkFile}`);

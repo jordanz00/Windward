@@ -745,3 +745,24 @@ function fieldHabitatAt(x, z) {
   if (m > 0.55 && h > 1.6 && coast < -12) return 'wet forest';
   return 'dry scrub';
 }
+
+// Plant condition from remembered moisture and habitat. Not a new mesh and not
+// growth/death yet — a 0..1 vigor that animals and placers can read. Ideal
+// moisture is habitat-specific; drought and saturation both hurt. Marine classes
+// return 0 so terrestrial consumers do not invent phantom forage at sea.
+function fieldPlantVigorAt(x, z) {
+  const remembered = fieldMemoryAt(x, z);
+  if (remembered == null) return 0.55;
+  const hab = fieldHabitatAt(x, z);
+  if (hab === 'open ocean' || hab === 'reef') return 0;
+  let ideal = 0.52, width = 0.34;
+  if (hab === 'wet forest' || hab === 'fresh water') { ideal = 0.72; width = 0.26; }
+  else if (hab === 'strand' || hab === 'beach') { ideal = 0.34; width = 0.28; }
+  else if (hab === 'ridge') { ideal = 0.38; width = 0.42; }
+  else if (hab === 'dry scrub') { ideal = 0.45; width = 0.36; }
+  const d = (remembered - ideal) / width;
+  let v = Math.exp(-d * d);
+  if (v < 0.02) v = 0.02;
+  if (v > 1) v = 1;
+  return v;
+}

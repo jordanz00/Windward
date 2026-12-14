@@ -47,7 +47,9 @@ function transAt(metres, bedK) {
 assert(shaderSrc.includes('fn present(linear: vec3<f32>, frag: vec2<f32>) -> vec3<f32>'), 'present() is the production display grade');
 assert(shaderSrc.includes('hdr += hdr * sat((hi - 1.15) * 0.55) * 0.18'), 'present() shoulder is unchanged');
 assert(shaderSrc.includes('var linear = airOver(lit, in.clip.xy) + bloomAdd(px, sceneCol);'), 'blit still adds AA and bloom before present()');
-assert(shaderSrc.includes('ssrHit(in.world, Rdir, rough)'), 'FFT sheet mixes SSR into planar reflections');
+assert(shaderSrc.includes('fn reflectStack('), 'shared reflectStack resolves sky → planar → SSR');
+assert(shaderSrc.includes('reflectStack(in.world, Rdir, rough, foam)'), 'FFT sheet uses reflectStack (one model with SSFR)');
+assert(shaderSrc.includes('ssrHit(world, R, rough)'), 'reflectStack still mixes SSR into planar reflections');
 assert(shaderSrc.includes('return vec4<f32>(present(linear, in.clip.xy), 1.0);'), 'blit still finishes in present()');
 assert(shaderSrc.includes('No 25 m floor()'), 'the 25 m fog-tile ban stays written next to the integral');
 assert(shaderSrc.includes('return 0.02 + 0.98 * pow(1.0 - n, p) / (1.0 + 22.7 * pow(sigma, 1.5));'), 'open-sea waterFresnel is Cox–Munk / Vapor RMS slope');
@@ -65,7 +67,7 @@ assert(shaderSrc.includes('return 0.02 + 0.98 * pow(1.0 - n, p) / (1.0 + 22.7 * 
   assert(shaderSrc.includes('WPR-07 / Cox–Munk: same glitter PDF as the FFT sheet'), 'FLIP sheet Cox–Munk glitter exists');
   assert(shaderSrc.includes('fn coxMunkGlint('), 'shared Cox–Munk glitter helper exists');
   assert(shaderSrc.includes('fresShore = mix(fres, 0.02 + (fres - 0.02) * 0.38, thinSand * 0.7);'), 'FFT thin-sand Fresnel shore handoff');
-  assert(shaderSrc.includes('let fresShore = mix(fres, 0.02 + (fres - 0.02) * 0.38, max(thinSand, thinSwash) * 0.78);'), 'FLIP thin-sand Fresnel matches FFT family with thinSwash');
+  assert(shaderSrc.includes('let fresShore = mix(fres, 0.02 + (fres - 0.02) * 0.32, max(thinSand, thinSwash) * 0.85);'), 'FLIP thin-sand Fresnel matches FFT family with thinSwash');
   assert(shaderSrc.includes('moonLift * 0.55'), 'WPR-08 night moon fills waterBody hemi');
   assert(shaderSrc.includes('let bakeHemi = skyIrr(vec3<f32>(0.0, 1.0, 0.0));'), 'WPR-08 water hemi samples the same skyIrr bake as ground');
   assert(shaderSrc.includes('mix(skyHemi, bakeHemi, 0.55)'), 'WPR-08 water hemi mixes haze with baked irradiance');

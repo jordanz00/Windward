@@ -894,7 +894,7 @@ fn shadeWet(world: vec3<f32>, nrm: vec3<f32>, albedo: vec3<f32>, leaf: f32, glos
     + boltOnSurf(world, n, 1.05) * mix(0.62, 1.0, skyVis) * contactInd
     + sunR * vec3<f32>(0.28, 0.44, 0.12) * (0.14 * roof * max(L.y, 0.0) * cs) * contactDir
     // WPR-05: one canopy multi-scatter bounce (albedo-tinted sky) under the roof mask.
-    + hemiRadiance(vec3<f32>(0.0, 1.0, 0.0)) * materialAlbedo(m) * roof * leafK * 0.20 * contactInd)
+    + hemiRadiance(vec3<f32>(0.0, 1.0, 0.0)) * materialAlbedo(m) * roof * leafK * 0.28 * contactInd)
     * mix(1.0, mix(0.55, 0.94, sunDiff), leafK);
   let onFloor = 1.0 - smoothstep(0.35, 2.6, world.y - fld.x);
   let floorLit = sat((sh - 0.42) * 2.2) * roof * onFloor * max(L.y, 0.03) * (1.0 - 0.55 * sat(F.wx.x));
@@ -1408,7 +1408,8 @@ struct GeoV {
     let fernDisk = plantContactDisks(in.world.xz * 0.9 + vec2<f32>(1.7, 4.2), 0.9) * fernFloor;
     let plantAO = sat(grassHere * 0.3 * bm + grassDisk * 0.65 + shrub * 0.35 * bm + flowerDisk * 0.55
       + fernFloor * 0.4 + fernDisk * 0.55 + woodFloor * 0.3 + mossAO * 0.4);
-    alb *= 1.0 - plantAO * (0.5 * mix(0.5, 1.0, sat(1.4 - foot * 7.0)) + 0.16);
+    // Forest floor sits under the canopy: stronger contact so trunks don't float on tan plastic.
+    alb *= 1.0 - plantAO * (0.62 * mix(0.55, 1.0, sat(1.4 - foot * 7.0)) + 0.22);
   }
   let rainWet = F.wx.y * step(0.0, in.world.y) * (0.75 + 0.25 * n2(in.world.xz * 0.6));
   washDamp = max(washDamp, rainWet * 0.8 * smoothstep(0.2, 0.7, rainWet));
@@ -1475,31 +1476,32 @@ struct GeoV {
   }
   if (washFilm > 0.04 && underK() < 0.5) {
     // Wet beach film (RIT MagIC): terrain has no SSR bind — sky/irradiance only.
-    // Do NOT lacquer: wet preset already owns F0/gloss in evalBRDF; keep a thin
-    // residual Fresnel + gated Cox–Munk so Place 1 reads as damp sand, not plastic.
+    // Level-up: residual lobe softer than #236 so Place 1 reads damp sand, not clearcoat.
     let Vw = normalize(F.camPos - in.world);
     let nw = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), 0.48));
     let ndvW = sat(dot(nw, Vw));
-    let filmRough = mix(0.14, 0.055, washFilm);
+    let filmRough = mix(0.16, 0.07, washFilm);
     let frWet = waterFresnel(ndvW, filmRough);
     let aboveTide = smoothstep(0.04, 0.2, in.world.y);
     let shL = sunShadowN(in.world, n) * cloudShade(in.world.xz, in.world.y);
     let filmK = washFilm * aboveTide * (1.0 - tideGloss) * (1.0 - washFoam * 0.7);
     // Preset wet already carries Charlie/F0 — residual lobe only on heavy wash.
-    let residual = sat(washFilm - terrainMat.wet * 0.55) * 0.72 + 0.28;
-    let glRough = mix(0.11, 0.04, washFilm);
+    let residual = sat(washFilm - terrainMat.wet * 0.62) * 0.58 + 0.18;
+    let glRough = mix(0.13, 0.055, washFilm);
     var Rw = reflect(-Vw, nw);
-    Rw.y = abs(Rw.y) * 0.28 + max(Rw.y, 0.0) * 0.72;
+    Rw.y = abs(Rw.y) * 0.34 + max(Rw.y, 0.0) * 0.66;
     Rw = normalize(Rw);
-    // Prefer irradiance + muted sky so wet sand is a film, not a mirror lacquer.
-    let wetRefl = mix(skyIrr(nw) * 0.72 + skyReflect(Rw) * 0.28, skyReflect(Rw), 0.22);
-    col += coxMunkGlint(nw, Vw, glRough * glRough, frWet * filmK * residual * 0.55) * shL;
-    col = mix(col, applyFog(wetRefl, in.world), sat(frWet * filmK * residual * 0.58));
+    // Harder bias to irradiance; mirror sky only on glancing heavy film.
+    let wetRefl = mix(skyIrr(nw) * 0.84 + skyReflect(Rw) * 0.16, skyReflect(Rw), 0.12);
+    // Same air path as the water sheet so wet sand and ocean haze match.
+    let wetFog = airMix(wetRefl, -Vw, length(F.camPos - in.world));
+    col += coxMunkGlint(nw, Vw, glRough * glRough, frWet * filmK * residual * 0.38) * shL;
+    col = mix(col, wetFog, sat(frWet * filmK * residual * 0.34));
   }
   if (washFoam > 0.02) {
     // Lace as aerated optical depth over sand, not chalk albedo lerp.
     let foamCol = foamShade(n, washFoam, sunShadowN(in.world, n) * cloudShade(in.world.xz, in.world.y), skyIrr(n));
-    col = foamOptical(col, foamCol, washFoam * 0.85, 0.08 + washFoam * 0.12, 1.0);
+    col = foamOptical(col, foamCol, washFoam * 0.85, 0.14 + washFoam * 0.18, 1.0);
   }
   // ?fdebug=cov coverage overlay on terrain: onshore swash band (amber) + active 3D FLIP patch box (magenta)
   if (SH.pad > 3.5) {
@@ -1972,15 +1974,19 @@ struct MeshOut {
       n = normalize(n + vec3<f32>(C.z - 0.5, 0.45, C.w - 0.5) * (0.32 * kC));
     }
     let cavity = sat(0.46 - n.y);
-    alb *= mix(1.0, 0.74, cavity);
+    alb *= mix(1.0, 0.58, cavity);
     if (dot(n, Vv) < 0.0) {
       n = -n;
-      alb = mix(alb, alb * vec3<f32>(0.78, 1.22, 0.72), 0.4) * 0.9;
+      alb = mix(alb, alb * vec3<f32>(0.62, 0.95, 0.58), 0.35) * 0.86;
     }
+    // Photographic canopy: deep olive in shade, yellow-green only on the sun face.
+    // A uniform green boost read as a game tree from the first glance.
     let canopy = n2(in.rest.xz * 0.07);
-    alb *= 0.9 + 0.22 * canopy;
-    alb = mix(alb, alb * vec3<f32>(0.82, 1.24, 0.7), canopy * 0.42);
-    alb = mix(alb, alb * vec3<f32>(1.12, 1.06, 0.52), smoothstep(0.62, 0.88, n2(in.rest.xz * 0.4)) * 0.14);
+    let sunFace = sat(dot(n, F.sunDir));
+    alb *= 0.78 + 0.14 * canopy;
+    alb = mix(alb, alb * vec3<f32>(0.52, 0.68, 0.46), (1.0 - sunFace) * 0.5);
+    alb = mix(alb, alb * vec3<f32>(1.02, 1.16, 0.58), sunFace * sunFace * 0.38);
+    alb = mix(alb, alb * vec3<f32>(0.74, 0.9, 0.58), canopy * 0.18);
   } else if (kind == 2) {
     let upper = dot(n, Vv) > 0.0;
     if (!upper) {
@@ -2042,10 +2048,13 @@ struct MeshOut {
       alb *= (0.5 + 0.5 * groove) * (0.78 + 0.34 * fibre) * (0.75 + 0.5 * blotch) * (0.82 + 0.36 * crack) * (1.0 + 0.22 * lip);
       alb = mix(alb, vec3<f32>(0.40, 0.42, 0.33), smoothstep(0.58, 0.85, blotch) * 0.35);
       let lichen = smoothstep(0.4, 0.7, blotch) * (1.0 - smoothstep(0.02, 2.2, in.uv.y));
-      alb = mix(alb, vec3<f32>(0.04, 0.22, 0.05), lichen * 0.82);
-      alb *= mix(0.62, 1.0, smoothstep(0.0, 1.4, in.uv.y));
+      alb = mix(alb, vec3<f32>(0.16, 0.2, 0.12), lichen * 0.55);
+      alb *= mix(0.55, 1.0, smoothstep(0.0, 1.4, in.uv.y));
+      // Damp foot: real trunks are darker and slightly glossy where they meet wet soil.
+      let footDamp = smoothstep(1.8, 0.08, in.uv.y) * (0.45 + 0.55 * F.wx.y);
+      alb = mix(alb, alb * vec3<f32>(0.48, 0.55, 0.42), footDamp * 0.62);
       n = normalize(n + vec3<f32>(0.0, (ring - 0.5) * 1.1 * groove + (crack - 0.5) * 0.3, 0.0) + ((fibre - 0.5) * 0.4 + (crack - 0.5) * 0.25) * cross(n, vec3<f32>(0.0, 1.0, 0.0)));
-      gloss = 0.04 + 0.06 * F.wx.y * groove;
+      gloss = 0.04 + 0.06 * F.wx.y * groove + footDamp * 0.1;
     }
     if (kind == 4) {
       let p = in.world;
@@ -2208,7 +2217,8 @@ struct MeshOut {
     if (anC.x > anC.y && anC.x > anC.z) { pqC = in.rest.zy; } else if (anC.z > anC.y) { pqC = in.rest.xy; }
     let cells = leafCells(pqC * 0.9 + 11.0);
     let thinEdge = smoothstep(0.28, 0.58, cells.x);
-    crownLeaf = mix(0.28, 1.35, thinEdge) * (0.55 + 0.5 * cells.w);
+    // Thinner crown shells transmit more so backlit canopy is chlorophyll, not a painted ball.
+    crownLeaf = mix(0.48, 1.62, thinEdge) * (0.64 + 0.46 * cells.w);
     crownGloss = 0.0;
   }
   // Phase 1: mesh kinds → Material family. Preserve authored leaf/gloss (do not clamp leaf).
@@ -2572,9 +2582,10 @@ fn waterColumn(sceneCol: vec3<f32>, metres: f32, sunLit: f32, bedK: f32, lit: Wa
   let sunIn = exp(-p * sigmaT * (0.32 + 0.28 * (1.0 - mu)));
   let insc = (sigmaS / max(sigmaT, vec3<f32>(1e-3))) * lit.shal * sunIn * (0.70 + 0.30 * mu) * (0.85 + 0.15 * sunLit);
   var scatter = mix(lit.shal * vec3<f32>(0.90, 1.14, 1.06), lit.deep, sat(p / 4.8)) * 0.62 + insc;
-  let sheet = bedK * smoothstep(0.62, 0.08, p);
-  trans = mix(trans, max(trans, vec3<f32>(0.78, 0.80, 0.76)), sheet);
-  scatter = mix(scatter, sceneCol * vec3<f32>(0.66, 0.62, 0.55), sheet);
+  // Thin sand path: prefer pore-dark wet film over high-trans glass tint.
+  let sheet = bedK * smoothstep(0.55, 0.06, p);
+  trans = mix(trans, max(trans, vec3<f32>(0.58, 0.62, 0.60)), sheet * 0.72);
+  scatter = mix(scatter, sceneCol * vec3<f32>(0.58, 0.54, 0.48), sheet);
   return sceneCol * trans + scatter * (1.0 - trans);
 }
 // Bubbles take the sun on the lit side and the sky in shadow. Thin cover stays in the sky.
@@ -2592,16 +2603,17 @@ fn foamShade(N: vec3<f32>, cover: f32, sunLit: f32, hemi: vec3<f32>) -> vec3<f32
 // Soft-sat dens so dense whitewater stays aerated water, not detergent white.
 fn foamOptical(base: vec3<f32>, foamCol: vec3<f32>, cover: f32, optPath: f32, sunLit: f32) -> vec3<f32> {
   let dens = sat(cover);
-  let densSoft = dens * mix(0.72, 0.92, dens);
+  // Soft high-cover knee: dense crest stays aerated water, not detergent chalk.
+  let densSoft = dens * mix(0.68, 0.86, dens);
   let path = max(optPath, 0.04);
-  let tau = densSoft * densSoft * (0.95 + 1.85 * path);
+  let tau = densSoft * densSoft * (0.78 + 1.55 * path);
   // Bubble extinction: red dies first; green-blue survives under thin lace.
-  let sigma = vec3<f32>(2.45, 1.42, 1.18);
+  let sigma = vec3<f32>(2.2, 1.28, 1.08);
   let T = exp(-tau * sigma);
-  let ms = foamCol * (0.48 + 0.42 * sunLit) * vec3<f32>(0.88, 1.00, 0.96);
-  // Keep ≥12% of base through dense lace so crest stays tinted water.
-  let keep = mix(1.0, 0.12, densSoft);
-  let floorT = vec3<f32>(keep * 0.35);
+  let ms = foamCol * (0.42 + 0.38 * sunLit) * vec3<f32>(0.82, 0.98, 0.94);
+  // Keep more base tint through dense lace so crest reads as water body.
+  let keep = mix(1.0, 0.22, densSoft);
+  let floorT = vec3<f32>(keep * 0.42);
   return base * max(T, floorT) + ms * (1.0 - T) * densSoft;
 }
 // A crest a few decimetres thick. The same W_KD: red dies, green-blue comes through.
@@ -4393,30 +4405,11 @@ fn hidden(clip: vec4<f32>) -> bool {
   var Rdir = reflect(-V, reflN);
   Rdir.y = abs(Rdir.y) * 0.38 + max(Rdir.y, 0.0) * 0.62;
   Rdir = normalize(Rdir);
-  var reflCol = skyReflect(Rdir);
+  // One reflection model with SSFR (sky → planar → SSR) so alongshore seams match.
+  var reflCol = reflectStack(in.world, Rdir, rough, foam) * reflK;
   reflCol = mix(reflCol, hazeColor(Rdir), band.z * 0.28);
-  if (F.reflOn > 0.5) {
-    var uv = frag.xy / F.res;
-    let tv = normalize(in.xz0 - F.camPos.xz + vec2<f32>(1e-4, 0.0));
-    let rn = reflN.xz;
-    let nt = dot(rn, tv);
-    let ns = dot(rn, vec2<f32>(-tv.y, tv.x));
-    let graze = sat(abs(V.y) * 1.4 + 0.05);
-    let warpK = reflK * mix(0.35, 1.0, graze) * (1.0 - band.z * 0.45) * mix(1.0, 0.22, leeCalm);
-    uv.y -= clamp(nt / max(F.tanHalf, 0.2), -0.15, 0.15) * warpK;
-    uv.x += clamp(ns * graze / max(F.tanHalf * F.aspect, 0.2), -0.055, 0.055) * warpK;
-    uv = clamp(uv, vec2<f32>(0.004), vec2<f32>(0.996));
-    let conf = sat(graze * 1.8) * (1.0 - smoothstep(0.92, 0.998, max(abs(uv.x - 0.5), abs(uv.y - 0.5)) * 2.0))
-      * (1.0 - band.z * 0.4);
-    let blur = 0.008 + rough * 0.08 + lost * 0.024 + band.z * 0.012;
-    let c0 = textureSampleLevel(reflTex, reflSamp, uv, 0.0);
-    let c1 = textureSampleLevel(reflTex, reflSamp, uv + vec2<f32>(blur * 0.15, blur), 0.0);
-    let c2 = textureSampleLevel(reflTex, reflSamp, uv - vec2<f32>(blur * 0.1, blur * 1.7), 0.0);
-    let rs = (c0 + c1 + c2) * 0.3333;
-    reflCol = mix(reflCol, rs.rgb / max(rs.a, 1e-3), sat(rs.a) * conf * (1.0 - foam * 0.65) * reflK);
-    let ssr = ssrHit(in.world, Rdir, rough);
-    reflCol = mix(reflCol, ssr.rgb, ssr.a * (1.0 - foam * 0.7) * reflK);
-  }
+  // Lee calm / lost energy still softens reflection strength without a second resolver.
+  reflCol *= mix(1.0, 0.78, leeCalm * 0.55 + lost * 0.35);
 
   let lit = sunShadow(in.world);
   let sunLit = lit * cloudShade(in.xz0, 0.0);
@@ -4734,7 +4727,8 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   // still reads as absorbing water rather than clear glass beads.
   let optPath = max(thick * 0.92, aboveBed * 0.62 * overSea);
   // Thin swash on dry/intertidal sand → wet dielectric film, not clear glass beads.
-  let thinSwash = smoothstep(0.42, 0.08, thick) * smoothstep(-0.08, 0.14, bedY) * smoothstep(0.55, 0.08, aboveBed);
+  // Level-up: trigger earlier so the tip dies into damp sand before glass-bead silhouette.
+  let thinSwash = smoothstep(0.52, 0.06, thick) * smoothstep(-0.1, 0.16, bedY) * smoothstep(0.62, 0.06, aboveBed);
   var base = wb.deep;
   if (dep < 0.99999) {
     let bend = N.xz * clamp(optPath, 0.02, 1.6) * 6.5 * F.mat.z;
@@ -4780,9 +4774,9 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   // WPR-07: same thin-sand Fresnel ease as the FFT sheet (P0-C) so FLIP/terrain meet.
   let sandSheetF = smoothstep(-0.06, 0.16, bedY) * smoothstep(0.62, 0.1, thick);
   let thinSand = smoothstep(0.32, 0.05, aboveBed) * smoothstep(-0.1, 0.08, bedY);
-  let fresShore = mix(fres, 0.02 + (fres - 0.02) * 0.38, max(thinSand, thinSwash) * 0.78);
+  let fresShore = mix(fres, 0.02 + (fres - 0.02) * 0.32, max(thinSand, thinSwash) * 0.85);
   // Thin swash tip: kill glass-bead Fresnel harder so FLIP meets wet sand, not chrome.
-  let fresUse = fresShore * mix(1.0, 0.62, sandSheetF) * mix(1.0, 0.32, thinSwash);
+  let fresUse = fresShore * mix(1.0, 0.55, sandSheetF) * mix(1.0, 0.16, thinSwash);
   var Rdir = reflect(-V, N);
   Rdir.y = abs(Rdir.y) * 0.35 + max(Rdir.y, 0.0) * 0.65;
   Rdir = normalize(Rdir);
@@ -4799,7 +4793,7 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   var col = mix(base, reflCol, fresUse * (1.0 - foam * 0.55));
   let onSand = smoothstep(-0.05, 0.16, bedY);
   let laceCover = mix(foam * 0.92, foam * smoothstep(0.08, 0.72, foam), onSand);
-  col = foamOptical(col, foamCol, laceCover, max(optPath, 0.06), sunLit);
+  col = foamOptical(col, foamCol, laceCover, max(optPath, 0.12 + onSand * 0.1), sunLit);
 
   // WPR-07 / Cox–Munk: same glitter PDF as the FFT sheet (wind-anisotropic Beckmann).
   let glRough = clamp(rough * 0.85 + spd * 0.02, 0.016, 0.12);
@@ -4811,9 +4805,9 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   // Feather thin swash into wet sand; open-water loners stay discarded.
   let onDrySand = smoothstep(-0.08, 0.14, bedY);
   let edgeOrg = (n2(W.xz * 2.1 + vec2<f32>(F.time * 0.14, -F.time * 0.10)) - 0.5) * 0.11 * onDrySand;
-  // Keep the dense FLIP sheet visible — prior floors discarded too much crashing water.
-  let thickFloor = mix(0.10, 0.20, onDrySand);
-  let thickCeil = mix(0.28, 0.48, onDrySand);
+  // Keep the dense FLIP sheet visible; raise on-sand floor so tip merges as wet film.
+  let thickFloor = mix(0.10, 0.26, onDrySand);
+  let thickCeil = mix(0.28, 0.52, onDrySand);
   let sheetAlpha = smoothstep(thickFloor, thickCeil, thick + edgeOrg + foam * 0.06 * (1.0 - onDrySand * 0.72));
   let sandFade = smoothstep(0.40, 0.05, bedY);
   let underFade = 1.0 - smoothstep(0.48, 0.85, F.under);

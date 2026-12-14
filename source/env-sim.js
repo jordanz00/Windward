@@ -58,12 +58,16 @@ function envSimHooks() { return envSim; }
 // Same travelling gust vegetation / birds / insects already use.
 function envSimWindAt(x, z) { return envWindAt(x, z); }
 
-// Spatial field. Moisture and habitat are not on the global capture: they need a place.
-// schemaVersion here is the field sample, not envSim.schemaVersion.
+// Spatial field. Moisture, habitat, and plant vigor need a place — not on the
+// global capture. schemaVersion here is the field sample, not envSim.schemaVersion.
+// v2 additive: vigor (plant condition from moisture × habitat). v1 readers stay valid.
 function envFieldAt(x, z) {
   const moisture = typeof fieldMemoryAt === 'function' ? fieldMemoryAt(x, z) : null;
   const habitat = typeof fieldHabitatAt === 'function' ? fieldHabitatAt(x, z) : 'dry scrub';
-  return { schemaVersion: 1, moisture: moisture, habitat: habitat };
+  const vigor = typeof fieldPlantVigorAt === 'function'
+    ? fieldPlantVigorAt(x, z)
+    : (moisture == null ? 0.55 : moisture);
+  return { schemaVersion: 2, moisture: moisture, habitat: habitat, vigor: vigor };
 }
 
 // Optional plain-object capture for once-per-frame systems (reuses `out` when given).
