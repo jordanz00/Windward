@@ -13,13 +13,17 @@ const app = readFileSync(join(root, 'source/app.js'), 'utf8');
 const shore = readFileSync(join(root, 'source/shore.js'), 'utf8');
 const health = readFileSync(join(root, 'source/health-gate.mjs'), 'utf8');
 
-test('bootcover exists in shell and CSS until Enter / auto-play', () => {
+test('bootcover exists in shell and CSS; lifts on first present', () => {
   assert.match(build, /id="bootcover"/);
   assert.match(css, /#bootcover/);
+  assert.match(css, /#bootcover\.gone/);
   assert.match(app, /function dismissBootCover/);
-  assert.match(app, /dismissBootCover\(\)/);
+  assert.match(app, /if \(frames === 1\)[\s\S]*?dismissBootCover\(\)/);
   assert.match(app, /shore-warm/);
   assert.match(health, /pages-black-boot\.test/);
+  // Must not leave the sky-blue cover up until Enter — that reads as a solid dead screen.
+  const frame1 = app.slice(app.indexOf('if (frames === 1)'), app.indexOf('if (!ready && frames > 1)'));
+  assert.match(frame1, /dismissBootCover\(\)/);
 });
 
 test('device-loss path is wired next to boot cover (Enter-black)', () => {

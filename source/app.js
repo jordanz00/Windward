@@ -1204,10 +1204,12 @@ function tryLockPointer() {
     try { canvas.requestPointerLock(); } catch (e2) { fail(); }
   }
 }
-// Opaque swapchain stays covered until Enter / auto-play.
+// Opaque swapchain paints black on configure — cover hides that gap until first present.
+// Do NOT keep this until Enter: the cover is sky blue (#8eb0c4) and reads as a dead solid screen.
 function dismissBootCover() {
   const bootCover = $('bootcover');
-  if (!bootCover) return;
+  if (!bootCover || bootCover.dataset.dismissed === '1') return;
+  bootCover.dataset.dismissed = '1';
   bootCover.classList.add('gone');
   setTimeout(() => { try { bootCover.remove(); } catch (e) {} }, 400);
 }
@@ -3976,7 +3978,9 @@ async function main() {
       frames++;
       if (frames === 1) {
         mark('frame1');
-        // Boot cover stays until Enter / auto-play so early dyn work cannot flash black.
+        // First swapchain present has content — lift the sky cover so the island is visible
+        // under the load panel. Dyn SSFR destroy / early resize are gated separately.
+        dismissBootCover();
       }
       if (!ready && frames > 1) {
         ready = true;
@@ -3986,6 +3990,7 @@ async function main() {
         // Keep the GPU-loss attempt counter until frames===90 (early-frame death window).
         // Clearing it at ready let Chrome "Device was destroyed." loops reset forever.
         try { sessionStorage.removeItem('ww-boot'); } catch (e) {}
+        dismissBootCover();
         goEl.hidden = false;
         statusEl.textContent = '';
         barEl.parentElement.hidden = true;
