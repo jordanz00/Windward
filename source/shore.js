@@ -1838,12 +1838,11 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     if (p === effPace) return false;
     effPace = p;
     // Polish is the odd/even fix-up; fuse (pass 1) still owns the sheet.
+    // Do NOT reallocate SSFR here: destroying textures while a prior submit still
+    // references them blacks the swapchain (~2–4 s in when dyn pace first moves).
+    // Resolution follows view resize() only; pace sheds blur/sim work instead.
     skipPolishBlur = effPace >= 1;
-    // Pace changes SSFR resolution. Caller MUST rebuild any bind groups that
-    // sample zView/attrView/thickView before the next submit (use-after-destroy).
-    let resized = false;
-    if (lastSceneDepth) resized = !!allocateSSFR(lastViewW, lastViewH, lastSceneDepth);
-    return resized ? 2 : 1;
+    return true;
   }
 
   function syncCamera(camX, camY, camZ, fwdX, fwdZ, immediate) {

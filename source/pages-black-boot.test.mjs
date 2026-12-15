@@ -26,9 +26,13 @@ test('device-loss path is wired next to boot cover (Enter-black)', () => {
   assert.match(health, /device-loss-enter\.test/);
 });
 
-test('dyn pace SSFR realloc refreshes water bind groups', () => {
+test('dyn pace does not destroy SSFR mid-stream; pixel resize is deferred', () => {
+  const shore = readFileSync(join(root, 'source/shore.js'), 'utf8');
   assert.match(app, /function refreshWaterBinds/);
   assert.match(app, /function applyShoreEfficiency/);
-  assert.match(app, /changed === 2/);
-  assert.match(readFileSync(join(root, 'source/shore.js'), 'utf8'), /return resized \? 2 : 1/);
+  assert.match(app, /queueDynResize/);
+  assert.match(app, /frames >= 90/);
+  assert.match(app, /scale-defer/);
+  assert.match(shore, /Do NOT reallocate SSFR here/);
+  assert.doesNotMatch(shore, /if \(lastSceneDepth\) resized = !!allocateSSFR/);
 });

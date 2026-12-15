@@ -3496,13 +3496,29 @@ async function main() {
     }
     function applyShoreEfficiency(pace) {
       if (!shoreSim.setEfficiency) return false;
-      const changed = shoreSim.setEfficiency(pace);
-      // 2 = SSFR textures reallocated; bind groups must drop destroyed views.
-      if (changed === 2) refreshWaterBinds();
-      return changed;
+      return shoreSim.setEfficiency(pace);
     }
     // Optional probe for gates / local repro (?perf callers).
     if (qstr.has('perf')) window.__setShorePace = applyShoreEfficiency;
+    // Pixel resizes destroy scene/SSFR targets. Queue them only after the GPU
+    // finishes the last submit, and not during the first seconds of boot/Enter.
+    let pendingDynScale = null, resizeWait = false;
+    function queueDynResize(nextScale) {
+      if (!(nextScale > 0) || nextScale === dynScale) return;
+      pendingDynScale = nextScale;
+      if (resizeWait) return;
+      resizeWait = true;
+      const run = () => {
+        resizeWait = false;
+        if (pendingDynScale == null || pendingDynScale === dynScale) { pendingDynScale = null; return; }
+        dynScale = pendingDynScale;
+        pendingDynScale = null;
+        try { resize(); } catch (e) { console.error(e); }
+      };
+      const done = device.queue.onSubmittedWorkDone();
+      if (done && typeof done.then === 'function') done.then(run).catch(run);
+      else run();
+    }
     window.__setShorePace = applyShoreEfficiency;
     function applyFluidQuality(level) {
       if (!FLUID_PRESETS[level]) return shoreSim.getStats();
@@ -3814,6 +3830,11 @@ async function main() {
       }
       try {
         sessionStorage.removeItem('ww-boot');
+        // Soften surf before reload — heavy FLIP/SSFR is a common OOM path on loss.
+        const curF = (localStorage.getItem('ww-fluid') || '').toLowerCase();
+        const drop = { high: 'med', med: 'low', low: 'off' };
+        if (drop[curF]) localStorage.setItem('ww-fluid', drop[curF]);
+        else if (!curF) localStorage.setItem('ww-fluid', qName === 'lite' ? 'off' : 'low');
         sessionStorage.setItem('wwgl', JSON.stringify({
           reason, message, at: Date.now(), attempts: n,
           cam: [camX, camY, camZ, yaw, pitch], mode, fly: !!fly
@@ -3940,7 +3961,12 @@ async function main() {
             costPace = scaleCtl.pace;
             dynSampleMs = scaleCtl.sampleMs || 1000;
             applyShoreEfficiency(costPace);
-            if (scaleCtl.resize) { dynScale = scaleCtl.scale; resize(); dynHold = 1; }
+            // Early pixel resize (configure + destroy) was flashing black ~3s in.
+            // Pace-only shedding is enough until the device has a settled queue.
+            if (scaleCtl.resize) {
+              if (frames >= 90) { queueDynResize(scaleCtl.scale); dynHold = 1.25; }
+              else { scaleCtl.scale = dynScale; scaleCtl.resize = 0; scaleCtl.reason = 'scale-defer'; dynHold = 0.5; }
+            }
             PERF.scale = scaleCtl.reason;
             PERF.dyn = scaleCtl.scale;
             PERF.pace = scaleCtl.pace;
