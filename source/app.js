@@ -3770,20 +3770,31 @@ async function main() {
     function onDeviceLost(info) {
       const reason = (info && info.reason) || 'unknown';
       const message = (info && info.message) || '';
-      window.__gpuLost = { reason, message, at: Date.now(), recover: reason !== 'destroyed' };
+      // Spec "destroyed" means device.destroy(). Chrome also labels some GPU-process
+      // deaths that way ("Device was destroyed.") — those must recover. Only the
+      // reliability gate's intentional destroy stays down (wgsl-gate message).
+      const intentional = reason === 'destroyed' && /intentional/i.test(message);
+      window.__gpuLost = { reason, message, at: Date.now(), recover: !intentional };
       window.__gpuerr = 'lost ' + message;
       console.error('LOST', reason, message);
       // A dead device cannot take another submit. Stop either way; only an unexpected loss reloads.
       frameStop = true;
       if (rafId) cancelAnimationFrame(rafId);
-      if (reason === 'destroyed' || lossHandled) return;
+      if (intentional || lossHandled) return;
       lossHandled = true;
+      // Enter must not leave a silent black canvas over a dead device.
+      try {
+        document.body.classList.remove('playing', 'studio', 'locked', 'cinema');
+      } catch (e) {}
       let n = 1;
       try {
         n = (parseInt(sessionStorage.getItem('wwgln') || '0', 10) || 0) + 1;
         sessionStorage.setItem('wwgln', String(n));
       } catch (e) {}
-      if (n > 2) return fail('Graphics device lost. Reload to try again.');
+      if (n > 2) {
+        goEl.hidden = true;
+        return fail('Graphics device lost. Reload to try again.');
+      }
       try {
         sessionStorage.removeItem('ww-boot');
         sessionStorage.setItem('wwgl', JSON.stringify({
@@ -3944,7 +3955,9 @@ async function main() {
         mark('ready');
         if (qstr.has('perf')) console.log('PERF ' + JSON.stringify(PERF));
         window.__ready = 1;
-        try { sessionStorage.removeItem('ww-boot'); sessionStorage.removeItem('wwgln'); } catch (e) {}
+        // Keep the GPU-loss attempt counter until frames===90 (early-frame death window).
+        // Clearing it at ready let Chrome "Device was destroyed." loops reset forever.
+        try { sessionStorage.removeItem('ww-boot'); } catch (e) {}
         goEl.hidden = false;
         statusEl.textContent = '';
         barEl.parentElement.hidden = true;
@@ -3952,6 +3965,9 @@ async function main() {
           onDeviceLost({ message: 'gpuloss' });
           return;
         }
+      }
+      if (frames === 90) {
+        try { sessionStorage.removeItem('wwgln'); } catch (e) {}
       }
       // Wall-clock for FPS (READ freezes sim dt at 1/30 — that must not fake the meter).
       ft[ftI] = Math.min(0.25, Math.max(rawDt, 1e-4)); ftI = (ftI + 1) % ft.length; if (ftN < ft.length) ftN++;
@@ -4879,6 +4895,12 @@ async function main() {
     bootKeys();
     bindStudio();
     goEl.addEventListener('click', () => {
+      // Dead device + playing chrome = the Enter-black glitch (opaque swapchain, no frames).
+      if (frameStop || window.__gpuLost) {
+        goEl.hidden = true;
+        fail('Graphics device lost. Reload to try again.');
+        return;
+      }
       if (!audio) {
         audio = makeAudio();
         if (audio) {
