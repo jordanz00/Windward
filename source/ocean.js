@@ -402,9 +402,9 @@ function createSpectralOcean(device, oceanMod, oceanLayout, pipes) {
     const ch = chopScale != null ? chopScale : 1.0;
     const pace = (efficiency && efficiency.pace) | 0;
     const frame = (efficiency && efficiency.frame) | 0;
-    // Cascade index 2 = 4.5 m chop. Under dyn pace ≥2, alternate that cascade;
+    // Cascade index 2 = 4.5 m chop. Under dyn pace ≥1, alternate that cascade;
     // 180 m / 28 m stay every frame so the open sea does not go glassy.
-    const skipShort = pace >= 2 && (frame & 1) === 1;
+    const skipShort = pace >= 1 && (frame & 1) === 1;
     const p = enc.beginComputePass(tsWrites ? { timestampWrites: tsWrites } : undefined);
     for (let i = 0; i < cascades.length; i++) {
       if (skipShort && i === 2) continue;

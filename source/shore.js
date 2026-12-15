@@ -2000,7 +2000,8 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     // Keep the quality ceiling; shave jacobi pairs when settled / under dyn pace
     // (pressure already near-converged — look stays the same, Metal saves dispatches).
     let pairs = Math.max(2, Math.floor(preset.iters / 2));
-    if (warmSubsteps === 0 && (subDt < 0.014 || effPace >= 2)) pairs = Math.max(2, pairs - 1);
+    if (warmSubsteps === 0 && (subDt < 0.014 || effPace >= 1)) pairs = Math.max(2, pairs - 1);
+    if (warmSubsteps === 0 && effPace >= 2) pairs = Math.max(2, pairs - 1);
     if (warmSubsteps === 0 && effPace >= 3) pairs = Math.max(2, pairs - 1);
 
     const nSteps = 1 + warmSubsteps;

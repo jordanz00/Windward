@@ -27,8 +27,8 @@ function assert(cond, msg) { if (cond) ok(msg); else fail(msg); }
 function near(a, b) { return Math.abs(a - b) < 1e-9; }
 
 assert(WW_FPS_TARGET === 30, 'target is 30 fps');
-assert(wwScaleSampleMs(22) === 400, 'under-floor window is 400 ms');
-assert(wwScaleSampleMs(32) === 700, 'near-floor window is 700 ms');
+assert(wwScaleSampleMs(22) === 300, 'under-floor window is 300 ms');
+assert(wwScaleSampleMs(32) === 600, 'near-floor window is 600 ms');
 assert(wwScaleSampleMs(45) === 1000, 'healthy window is 1 s');
 
 const fresh = wwScaleCreate();
@@ -48,7 +48,7 @@ assert(fresh.scale === 1 && fresh.pace === 0 && fresh.lock === 0 && fresh.ceil =
   wwScaleStep(s, 29, 3000);
   assert(s.pace === 3 && s.scale === 1, 'pace stops at 3 before pixels move');
   wwScaleStep(s, 29, 4000);
-  assert(s.reason === 'scale-down' && s.resize === 1 && near(s.scale, 0.78) && s.pace === 3, 'pixels drop only once pace is full');
+  assert(s.reason === 'scale-down' && s.resize === 1 && near(s.scale, 0.74) && s.pace === 3, 'pixels drop only once pace is full');
 }
 
 {
@@ -56,13 +56,13 @@ assert(fresh.scale === 1 && fresh.pace === 0 && fresh.lock === 0 && fresh.ceil =
   s.pace = 3;
   wwScaleStep(s, 25, 1000);
   const cut = s.scale;
-  assert(near(cut, 0.78) && s.prev === 25, '25 fps cuts by 0.78 and remembers the rate');
+  assert(near(cut, 0.74) && s.prev === 25, '25 fps cuts by 0.74 and remembers the rate');
   wwScaleStep(s, 31, 2000);
   assert(s.reason === 'scale-down' && s.prev === 31, '31 fps is not a failed cut, so it may cut again');
   const mid = s.scale;
   wwScaleStep(s, 32, 3000);
   assert(s.reason === 'scale-undo' && s.lock === 1 && near(s.scale, cut) && s.resize === 1, 'a cut that stays under +4% at >=30 is undone and locked');
-  assert(near(mid, cut * 0.86), 'the undone cut was the 0.86 step');
+  assert(near(mid, cut * 0.84), 'the undone cut was the 0.84 step');
   wwScaleStep(s, 20, 4000);
   assert(s.lock === 0 && (s.reason === 'scale-unlock' || s.reason === 'scale-down'), 'a lock yields when still under 28');
 }

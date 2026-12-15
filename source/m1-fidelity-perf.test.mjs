@@ -35,26 +35,27 @@ test('coast spray is paced; hist is a stub while TAA is bypassed', () => {
 test('blit skips GI/contact-shadow on sky; scaler holds ≥30 with pace-before-pixels', () => {
   assert.match(shaders, /if \(dep < 0\.9995\)/);
   assert.match(shaders, /dynPace: f32/);
-  assert.match(shaders, /F\.dynPace < 2\.5/);
   assert.match(shaders, /F\.dynPace < 1\.5/);
+  assert.match(shaders, /F\.dynPace < 1\.0/);
   assert.match(app, /uf\[267\] = costPace/);
   assert.match(scale, /WW_FPS_TARGET = 30/);
   assert.match(scale, /fps < WW_FPS_TARGET && s\.pace < 3/);
   assert.match(scale, /fps > 50 && s\.pace > s\.floor/);
   assert.match(scale, /fps < 32 && s\.scale > 0\.40/);
   assert.match(scale, /wwScaleSampleMs/);
+  assert.match(scale, /return 300/);
   assert.match(app, /ww-dyn30/);
   assert.match(app, /dynSlow >= 3/);
-  assert.match(app, /costPace >= 3\) skyPace = Math\.min\(skyPace, 1\.15\)/);
+  assert.match(app, /costPace >= 3\) skyPace = Math\.min\(skyPace, 1\.05\)/);
 });
 
 test('coast one-step and ocean short-cascade follow dyn pace', () => {
-  assert.match(coast, /oneStep = pace >= 2 && capped <= 0\.02/);
+  assert.match(coast, /oneStep = pace >= 1 && capped <= 0\.02/);
   assert.match(coast, /f\[5\] = 0/);
   assert.match(app, /pace: costPace/);
   assert.match(app, /ocean\.encode\([\s\S]*pace: costPace/);
   const oceanSrc = readFileSync(join(root, 'source/ocean.js'), 'utf8');
-  assert.match(oceanSrc, /skipShort = pace >= 2 && \(frame & 1\) === 1/);
+  assert.match(oceanSrc, /skipShort = pace >= 1 && \(frame & 1\) === 1/);
   assert.match(oceanSrc, /skipShort && i === 2/);
 });
 
@@ -75,11 +76,21 @@ test('SSFR efficiency follows dyn pace without particle cuts', () => {
 
 test('dyn pace shortens plant reach and near-shadow cadence under floor', () => {
   assert.match(app, /plantReachBase/);
-  assert.match(app, /reachMul = costPace >= 3 \? 0\.68/);
-  assert.match(app, /reachFloor = qName === 'lite' \? 180 : 260/);
+  assert.match(app, /reachMul = costPace >= 3 \? 0\.62/);
+  assert.match(app, /reachFloor = qName === 'lite' \? 180 : 240/);
   assert.match(app, /Math\.max\(reachFloor, plantReachBase \* reachMul\)/);
-  assert.match(app, /period = costPace >= 3 \? 4/);
-  assert.match(app, /costPace < 3/);
+  assert.match(app, /period = costPace >= 3 \? 5/);
+  assert.match(app, /costPace < 2/);
   assert.match(app, /dpr: 1\.25/);
+  assert.match(app, /maxPx: 1680000/);
   assert.equal(app.includes('dpr: 1.1,  maxPx: 2073600'), false);
+});
+
+test('all quality tiers open with a pace shed toward ≥30', () => {
+  assert.match(app, /qName === 'high'[\s\S]*?scaleCtl\.pace = 1/);
+  assert.match(app, /qName === 'med'[\s\S]*?scaleCtl\.pace = 1/);
+  assert.match(app, /qName === 'low'[\s\S]*?scaleCtl\.pace = 1/);
+  assert.match(app, /qName === 'lite'[\s\S]*?scaleCtl\.pace = 2/);
+  assert.match(app, /kind === 'refl'\) return costPace < 1/);
+  assert.match(app, /kind === 'air'\) return costPace < 2/);
 });

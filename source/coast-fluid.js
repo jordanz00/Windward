@@ -278,11 +278,11 @@ async function createCoastFluid(device, world, oceanView) {
     // Two substeps at most 25 ms each; for h <= 6.0 and |v| <= 6 m/s,
     // the 2D sum CFL stays below 0.5. The frame loop already caps wall dt.
     // Keep the full island grid; only pace spray (not cell size) for M1 FPS.
-    // Under dyn pace ≥2 with small dt: one physics substep + dt=0 identity copy
+    // Under dyn pace ≥1 with small dt: one physics substep + dt=0 identity copy
     // so state[0] stays the consumer buffer without a second flux solve.
     const capped = Math.min(dt, 0.05);
     const pace = (controls && controls.pace) | 0;
-    const oneStep = pace >= 2 && capped <= 0.02 && tick !== 0;
+    const oneStep = pace >= 1 && capped <= 0.02 && tick !== 0;
     f[5] = oneStep ? capped : capped * 0.5; f[6] = time;
     f[7] = Math.min(1.8, Math.max(0, controls.amp));
     f[8] = controls.heading; f[9] = controls.wind;

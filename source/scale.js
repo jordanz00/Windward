@@ -31,8 +31,8 @@ function wwScaleCreate() {
 // Shorter windows while under the floor so a stall sheds load before a full second.
 function wwScaleSampleMs(fps) {
   if (!(fps > 0) || fps !== fps) return 1000;
-  if (fps < WW_FPS_TARGET) return 400;
-  if (fps < 34) return 700;
+  if (fps < WW_FPS_TARGET) return 300;
+  if (fps < 34) return 600;
   return 1000;
 }
 
@@ -91,7 +91,8 @@ function wwScaleStep(s, fps, now) {
   if (fps < 32 && s.scale > 0.40 && !s.lock) {
     s.prev = fps;
     s.undoScale = s.scale;
-    const cut = fps < 18 ? 0.55 : fps < 24 ? 0.68 : fps < WW_FPS_TARGET ? 0.78 : 0.86;
+    // Slightly deeper cuts once pace is exhausted so M1 High settles ≥30 faster.
+    const cut = fps < 18 ? 0.50 : fps < 24 ? 0.62 : fps < WW_FPS_TARGET ? 0.74 : 0.84;
     s.scale = Math.max(0.40, s.scale * cut);
     if (now - s.upAt < 6000) s.ceil = s.scale;
     s.good = 0;

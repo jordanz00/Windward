@@ -4198,12 +4198,13 @@ fn bloomAdd(px: vec2<i32>, center: vec3<f32>) -> vec3<f32> {
   var lit = sceneCol;
   if (dep < 0.9995) {
     lit = silhouetteAA(px, sceneCol);
-    // Pace ≥3: skip GTAO/SSGI; ≥2: skip contact-shadow marches. Healthy pace = full.
-    if (F.dynPace < 2.5) {
+    // Earlier blit sheds for M1 ≥30: GTAO/SSGI off at pace ≥1.5; contact at ≥1.
+    // Sky pixels already skipped above. Healthy pace 0 keeps full AO.
+    if (F.dynPace < 1.5) {
       let gi = giGather(px, dep);
       lit = lit * mix(1.0, gi.a, 0.45) + gi.rgb * 0.14;
     }
-    if (F.dynPace < 1.5) {
+    if (F.dynPace < 1.0) {
       lit *= mix(1.0, ssShadow(px, dep), 0.34);
     }
   }

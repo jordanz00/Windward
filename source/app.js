@@ -10,8 +10,8 @@ const PRESETS = {
   lite: { name: 'lite', hres: 256, span: 420, terrain: 160, textent: 408, water: 128, shore: 224, breaker: [40, 6],  grass: 4200, weed: 420, palms: 80,  broad: 140, forest: 900,  rocks: 22, vines: 280, moss: 520, stacks: 3,  birds: 3,  fish: 0.35, reef: 14, seagrass: 380,  shadow: 2, clouds: 1, sky: [1024, 256, 8, 128], drops: 2200, refl: 0, scale: 0.72, dpr: 1,    maxPx: 720000 },
   low:  { name: 'low',  hres: 384, span: 560, terrain: 240, textent: 548, water: 200, shore: 320, breaker: [64, 8],  grass: 8400, weed: 840, palms: 150, broad: 280, forest: 1700, rocks: 40, vines: 520, moss: 980, stacks: 6,  birds: 6,  fish: 0.6, reef: 26, seagrass: 760,  shadow: 4, clouds: 1, sky: [1536, 384, 16, 256], drops: 5000, refl: 1, scale: 0.85, dpr: 1,    maxPx: 1100000 },
   med:  { name: 'med',  hres: 512, span: 560, terrain: 210, textent: 552, water: 268, shore: 384, breaker: [96, 10], grass: 9999, weed: 1800, palms: 230, broad: 340, forest: 2600, rocks: 70, vines: 720, moss: 1400, stacks: 9,  birds: 9,  fish: 1,   reef: 40, seagrass: 1720, shadow: 6, clouds: 2, sky: [2048, 512, 16, 384], drops: 9000, refl: 1, scale: 0.9,  dpr: 1.1,  maxPx: 1500000 },
-  // Showcase keeps retina dpr; dyn scale + SSFR/draw-distance efficiency hold ≥30 without a muddy boot.
-  high: { name: 'high', hres: 640, span: 560, terrain: 300, textent: 556, water: 304, shore: 448, breaker: [128, 12], grass: 9999, weed: 2600, palms: 300, broad: 420, forest: 3600, rocks: 100, vines: 960, moss: 1900, stacks: 12, birds: 14, fish: 1.5, reef: 56, seagrass: 2800, shadow: 10, clouds: 3, sky: [2560, 640, 32, 512], drops: 14000, refl: 1, scale: 1,   dpr: 1.25, maxPx: 2073600 }
+  // Showcase keeps retina dpr; softer maxPx ceiling + dyn pace hold ≥30 on M1 without muddy boot.
+  high: { name: 'high', hres: 640, span: 560, terrain: 300, textent: 556, water: 304, shore: 448, breaker: [128, 12], grass: 9999, weed: 2600, palms: 300, broad: 420, forest: 3600, rocks: 100, vines: 960, moss: 1900, stacks: 12, birds: 14, fish: 1.5, reef: 56, seagrass: 2800, shadow: 10, clouds: 3, sky: [2560, 640, 32, 512], drops: 14000, refl: 1, scale: 1,   dpr: 1.25, maxPx: 1680000 }
 };
 
 const WAVES = [
@@ -3368,16 +3368,28 @@ async function main() {
     const scaleCtl = wwScaleCreate();
     let dynScale = 1;
     let costPace = 0;
-    // Lite opens already shedding a pass so weak GPUs do not spend the first seconds at full load.
+    // Open each tier already shedding so the first seconds do not tank under 30.
+    // floor locks the minimum shed for weak tiers; High/Med can restore to 0 when healthy.
     if (qName === 'lite') {
       scaleCtl.pace = 2;
       scaleCtl.floor = 2;
-      scaleCtl.scale = Math.min(scaleCtl.scale, 0.85);
+      scaleCtl.scale = Math.min(scaleCtl.scale, 0.82);
       dynScale = scaleCtl.scale;
       costPace = scaleCtl.pace;
     } else if (qName === 'low') {
       scaleCtl.pace = 1;
       scaleCtl.floor = 1;
+      scaleCtl.scale = Math.min(scaleCtl.scale, 0.92);
+      dynScale = scaleCtl.scale;
+      costPace = 1;
+    } else if (qName === 'med') {
+      scaleCtl.pace = 1;
+      scaleCtl.floor = 0;
+      costPace = 1;
+    } else if (qName === 'high') {
+      // Start one pass shed; restore to full when fps > 50 (floor 0).
+      scaleCtl.pace = 1;
+      scaleCtl.floor = 0;
       costPace = 1;
     }
     if (DYN) {
@@ -3622,8 +3634,9 @@ async function main() {
       if (bolt.now > 0.004 && (kind === 'cloud' || kind === 'air')) return true;
       if (costPace <= 0) return true;
       if (kind === 'cloud') return (frames & 1) === 0;
-      if (kind === 'refl') return costPace < 2 || (frames & 1) === 1;
-      if (kind === 'air') return costPace < 3 || (frames & 1) === 0;
+      // Earlier pass cadence for M1: mirror odd-frames from pace ≥1; air from ≥2.
+      if (kind === 'refl') return costPace < 1 || (frames & 1) === 1;
+      if (kind === 'air') return costPace < 2 || (frames & 1) === 0;
       return true;
     }
     let fishCam = null, birdNear = 0;
@@ -4270,9 +4283,9 @@ async function main() {
         skyFor = key;
         skyPace = Math.max(1, Math.min(skyPace + 1, Math.max(want, skyPace - 0.25)));
         // Under dyn pace, don't burn extra sky strips chasing the clock — keep ≥1.
-        if (costPace >= 3) skyPace = Math.min(skyPace, 1.15);
-        else if (costPace >= 2) skyPace = Math.min(skyPace, 1.6);
-        else if (costPace >= 1) skyPace = Math.min(skyPace, 2.2);
+        if (costPace >= 3) skyPace = Math.min(skyPace, 1.05);
+        else if (costPace >= 2) skyPace = Math.min(skyPace, 1.35);
+        else if (costPace >= 1) skyPace = Math.min(skyPace, 1.8);
         // Volume always owns low cloud at any eye height. Underwater early-out is continuous
         // underK() in fsCloudVol — never flip cloudOwn / sky.reset() on dive (that flashed).
         cloudOwn = true;
@@ -4336,8 +4349,8 @@ async function main() {
       // Large plants get an extra leash inside collect() so distant crowns do not pop.
       // Under dyn pace, shorten far draws before touching FLIP density (Metal bandwidth).
       const plantReachBase = Math.min(560, 340 + eyeH * 6.5);
-      const reachMul = costPace >= 3 ? 0.68 : costPace >= 2 ? 0.80 : costPace >= 1 ? 0.90 : 1;
-      const reachFloor = qName === 'lite' ? 180 : 260;
+      const reachMul = costPace >= 3 ? 0.62 : costPace >= 2 ? 0.74 : costPace >= 1 ? 0.85 : 1;
+      const reachFloor = qName === 'lite' ? 180 : 240;
       const plantReach = Math.max(reachFloor, plantReachBase * reachMul);
       const reflOn = uf[86] > 0.5 ? 1 : 0;
       // Rebuild shared main/refl/near instance buffer only when the view moved enough to change cull/LOD.
@@ -4509,7 +4522,7 @@ async function main() {
         drawMeshes(spass, pipes.shadowMesh, bgUB, meshVB, meshIB, instFarB, farDraws);
         // Meadows + flower shrubs: island map is coarse, but dense grass still darkens sand.
         // Under heavy pace, skip grass into the far cascade (near map still owns close blades).
-        if (pipes.shadowGrass && grassCount && !NO.grass && costPace < 3) {
+        if (pipes.shadowGrass && grassCount && !NO.grass && costPace < 2) {
           spass.setPipeline(pipes.shadowGrass); spass.setBindGroup(0, bgGround);
           spass.setVertexBuffer(0, grassVB); spass.setVertexBuffer(1, grassInstB);
           spass.setIndexBuffer(grassIB, 'uint16');
@@ -4522,12 +4535,12 @@ async function main() {
       // Under dyn pace, reuse a locked near map on a longer cadence when eye/sun are stable.
       let nearOn = frames < 3 || camY - fieldSample(world, camX, camZ) < 36;
       if (nearOn && costPace > 0 && frames >= 3 && nearShadowKey) {
-        const period = costPace >= 3 ? 4 : costPace >= 2 ? 3 : 2;
+        const period = costPace >= 3 ? 5 : costPace >= 2 ? 4 : 3;
         if ((frames % period) !== 0) {
           const nsk0 = nearShadowKey;
           const eyeMove = Math.hypot(camX - nsk0[0], camY - nsk0[1], camZ - nsk0[2]);
           const sunDot = uf[52] * nsk0[3] + uf[53] * nsk0[4] + uf[54] * nsk0[5];
-          const eyeTol = costPace >= 3 ? 1.05 : costPace >= 2 ? 0.75 : 0.55;
+          const eyeTol = costPace >= 3 ? 1.25 : costPace >= 2 ? 0.90 : 0.65;
           if (eyeMove <= eyeTol && sunDot >= 0.99985 && nearShadowUnder === under && nearShadowLawn === lawnShadowVer) nearOn = false;
         }
       }
@@ -4630,8 +4643,8 @@ async function main() {
               pass.setBindGroup(0, geoNow); pass.setBindGroup(1, bgWater);
               pass.draw(3);
             }
-            // Coast + FLIP spray stay live; odd-frame shed only at hardest dyn pace.
-            shoreSim.drawSpray(pass, geoNow, coastEnabled && (costPace < 3 || (frames & 1)));
+            // Coast + FLIP spray: odd-frame shed from pace ≥2 (mist persists visually).
+            shoreSim.drawSpray(pass, geoNow, coastEnabled && (costPace < 2 || (frames & 1)));
           }
         }
         pass.setBindGroup(1, bgAir);
