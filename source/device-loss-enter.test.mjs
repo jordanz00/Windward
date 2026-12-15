@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// Enter-black: Chrome may report unexpected GPU death as reason "destroyed".
-// Only an intentional destroy (reliability gate) must stay down without recovery.
+// Enter-black / ~3s black: unexpected destroyed recovers; mid-stream GPU destroy avoided.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'fs';
@@ -27,7 +26,6 @@ test('Enter refuses a dead device instead of playing over black', () => {
 
 test('wwgln survives past ready so early-frame loss cannot loop forever', () => {
   assert.match(app, /if \(frames === 90\) \{\s*try \{ sessionStorage\.removeItem\('wwgln'\)/);
-  // Ready must not clear the loss counter anymore (only ww-boot).
   const readyStart = app.indexOf("mark('ready')");
   const readyEnd = app.indexOf('if (frames === 90)', readyStart);
   assert.ok(readyEnd > readyStart);
@@ -43,4 +41,10 @@ test('reliability gate still pins intentional destroy', () => {
 
 test('health-gate runs device-loss-enter test', () => {
   assert.match(health, /device-loss-enter\.test/);
+});
+
+test('early dyn will not destroy live GPU targets', () => {
+  assert.match(app, /queueDynResize/);
+  assert.match(app, /scale-defer/);
+  assert.match(app, /applyShoreEfficiency/);
 });
