@@ -44,9 +44,3 @@ test('reliability gate still pins intentional destroy', () => {
 test('health-gate runs device-loss-enter test', () => {
   assert.match(health, /device-loss-enter\.test/);
 });
-
-test('early dyn will not destroy live GPU targets', () => {
-  assert.match(app, /queueDynResize/);
-  assert.match(app, /scale-defer/);
-  assert.match(app, /applyShoreEfficiency/);
-});

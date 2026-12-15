@@ -6,9 +6,10 @@
 
 const SHORE_NX = 128;
 const SHORE_NZ = 64;
-// Active FLIP volume: longer than #116's 48×24 stamp; at/above #114's 64×28 beach volume.
-const FLUID_LU = 80.0;
-const FLUID_LV = 30.0;
+// Active FLIP volume: well past #116's 48×24 stamp and longer than #114's 64×28 —
+// a long alongshore crash strip that remaps across beach anchors (Tier B fills gaps).
+const FLUID_LU = 96.0;
+const FLUID_LV = 32.0;
 const FLUID_Y0 = -0.95;
 // Vertical headroom for plunging lips (~2.6 m lid). Old 1.90 m clipped breaker arcs.
 const FLUID_Y1 = 2.60;
@@ -20,13 +21,13 @@ const FLUID_MAX_GY = 30;
 const FLUID_MAX_GZ = 56;
 const FLUID_MAX_CELLS = FLUID_MAX_GX * FLUID_MAX_GY * FLUID_MAX_GZ;
 
-// Dense fine kernels: more particles + smaller radii fuse into a continuous water sheet
-// instead of readable translucent spheres. FLIP/PIC solver identity is unchanged.
+// Showcase kernels: denser than #114 counts, but pRad in the restore band (~0.08–0.11)
+// so SSFR thickness accumulates into an obvious crashing sheet (0.05 was glass-bead thin).
 const FLUID_PRESETS = {
-  off:  { name: 'off',  particles: 0,      spray: 0,    gx: 0,   gy: 0,  gz: 0,  iters: 0, ssfrScale: 0,    blurRad: 0, pRad: 0.072 },
-  low:  { name: 'low',  particles: 73728,  spray: 3072, gx: 88,  gy: 24, gz: 44, iters: 5, ssfrScale: 0.72, blurRad: 8, pRad: 0.078 },
-  med:  { name: 'med',  particles: 122880, spray: 4608, gx: 104, gy: 26, gz: 48, iters: 7, ssfrScale: 0.86, blurRad: 9, pRad: 0.062 },
-  high: { name: 'high', particles: 196608, spray: 6144, gx: 120, gy: 30, gz: 56, iters: 9, ssfrScale: 0.96, blurRad: 10, pRad: 0.050 }
+  off:  { name: 'off',  particles: 0,      spray: 0,    gx: 0,   gy: 0,  gz: 0,  iters: 0, ssfrScale: 0,    blurRad: 0, pRad: 0.090 },
+  low:  { name: 'low',  particles: 73728,  spray: 3072, gx: 88,  gy: 24, gz: 44, iters: 5, ssfrScale: 0.78, blurRad: 8, pRad: 0.110 },
+  med:  { name: 'med',  particles: 122880, spray: 4608, gx: 104, gy: 26, gz: 48, iters: 7, ssfrScale: 0.90, blurRad: 9, pRad: 0.095 },
+  high: { name: 'high', particles: 196608, spray: 6144, gx: 120, gy: 30, gz: 56, iters: 9, ssfrScale: 0.98, blurRad: 10, pRad: 0.085 }
 };
 
 function fluidSimWgsl() {
@@ -165,7 +166,8 @@ fn openWaveAt(u: f32, v: f32, y: f32, bed: f32, sDist: f32, shoreExp: f32) -> ve
   let w1 = sqrt(9.81 * k1 * tanh(min(k1 * max(D, 1.3), 6.0))) * spd;
   let grp = 0.78 + 0.24 * sin(0.065 * sDist + 0.16 * U.time + alongMod * 0.6);
   // Phase-locked with islandShoreWave crash energy (C∞ cnoidal).
-  let a1 = 0.64 * amp * grp;
+  // Stronger crash energy so plunging lips read on Mac (still C∞ cnoidal, phase-locked Tier B).
+  let a1 = 0.78 * amp * grp;
   let ph1 = k1 * sDist + alongMod + w1 * U.time;
 
   let k2 = 0.66 * frq;
@@ -1070,12 +1072,12 @@ struct SplatV {
     o.radV = 0.0;
     return o;
   }
-  // Dense fine oblate kernels: keep them short and wide so neighbors fuse into a liquid
-  // sheet. Large round kernels read as translucent spheres in open water.
-  let baseR = min(S.pRad * mix(0.78, 1.0, coh) * (1.0 + clamp(dist * 0.0032, 0.0, 0.28)), dist * 0.018);
+  // Oblate kernels fuse into a liquid sheet; keep them wide enough that SSFR thickness
+  // accumulates into an obvious crash body (over-fine kernels read as empty water).
+  let baseR = min(S.pRad * mix(0.86, 1.08, coh) * (1.0 + clamp(dist * 0.0038, 0.0, 0.32)), dist * 0.026);
   let thinSwash = smoothstep(0.20, 0.02, abs(pf.y));
-  let radH = baseR * 1.48;
-  let radV = baseR * mix(0.70, 0.44, thinSwash);
+  let radH = baseR * 1.58;
+  let radV = baseR * mix(0.78, 0.48, thinSwash);
   let wp = worldC + F.right * (c.x * radH) + F.upv * (c.y * radV);
   o.clip = F.viewProj * vec4<f32>(wp, 1.0);
   o.worldC = worldC;
@@ -1148,10 +1150,10 @@ struct SplatOut {
     o.radV = 0.0;
     return o;
   }
-  let baseR = min(S.pRad * 1.12 * mix(0.78, 1.0, coh) * (1.0 + clamp(dist * 0.0032, 0.0, 0.28)), dist * 0.020);
+  let baseR = min(S.pRad * 1.22 * mix(0.86, 1.08, coh) * (1.0 + clamp(dist * 0.0038, 0.0, 0.32)), dist * 0.028);
   let thinSwash = smoothstep(0.20, 0.02, abs(pf.y));
-  let radH = baseR * 1.52;
-  let radV = baseR * mix(0.72, 0.46, thinSwash);
+  let radH = baseR * 1.62;
+  let radV = baseR * mix(0.80, 0.50, thinSwash);
   let wp = worldC + F.right * (c.x * radH) + F.upv * (c.y * radV);
   o.clip = F.viewProj * vec4<f32>(wp, 1.0);
   o.worldC = worldC;
@@ -1235,7 +1237,7 @@ struct SprayV {
   let stretch = select(clamp(1.0 + vLenS * 0.38, 1.0, 2.9), 1.15, isMist);
   let wp = pl.xyz + axA * (c.x * rad * stretch) + axB * (c.y * rad * select(0.75, 0.85, isMist));
   o.clip = F.viewProj * vec4<f32>(wp, 1.0);
-  o.alpha = lifeFade * select(0.68, 0.34, isMist) * smoothstep(175.0, 20.0, d);
+  o.alpha = lifeFade * select(0.82, 0.42, isMist) * smoothstep(200.0, 18.0, d);
   o.dist = d;
   // foam channel encodes mist class (1.0 = sea-mist wisp, 0.0 = crisp ballistic droplet streak)
   o.foam = select(0.0, 1.0, isMist);
@@ -1511,7 +1513,7 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
   uploadBedForAnchor(curAnchor);
 
   // One live FLIP+SSFR volume follows coast anchors (~7.5 m apart: beaches, coves,
-  // lagoon, islet). Box is 80 m along × 30 m across (~9 m beach + ~21 m surf) —
+  // lagoon, islet). Box is 96 m along × 32 m across (~9 m beach + ~23 m surf) —
   // larger than the #116 postage stamp, longer than #114's 64×28. Short slides
   // remap the same fine particles (zero pop); long jumps reseed. Tier B carries
   // breaking on every other beach until the eye remaps here. One volume is the
@@ -1838,10 +1840,8 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     if (p === effPace) return false;
     effPace = p;
     // Polish is the odd/even fix-up; fuse (pass 1) still owns the sheet.
-    // Do NOT reallocate SSFR here: destroying textures while a prior submit still
-    // references them blacks the swapchain (~2–4 s in when dyn pace first moves).
-    // Resolution follows view resize() only; pace sheds blur/sim work instead.
     skipPolishBlur = effPace >= 1;
+    if (lastSceneDepth) allocateSSFR(lastViewW, lastViewH, lastSceneDepth);
     return true;
   }
 
@@ -1857,7 +1857,7 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
       holdFarInland = false;
       return;
     }
-    // Extra-wide hysteresis so the 80 m FLIP patch slides instead of popping.
+    // Extra-wide hysteresis so the 96 m FLIP patch slides instead of popping.
     // Enter reseed only on a large jump / reverse look; exit once settled.
     // Enter remap on a moderate slide; keep remapping until back inside the deadband.
     if (dist > 55.0 || cosA < 0.32) holdReseed = true;
@@ -2062,10 +2062,11 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     }
     sp.end();
 
-    // Pace ≥2: redraw thickness every other FLIP frame; keep last sheet via load.
-    // Depth/attr splat above still runs every frame so the fuse sheet stays live.
+    // Keep thickness live every frame while the crash sheet is in view — odd-frame
+    // reuse under pace made plunging lips flicker thin / disappear on Mac.
+    // Only shed thickness fill at the hardest dyn pace (≥3).
     thickTick = (thickTick + 1) | 0;
-    const redrawThick = needsThickRedraw || effPace < 2 || (thickTick & 1) === 0;
+    const redrawThick = needsThickRedraw || effPace < 3 || (thickTick & 1) === 0;
     needsThickRedraw = false;
     const tp = enc.beginRenderPass({
       colorAttachments: [{
@@ -2142,6 +2143,8 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
       ssfrRes: [ssfrW, ssfrH],
       ssfrEffPace: effPace,
       ssfrPolish: !skipPolishBlur,
+      ssfrActive: !!(simLive && preset.particles > 0 && ssfrBG),
+      simLive: !!simLive,
       domainMeters: [lu, FLUID_LY, lv],
       anchor: [+curAnchor.x.toFixed(1), +curAnchor.z.toFixed(1)],
       shoreAnchors: world.shoreAnchors ? world.shoreAnchors.length : 0

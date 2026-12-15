@@ -44,8 +44,8 @@ test('SSFR fluidShade and encode path are restored (#114 feel)', () => {
 test('FLIP spray sim runs; domain is larger than the #116 postage stamp', () => {
   assert.match(shore, /cPipes\.stepSprays/);
   assert.match(shore, /cPipes\.seedSprays/);
-  assert.match(shore, /const FLUID_LU = 80\.0/);
-  assert.match(shore, /const FLUID_LV = 30\.0/);
+  assert.match(shore, /const FLUID_LU = 96\.0/);
+  assert.match(shore, /const FLUID_LV = 32\.0/);
   assert.match(shore, /const FLUID_Y1 = 2\.60/);
   assert.match(shore, /let flipRatio = 0\.86/);
   assert.match(shore, /let omegaX = clamp/);
@@ -67,18 +67,20 @@ test('FLIP spray sim runs; domain is larger than the #116 postage stamp', () => 
   assert.match(shader, /let waveCaus = caustic\(lensPos, foot\)/);
   assert.match(shader, /let foamShadow = 1\.0 - foam/);
   assert.match(shore, /let mCn = mix\(1\.38, 2\.62, shoal\)/);
-  assert.match(shore, /let a1 = 0\.64 \* amp \* grp/);
-  assert.match(shader, /let a1 = 0\.64 \* amp \* grp/);
+  assert.match(shore, /let a1 = 0\.78 \* amp \* grp/);
+  assert.match(shader, /let a1 = 0\.78 \* amp \* grp/);
+  assert.match(shore, /pRad: 0\.085/);
   assert.match(app, /r1 < 140/);
   assert.match(app, /edge = 0\.12 \+ 0\.18 \* u \* u \* \(3 - 2 \* u\)/);
 });
 
 test('default fluid is not Surf Off unless ?fluid=off', () => {
-  assert.match(app, /savedFluid !== 'off'/);
+  assert.match(app, /Only \?fluid=off\|low\|med\|high overrides/);
   assert.match(app, /: 'high'/);
   assert.match(shore, /particles: 196608/);
   assert.match(app, /pipe\('fluidShade'/);
   assert.match(app, /shoreSim\.encodeSSFR/);
+  assert.match(shore, /ssfrActive:/);
 });
 
 test('vsShore / vsBreaker stay in the shader but are not the drawn free surface', () => {

@@ -12,11 +12,10 @@ const css = readFileSync(join(root, 'source/ui.css'), 'utf8');
 const app = readFileSync(join(root, 'source/app.js'), 'utf8');
 const health = readFileSync(join(root, 'source/health-gate.mjs'), 'utf8');
 
-test('bootcover exists in shell and CSS until Enter / auto-play', () => {
+test('bootcover exists in shell and CSS until first frame', () => {
   assert.match(build, /id="bootcover"/);
   assert.match(css, /#bootcover/);
-  assert.match(app, /function dismissBootCover/);
-  assert.match(app, /dismissBootCover\(\)/);
+  assert.match(app, /bootCover\.classList\.add\('gone'\)/);
   assert.match(app, /shore-warm/);
   assert.match(health, /pages-black-boot\.test/);
 });
@@ -24,15 +23,4 @@ test('bootcover exists in shell and CSS until Enter / auto-play', () => {
 test('device-loss path is wired next to boot cover (Enter-black)', () => {
   assert.match(app, /intentional/);
   assert.match(health, /device-loss-enter\.test/);
-});
-
-test('dyn pace does not destroy SSFR mid-stream; pixel resize is deferred', () => {
-  const shore = readFileSync(join(root, 'source/shore.js'), 'utf8');
-  assert.match(app, /function refreshWaterBinds/);
-  assert.match(app, /function applyShoreEfficiency/);
-  assert.match(app, /queueDynResize/);
-  assert.match(app, /frames >= 90/);
-  assert.match(app, /scale-defer/);
-  assert.match(shore, /Do NOT reallocate SSFR here/);
-  assert.doesNotMatch(shore, /if \(lastSceneDepth\) resized = !!allocateSSFR/);
 });

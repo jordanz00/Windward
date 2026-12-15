@@ -3139,7 +3139,8 @@ fn islandShoreWave(xz: vec2<f32>, coast: vec4<f32>) -> CoastWave {
   let w1 = sqrt(G * k1 * tanh(min(k1 * max(D, 1.3), 6.0))) * spd;
   let grp = 0.78 + 0.24 * sin(0.065 * sDist + 0.16 * F.time + alongMod * 0.6);
   // Stronger whole-island crash energy (still C∞ cnoidal — no Stokes/skew saw).
-  let a1 = 0.64 * amp * grp;
+  // Phase-locked with shore.openWaveAt a1 so Tier A/B lips match.
+  let a1 = 0.78 * amp * grp;
   let ph1 = k1 * sDist + alongMod + w1 * F.time;
 
   let k2 = 0.66 * frq;
@@ -3214,9 +3215,9 @@ fn fluidZoneOwn(xz: vec2<f32>) -> f32 {
   let v = dot(d, SH.sea);
   let lu = SH.nx * SH.dx;
   let lv = SH.nz * SH.dx;
-  // Extra-wide feathers so the 80×30 FLIP+SSFR patch remaps into FFT/coast with no pop.
-  let uIn = smoothstep(0.2, 14.0, u) * smoothstep(lu - 0.2, lu - 14.0, u);
-  let vIn = smoothstep(lv - 2.0, lv - 18.0, v) * smoothstep(-3.6, 4.0, v);
+  // Extra-wide feathers so the 96×32 FLIP+SSFR patch remaps into FFT/coast with no pop.
+  let uIn = smoothstep(0.2, 16.0, u) * smoothstep(lu - 0.2, lu - 16.0, u);
+  let vIn = smoothstep(lv - 2.0, lv - 20.0, v) * smoothstep(-3.6, 4.0, v);
   let bed = sampleCoast(xz).x;
   let shallowIn = smoothstep(-1.45, -0.05, bed);
   return uIn * vIn * shallowIn;
@@ -4801,20 +4802,19 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   col += boltOnSurf(W, N, 0.22);
 
   col = airMix(col, -V, distS);
-  // Kill sparse translucent spheres: only draw where enough fine kernels overlap into a sheet.
-  // Feather thin swash into wet sand; open-water loners stay discarded.
+  // Kill sparse loner beads; keep the crashing sheet opaque where kernels overlap.
+  // Open-water floor is low so plunging lips read; sand tip still feathers to wet film.
   let onDrySand = smoothstep(-0.08, 0.14, bedY);
   let edgeOrg = (n2(W.xz * 2.1 + vec2<f32>(F.time * 0.14, -F.time * 0.10)) - 0.5) * 0.11 * onDrySand;
-  // Keep the dense FLIP sheet visible; raise on-sand floor so tip merges as wet film.
-  let thickFloor = mix(0.10, 0.26, onDrySand);
-  let thickCeil = mix(0.28, 0.52, onDrySand);
-  let sheetAlpha = smoothstep(thickFloor, thickCeil, thick + edgeOrg + foam * 0.06 * (1.0 - onDrySand * 0.72));
+  let thickFloor = mix(0.045, 0.16, onDrySand);
+  let thickCeil = mix(0.18, 0.40, onDrySand);
+  let sheetAlpha = smoothstep(thickFloor, thickCeil, thick + edgeOrg + foam * 0.10 * (1.0 - onDrySand * 0.55));
   let sandFade = smoothstep(0.40, 0.05, bedY);
   let underFade = 1.0 - smoothstep(0.48, 0.85, F.under);
-  // Once the sheet is thick enough, keep it nearly opaque so it reads as water body, not glass.
-  let bodyAlpha = mix(0.72, 1.0, smoothstep(thickFloor, thickCeil + 0.18, thick));
+  // Crash body stays nearly opaque once thickness builds — #114 feel, not glass beads.
+  let bodyAlpha = mix(0.82, 1.0, smoothstep(thickFloor, thickCeil + 0.22, thick));
   let alpha = sat(sheetAlpha * bodyAlpha * edgeFade * clear * mix(1.0, sandFade, onDrySand) * underFade);
-  if (alpha < 0.02) { discard; }
+  if (alpha < 0.015) { discard; }
   return vec4<f32>(present(airOver(col, in.clip.xy), in.clip.xy), alpha);
 }
 

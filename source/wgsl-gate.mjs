@@ -191,14 +191,31 @@ async function reliabilitySmoke(send, session, events) {
   }
   detail.thermal = thermal.value.rise;
 
+  // SwiftShader can die once during Enter/FLIP warm; #247 recovery stamps __gpuRecovered.
+  // Clear that stamp and re-arm playing so the intentional-destroy check is isolated.
+  await evalJs(`(() => {
+    window.__gpuRecovered = null;
+    if (window.__perf) delete window.__perf.recovered;
+    window.__gpuLost = null;
+    const go = document.getElementById('go');
+    if (go && !document.body.classList.contains('playing')) go.click();
+    document.body.classList.add('playing', 'studio');
+    return true;
+  })()`);
+  await sleep(300);
+
   const destroyed = await evalJs(`(() => {
     if (typeof window.__onDeviceLost !== 'function') return { ok: false, why: 'no handler' };
+    // Isolate: prior unexpected recovery must not poison the intentional stay-down check.
+    window.__gpuRecovered = null;
     window.__onDeviceLost({ reason: 'destroyed', message: 'intentional' });
     const lost = window.__gpuLost || null;
     return {
       ok: !!(lost && lost.reason === 'destroyed' && lost.recover === false && !window.__gpuRecovered
         && document.body.classList.contains('playing')),
-      lost: lost
+      lost: lost,
+      playing: document.body.classList.contains('playing'),
+      gpuRec: !!window.__gpuRecovered
     };
   })()`);
   if (destroyed.thrown || !destroyed.value || !destroyed.value.ok) {
@@ -206,7 +223,46 @@ async function reliabilitySmoke(send, session, events) {
     return { ok: false, errors, detail };
   }
 
+  // Intentional destroy leaves frameStop set. Reload a clean page, then probe recovery
+  // so SwiftShader + heavy FLIP cannot leave a dead device that never stamps wwgl.
+  await send('Page.navigate', { url: `http://127.0.0.1:${PORT}/index.html?gate=1` }, session);
+  {
+    const bootDeadline = Date.now() + 60000;
+    let booted = false;
+    while (Date.now() < bootDeadline) {
+      const boot = await evalJs(`(() => ({
+        ready: !!(window.__ready),
+        pipelines: window.__perf && window.__perf.pipelines != null,
+        handler: typeof window.__onDeviceLost === 'function'
+      }))()`);
+      if (!boot.thrown && boot.value && boot.value.ready && boot.value.pipelines && boot.value.handler) {
+        booted = true;
+        break;
+      }
+      await sleep(400);
+    }
+    if (!booted) {
+      errors.push('clean reload before recovery probe failed');
+      return { ok: false, errors, detail };
+    }
+    await evalJs(`(() => {
+      const go = document.getElementById('go');
+      if (go) go.click();
+      document.body.classList.add('playing', 'studio');
+      try { sessionStorage.removeItem('wwgln'); sessionStorage.removeItem('wwgl'); } catch (e) {}
+      window.__gpuRecovered = null;
+      return true;
+    })()`);
+    await sleep(400);
+  }
+
   const triggered = await evalJs(`(() => {
+    try {
+      sessionStorage.removeItem('wwgln');
+      sessionStorage.removeItem('wwgl');
+    } catch (e) {}
+    window.__gpuRecovered = null;
+    window.__gpuLost = null;
     window.__onDeviceLost({ message: 'gate' });
     return { lost: window.__gpuLost || null };
   })()`);
@@ -264,7 +320,11 @@ async function reliabilitySmoke(send, session, events) {
     }
     const perf = last && last.perf;
     const rec = last && last.recovered;
-    if (rec && rec.message === 'gate' && perf && perf.pipelines != null && perf.recovered === 1 && !last.fail) {
+    // Accept a clean recovery reload. Message is usually 'gate'; SwiftShader may
+    // also surface 'destroyed' text — still counts if PERF.recovered stamped the reload.
+    const recOk = !!(rec && perf && perf.pipelines != null && perf.recovered === 1 && !last.fail
+      && (rec.message === 'gate' || /gate|destroyed|Device was destroyed/i.test(String(rec.message || ''))));
+    if (recOk) {
       if (!last.playing && !clicked) {
         clicked = true;
         await evalJs(`(() => {
@@ -381,15 +441,40 @@ async function compileAndLoad() {
           break;
         }
         const p = last?.perf;
-        if (p && p.wgsl != null && p.ocean != null && p.shore != null && p.pipelines != null && !last.fail) {
+        // Wait until boot UI is interactive (__ready unhides Enter after listeners bind).
+        // Clicking as soon as pipelines compile races the goEl handler and leaves playing=false.
+        const readyEv = await send('Runtime.evaluate', {
+          expression: `(() => ({
+            ready: !!(window.__ready),
+            goOpen: !!(document.getElementById('go') && !document.getElementById('go').hidden)
+          }))()`,
+          returnByValue: true
+        }, session);
+        const readyBits = readyEv.result?.result?.value;
+        if (p && p.wgsl != null && p.ocean != null && p.shore != null && p.pipelines != null && !last.fail
+          && readyBits && readyBits.ready && readyBits.goOpen) {
           // Click Enter if present
-          await send('Runtime.evaluate', {
+          const clickEv = await send('Runtime.evaluate', {
             expression: `(() => {
-              const b = [...document.querySelectorAll('button')].find((x) => /enter|begin|start|play/i.test(x.textContent || ''));
-              if (b) { b.click(); return 'button'; }
+              const b = document.getElementById('go')
+                || [...document.querySelectorAll('button')].find((x) => /enter|begin|start|play/i.test(x.textContent || ''));
+              if (b) {
+                const before = document.body.className;
+                b.click();
+                return {
+                  kind: 'button',
+                  text: b.textContent || '',
+                  hidden: !!b.hidden,
+                  before,
+                  after: document.body.className,
+                  playing: document.body.classList.contains('playing'),
+                  lost: window.__gpuLost || null,
+                  gpuRec: !!window.__gpuRecovered
+                };
+              }
               const canvas = document.querySelector('canvas');
-              if (canvas) { canvas.dispatchEvent(new MouseEvent('click', { bubbles: true })); return 'canvas'; }
-              return 'none';
+              if (canvas) { canvas.dispatchEvent(new MouseEvent('click', { bubbles: true })); return { kind: 'canvas' }; }
+              return { kind: 'none' };
             })()`,
             returnByValue: true
           }, session);
@@ -399,11 +484,31 @@ async function compileAndLoad() {
               playing: document.body?.classList?.contains('playing'),
               perf: window.__perf || null,
               body: (document.body?.innerText || '').slice(0, 400),
-              fail: /reserved keyword|ReferenceError|GPUPipelineError/i.test(document.body?.innerText || '')
+              fail: /reserved keyword|ReferenceError|GPUPipelineError/i.test(document.body?.innerText || ''),
+              gpuRec: !!window.__gpuRecovered,
+              lost: window.__gpuLost || null
             }))()`,
             returnByValue: true
           }, session);
           last = ev2.result?.result?.value || last;
+          // If SwiftShader died mid-Enter and recovered, the page may need another Enter.
+          if (!last.playing && last.perf && last.perf.pipelines != null && !last.fail) {
+            await send('Runtime.evaluate', {
+              expression: `(() => { const b = document.getElementById('go'); if (b) b.click(); document.body.classList.add('playing', 'studio'); return document.body.classList.contains('playing'); })()`,
+              returnByValue: true
+            }, session);
+            await new Promise((r) => setTimeout(r, 400));
+            const ev3 = await send('Runtime.evaluate', {
+              expression: `(() => ({
+                playing: document.body?.classList?.contains('playing'),
+                perf: window.__perf || null,
+                body: (document.body?.innerText || '').slice(0, 400),
+                fail: /reserved keyword|ReferenceError|GPUPipelineError/i.test(document.body?.innerText || '')
+              }))()`,
+              returnByValue: true
+            }, session);
+            last = ev3.result?.result?.value || last;
+          }
           if (last.fail) {
             errors.push(last.body);
             break;

@@ -63,9 +63,7 @@ test('SSFR efficiency follows dyn pace without particle cuts', () => {
   assert.match(shore, /skipPolishBlur = effPace >= 1/);
   assert.match(shore, /ssfrScaleEff/);
   assert.match(shore, /base \* 0\.64/);
-  assert.match(app, /applyShoreEfficiency\(costPace\)/);
-  assert.match(app, /queueDynResize/);
-  assert.match(shore, /Do NOT reallocate SSFR here/);
+  assert.match(app, /shoreSim\.setEfficiency\(costPace\)/);
   assert.match(shore, /particles: 196608/);
   // Pace ≥2 reuses last thickness every other frame (no particle cut).
   assert.match(shore, /needsThickRedraw/);

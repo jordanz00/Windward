@@ -89,7 +89,7 @@ fn incident(xz: vec2<f32>, b: vec4<f32>, t: f32, gain: f32) -> vec4<f32> {
   let k1 = 0.44 * frq;
   let w1 = sqrt(CG * k1 * tanh(min(k1 * max(D, 1.3), 6.0))) * spd;
   let grp = 0.78 + 0.24 * sin(0.065 * sDist + 0.16 * t + alongMod * 0.6);
-  let a1 = 0.64 * amp * grp;
+  let a1 = 0.78 * amp * grp;
   let ph1 = k1 * sDist + alongMod + w1 * t;
   let k2 = 0.66 * frq;
   let w2 = sqrt(CG * k2 * tanh(min(k2 * max(D, 1.0), 6.0))) * spd;
