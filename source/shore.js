@@ -1839,8 +1839,11 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     effPace = p;
     // Polish is the odd/even fix-up; fuse (pass 1) still owns the sheet.
     skipPolishBlur = effPace >= 1;
-    if (lastSceneDepth) allocateSSFR(lastViewW, lastViewH, lastSceneDepth);
-    return true;
+    // Pace changes SSFR resolution. Caller MUST rebuild any bind groups that
+    // sample zView/attrView/thickView before the next submit (use-after-destroy).
+    let resized = false;
+    if (lastSceneDepth) resized = !!allocateSSFR(lastViewW, lastViewH, lastSceneDepth);
+    return resized ? 2 : 1;
   }
 
   function syncCamera(camX, camY, camZ, fwdX, fwdZ, immediate) {

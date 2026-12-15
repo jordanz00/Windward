@@ -1204,6 +1204,13 @@ function tryLockPointer() {
     try { canvas.requestPointerLock(); } catch (e2) { fail(); }
   }
 }
+// Opaque swapchain is black under the sky cover until the user enters (or auto-play).
+function dismissBootCover() {
+  const bootCover = $('bootcover');
+  if (!bootCover) return;
+  bootCover.classList.add('gone');
+  setTimeout(() => { try { bootCover.remove(); } catch (e) {} }, 400);
+}
 function walkBuild() {
   const B = reefBlocks || [], nc = walkHits.length / 3, n = nc + B.length / 4;
   walkC = new Float32Array(n * 5);
@@ -3392,6 +3399,7 @@ async function main() {
         }
       } catch (e) {}
     }
+    // Efficiency before first resize is a no-op (no SSFR yet); applied again after resize().
     if (shoreSim.setEfficiency) shoreSim.setEfficiency(costPace);
     // Fresh colour targets must be drawn before a skipped frame is allowed to keep them.
     let paceFresh = 0;
@@ -3470,27 +3478,36 @@ async function main() {
       bgUBR = groupOf(device, ubLayout, [rbuf]);
       shoreSim.resize(viewW, viewH, sd);
       lastWaterViews = { sv, sd, rv, av };
+      refreshWaterBinds(hv);
+      paceFresh = 2;
+    }
+    let lastWaterViews = null;
+    // SSFR z/attr/thick views are rebound after every allocateSSFR (resize, setEfficiency,
+    // setQuality). Stale bgWater after a destroy was the Enter / early-frame black glitch.
+    function refreshWaterBinds(histView) {
+      if (!lastWaterViews) return;
+      const { sv, sd, rv, av } = lastWaterViews;
       bgWater = groupOf(device, waterLayout, [
         sv, sd, rv, samp, null, shoreSim.zView, shoreSim.attrView, av,
         null, null, null, null, null, null, shoreSim.thickView
       ]);
-      bgBlit = groupOf(device, blitLayout, [sv, sd, null, samp, null, null, null, av, hv]);
-      paceFresh = 2;
+      const hv = histView || (histTex ? histTex.createView() : null);
+      if (hv) bgBlit = groupOf(device, blitLayout, [sv, sd, null, samp, null, null, null, av, hv]);
     }
-    let lastWaterViews = null;
+    function applyShoreEfficiency(pace) {
+      if (!shoreSim.setEfficiency) return false;
+      const changed = shoreSim.setEfficiency(pace);
+      // 2 = SSFR textures reallocated; bind groups must drop destroyed views.
+      if (changed === 2) refreshWaterBinds();
+      return changed;
+    }
+    // Optional probe for gates / local repro (?perf callers).
+    if (qstr.has('perf')) window.__setShorePace = applyShoreEfficiency;
+    window.__setShorePace = applyShoreEfficiency;
     function applyFluidQuality(level) {
       if (!FLUID_PRESETS[level]) return shoreSim.getStats();
       shoreSim.setQuality(level);
-      if (lastWaterViews) {
-        const { sv, sd, rv, av } = lastWaterViews;
-        bgWater = groupOf(device, waterLayout, [
-          sv, sd, rv, samp, null, shoreSim.zView, shoreSim.attrView, av,
-          null, null, null, null, null, null, shoreSim.thickView
-        ]);
-        if (histTex) {
-          bgBlit = groupOf(device, blitLayout, [sv, sd, null, samp, null, null, null, av, histTex.createView()]);
-        }
-      }
+      refreshWaterBinds();
       try { localStorage.setItem('ww-fluid', level); } catch (e) {}
       document.querySelectorAll('[data-fluid]').forEach((b) => b.classList.toggle('on', b.dataset.fluid === level));
       const st = shoreSim.getStats();
@@ -3503,7 +3520,7 @@ async function main() {
       b.addEventListener('click', () => applyFluidQuality(b.dataset.fluid));
     });
     resize();
-    if (shoreSim.setEfficiency) shoreSim.setEfficiency(costPace);
+    applyShoreEfficiency(costPace);
     window.__fluidStats = { ...shoreSim.getStats(), oceanCascades: 3, oceanGrid: `${OCEAN_N}x${OCEAN_N}`, gpuMs: 0 };
     addEventListener('resize', resize);
 
@@ -3922,7 +3939,7 @@ async function main() {
             wwScaleStep(scaleCtl, fps, now);
             costPace = scaleCtl.pace;
             dynSampleMs = scaleCtl.sampleMs || 1000;
-            if (shoreSim.setEfficiency) shoreSim.setEfficiency(costPace);
+            applyShoreEfficiency(costPace);
             if (scaleCtl.resize) { dynScale = scaleCtl.scale; resize(); dynHold = 1; }
             PERF.scale = scaleCtl.reason;
             PERF.dyn = scaleCtl.scale;
@@ -3943,12 +3960,8 @@ async function main() {
       frames++;
       if (frames === 1) {
         mark('frame1');
-        // Drop the boot sky cover once the first swapchain present has content.
-        const bootCover = $('bootcover');
-        if (bootCover) {
-          bootCover.classList.add('gone');
-          setTimeout(() => { try { bootCover.remove(); } catch (e) {} }, 400);
-        }
+        // Boot cover stays until Enter / auto-play. Early dyn-pace SSFR realloc used to
+        // submit destroyed views and flash black the moment the cover dropped at frame 1.
       }
       if (!ready && frames > 1) {
         ready = true;
@@ -4920,6 +4933,7 @@ async function main() {
       } else {
         score.setAudible(musicOn && !muted, musicVol);
       }
+      dismissBootCover();
       document.body.classList.add('playing', 'studio');
       // In on foot, on the beach, with the mouse already looking: what anyone who has played
       // a first-person game expects of WASD. The click is the gesture the lock needs.
@@ -4960,6 +4974,7 @@ async function main() {
     if (qstr.has('shot')) {
       const idx = Math.max(0, Math.min(6, parseInt(qstr.get('shot'), 10) || 1));
       // shot=0 keeps the orbit but hides the menu; 1..6 are places
+      dismissBootCover();
       document.body.classList.add('playing');
       if (qstr.get('shot') !== '0') {
         goSpot(idx - 1);
@@ -5091,6 +5106,7 @@ async function main() {
       barEl.parentElement.hidden = true;
       statusEl.textContent = '';
     } else if (qstr.has('studio')) {
+      dismissBootCover();
       document.body.classList.add('playing', 'studio');
       openOrbit();
       mode = 2;
@@ -5135,6 +5151,7 @@ async function main() {
         fly = !!back.fly;
         if (back.mode === 2) {
           mode = 2;
+          dismissBootCover();
           document.body.classList.add('playing');
           goEl.hidden = false;
           statusEl.textContent = '';

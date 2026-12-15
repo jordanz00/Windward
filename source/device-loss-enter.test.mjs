@@ -44,3 +44,8 @@ test('reliability gate still pins intentional destroy', () => {
 test('health-gate runs device-loss-enter test', () => {
   assert.match(health, /device-loss-enter\.test/);
 });
+
+test('SSFR efficiency realloc rebuilds water binds (render-then-black)', () => {
+  assert.match(app, /refreshWaterBinds/);
+  assert.match(app, /applyShoreEfficiency/);
+});
