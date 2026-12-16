@@ -38,7 +38,16 @@ const BIRD_SPECIES = [
   { id: 'swallow', role: 6, n: 28, len: 0.15, reach: 90, cruise: 11, burst: 18, flap: 10, glide: 0.45,
     sep: 1.6, coh: 1.05, ali: 1.0, alt: [10, 55], habitat: 'air', simNear: 26, simMid: 58,
     body: [0.18, 0.28, 0.42], belly: [0.72, 0.55, 0.35], tip: [0.08, 0.1, 0.14], beak: [0.12, 0.1, 0.08],
-    span: 0.5, fork: 0.5, neck: 0.03, hunt: 1 }
+    span: 0.5, fork: 0.5, neck: 0.03, hunt: 1 },
+  // TideGlass Phase A: coastal gulls — soar flock + beach walkers (sandpiper walk path).
+  { id: 'gull', role: 1, n: 14, len: 0.48, reach: 150, cruise: 9.5, burst: 14, flap: 5.2, glide: 0.48,
+    sep: 2.8, coh: 0.75, ali: 0.8, alt: [4, 28], habitat: 'coast', simNear: 40, simMid: 90,
+    body: [0.72, 0.74, 0.76], belly: [0.92, 0.92, 0.90], tip: [0.18, 0.18, 0.20], beak: [0.85, 0.45, 0.12],
+    span: 1.05, fork: 0.12, neck: 0.10, legs: 1 },
+  { id: 'gull-walk', role: 2, n: 10, len: 0.42, reach: 60, cruise: 6.5, burst: 11, flap: 6, glide: 0.2,
+    sep: 1.2, coh: 0.55, ali: 0.35, alt: [0.06, 0.28], habitat: 'beach',
+    body: [0.70, 0.72, 0.74], belly: [0.90, 0.90, 0.88], tip: [0.16, 0.16, 0.18], beak: [0.85, 0.45, 0.12],
+    span: 0.95, fork: 0.10, neck: 0.09, legs: 1 }
 ];
 globalThis.__wwABS = (e) => wwRegisterSpecies(BIRD_SPECIES, e);
 
@@ -220,8 +229,10 @@ BirdLife.prototype.levels = function () {
   L[4] = day * dry * calm; // egret
   L[5] = day * dry * calm * (0.45 + 0.55 * dawn + 0.35 * dusk) * forage; // parrot
   L[6] = day * dry * calm * (0.5 + 0.8 * dawn) * forage; // flycatcher
-  L[7] = Math.max(day, dusk) * dry * (0.4 + 0.6 * dawn + 0.5 * dusk);
-  for (let i = 8; i < L.length; i++) L[i] = day * dry * calm;
+  L[7] = Math.max(day, dusk) * dry * (0.4 + 0.6 * dawn + 0.5 * dusk); // swallow
+  L[8] = day * dry * (0.55 + 0.45 * calm); // gull soar
+  L[9] = day * dry * (0.5 + 0.5 * calm); // gull beach walk
+  for (let i = 10; i < L.length; i++) L[i] = day * dry * calm;
   if (dark > 0.7) for (let i = 0; i < L.length; i++) L[i] *= 1 - dark * 0.92;
 };
 

@@ -411,7 +411,10 @@ function createSpectralOcean(device, oceanMod, oceanLayout, pipes) {
       const c = cascades[i];
       u[0] = time;
       u[1] = c.size;
-      u[2] = c.chop * ch;
+      // Short cascade (4.5 m) takes extra chop under storm-scaled ch so whitecaps read without
+      // over-steepening the 180 m swell. ch≈1 → near identity; ch≈1.7 → ~1.35× on cascade 2.
+      const shortBoost = i === 2 ? Math.min(1.4, 0.82 + 0.35 * ch) : 1.0;
+      u[2] = c.chop * ch * shortBoost;
       u[3] = amp;
       device.queue.writeBuffer(c.ub, 0, u);
       p.setBindGroup(0, c.bg);

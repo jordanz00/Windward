@@ -755,9 +755,9 @@ fn matPresetSand(alb: vec3<f32>, gloss: f32) -> Material {
   return materialLook(alb, 0.0, gloss, sat(gloss));
 }
 fn matPresetWetSand(alb: vec3<f32>) -> Material {
-  // WPR-03 / OpenPBR-inspired wet dielectric: darker pores, water-film F0, tighter gloss.
+  // WPR-03 / Phase A: darker pores, water-film F0 — slightly softer gloss than clearcoat.
   // Energy stays in dielectricRough/F0 — not a second coat lobe.
-  return materialLook(alb, 0.0, 0.62, 0.92);
+  return materialLook(alb, 0.0, 0.55, 0.88);
 }
 fn matPresetRock(alb: vec3<f32>, gloss: f32) -> Material {
   return materialLook(alb, 0.0, gloss, 0.0);
@@ -1475,33 +1475,33 @@ struct GeoV {
     col = mix(col, applyFog(skyReflect(reflect(-Vt, nw)), in.world), sat(fr * tideGloss * 1.05));
   }
   if (washFilm > 0.04 && underK() < 0.5) {
-    // Wet beach film (RIT MagIC): terrain has no SSR bind — sky/irradiance only.
-    // Level-up: residual lobe softer than #236 so Place 1 reads damp sand, not clearcoat.
+    // Wet beach film (TideGlass Phase A): terrain has no SSR — sky/irradiance only.
+    // Softer residual + less up-flatten so Place 1 reads damp pores, not clearcoat chrome.
     let Vw = normalize(F.camPos - in.world);
-    let nw = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), 0.48));
+    let nw = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), 0.40));
     let ndvW = sat(dot(nw, Vw));
-    let filmRough = mix(0.16, 0.07, washFilm);
+    let filmRough = mix(0.18, 0.08, washFilm);
     let frWet = waterFresnel(ndvW, filmRough);
     let aboveTide = smoothstep(0.04, 0.2, in.world.y);
     let shL = sunShadowN(in.world, n) * cloudShade(in.world.xz, in.world.y);
-    let filmK = washFilm * aboveTide * (1.0 - tideGloss) * (1.0 - washFoam * 0.7);
+    let filmK = washFilm * aboveTide * (1.0 - tideGloss) * (1.0 - washFoam * 0.75);
     // Preset wet already carries Charlie/F0 — residual lobe only on heavy wash.
-    let residual = sat(washFilm - terrainMat.wet * 0.62) * 0.58 + 0.18;
-    let glRough = mix(0.13, 0.055, washFilm);
+    let residual = sat(washFilm - terrainMat.wet * 0.68) * 0.48 + 0.14;
+    let glRough = mix(0.14, 0.06, washFilm);
     var Rw = reflect(-Vw, nw);
-    Rw.y = abs(Rw.y) * 0.34 + max(Rw.y, 0.0) * 0.66;
+    Rw.y = abs(Rw.y) * 0.40 + max(Rw.y, 0.0) * 0.60;
     Rw = normalize(Rw);
     // Harder bias to irradiance; mirror sky only on glancing heavy film.
-    let wetRefl = mix(skyIrr(nw) * 0.84 + skyReflect(Rw) * 0.16, skyReflect(Rw), 0.12);
+    let wetRefl = mix(skyIrr(nw) * 0.88 + skyReflect(Rw) * 0.12, skyReflect(Rw), 0.10);
     // Same air path as the water sheet so wet sand and ocean haze match.
     let wetFog = airMix(wetRefl, -Vw, length(F.camPos - in.world));
-    col += coxMunkGlint(nw, Vw, glRough * glRough, frWet * filmK * residual * 0.38) * shL;
-    col = mix(col, wetFog, sat(frWet * filmK * residual * 0.34));
+    col += coxMunkGlint(nw, Vw, glRough * glRough, frWet * filmK * residual * 0.28) * shL;
+    col = mix(col, wetFog, sat(frWet * filmK * residual * 0.26));
   }
   if (washFoam > 0.02) {
     // Lace as aerated optical depth over sand, not chalk albedo lerp.
     let foamCol = foamShade(n, washFoam, sunShadowN(in.world, n) * cloudShade(in.world.xz, in.world.y), skyIrr(n));
-    col = foamOptical(col, foamCol, washFoam * 0.85, 0.14 + washFoam * 0.18, 1.0);
+    col = foamOptical(col, foamCol, washFoam * 0.82, 0.16 + washFoam * 0.22, 1.0);
   }
   // ?fdebug=cov coverage overlay on terrain: onshore swash band (amber) + active 3D FLIP patch box (magenta)
   if (SH.pad > 3.5) {
@@ -4308,7 +4308,8 @@ fn hidden(clip: vec4<f32>) -> bool {
 
   // True spectral Jacobian whitecaps + whole-island Tier B breaking-crest, bore, and swash foam
   let shoal = smoothstep(3.5, 0.35, depthW);
-  let stormFoam = 1.0 + 0.55 * sat(F.mood.y) + 0.35 * sat(F.wx.x);
+  // Storm cover + rain lift whitecaps; pairs with FFT chopScale storm boost in app.js.
+  let stormFoam = 1.0 + 0.72 * sat(F.mood.y) + 0.48 * sat(F.wx.x);
   let jacFold = sat(ocn.z * 0.85 + chp.z * 0.95 + smoothstep(0.76, 0.34, shD.w) * 0.65);
   let streakN = n2(oceanRot(in.xz0) * vec2<f32>(0.055, 0.26) + vec2<f32>(F.time * 0.06, 1.7));
   // The swell crest fold lands near 0.4 after the 0.85 scale. The old 0.28..0.88
@@ -4729,8 +4730,8 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   // still reads as absorbing water rather than clear glass beads.
   let optPath = max(thick * 0.92, aboveBed * 0.62 * overSea);
   // Thin swash on dry/intertidal sand → wet dielectric film, not clear glass beads.
-  // Level-up: trigger earlier so the tip dies into damp sand before glass-bead silhouette.
-  let thinSwash = smoothstep(0.52, 0.06, thick) * smoothstep(-0.1, 0.16, bedY) * smoothstep(0.62, 0.06, aboveBed);
+  // Phase A: trigger earlier / wider so the tip dies into damp sand before glass-bead silhouette.
+  let thinSwash = smoothstep(0.58, 0.05, thick) * smoothstep(-0.12, 0.18, bedY) * smoothstep(0.68, 0.05, aboveBed);
   var base = wb.deep;
   if (dep < 0.99999) {
     let bend = N.xz * clamp(optPath, 0.02, 1.6) * 6.5 * F.mat.z;
@@ -4778,7 +4779,7 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   let thinSand = smoothstep(0.32, 0.05, aboveBed) * smoothstep(-0.1, 0.08, bedY);
   let fresShore = mix(fres, 0.02 + (fres - 0.02) * 0.32, max(thinSand, thinSwash) * 0.85);
   // Thin swash tip: kill glass-bead Fresnel harder so FLIP meets wet sand, not chrome.
-  let fresUse = fresShore * mix(1.0, 0.55, sandSheetF) * mix(1.0, 0.16, thinSwash);
+  let fresUse = fresShore * mix(1.0, 0.55, sandSheetF) * mix(1.0, 0.11, thinSwash);
   var Rdir = reflect(-V, N);
   Rdir.y = abs(Rdir.y) * 0.35 + max(Rdir.y, 0.0) * 0.65;
   Rdir = normalize(Rdir);
@@ -4807,8 +4808,8 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   // Open-water floor is low so plunging lips read; sand tip still feathers to wet film.
   let onDrySand = smoothstep(-0.08, 0.14, bedY);
   let edgeOrg = (n2(W.xz * 2.1 + vec2<f32>(F.time * 0.14, -F.time * 0.10)) - 0.5) * 0.11 * onDrySand;
-  let thickFloor = mix(0.045, 0.16, onDrySand);
-  let thickCeil = mix(0.18, 0.40, onDrySand);
+  let thickFloor = mix(0.045, 0.19, onDrySand);
+  let thickCeil = mix(0.18, 0.42, onDrySand);
   let sheetAlpha = smoothstep(thickFloor, thickCeil, thick + edgeOrg + foam * 0.10 * (1.0 - onDrySand * 0.55));
   let sandFade = smoothstep(0.40, 0.05, bedY);
   let underFade = 1.0 - smoothstep(0.48, 0.85, F.under);

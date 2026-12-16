@@ -28,15 +28,15 @@ test('wet beach is de-lacquered: waterFresnel + residual lobe, not pow5 chrome',
   assert.match(shaders, /fn reflectStack/);
   assert.match(shaders, /frWet = waterFresnel\(ndvW, filmRough\)/);
   assert.match(shaders, /residual = sat\(washFilm - terrainMat\.wet/);
-  assert.match(shaders, /frWet \* filmK \* residual \* 0\.34/);
-  assert.match(shaders, /mix\(n, vec3<f32>\(0\.0, 1\.0, 0\.0\), 0\.48\)/);
+  assert.match(shaders, /frWet \* filmK \* residual \* 0\.26/);
+  assert.match(shaders, /mix\(n, vec3<f32>\(0\.0, 1\.0, 0\.0\), 0\.40\)/);
   assert.match(shaders, /wetFog = airMix\(wetRefl/);
 });
 
 test('thin SSFR swash becomes wet dielectric film with soft Fresnel', () => {
-  assert.match(shaders, /thinSwash = smoothstep\(0\.52, 0\.06, thick\)/);
+  assert.match(shaders, /thinSwash = smoothstep\(0\.58, 0\.05, thick\)/);
   assert.match(shaders, /wetAlb = sceneCol \* vec3/);
-  assert.match(shaders, /mix\(1\.0, 0\.16, thinSwash\)/);
+  assert.match(shaders, /mix\(1\.0, 0\.11, thinSwash\)/);
   assert.match(health, /rit-photoreal-look\.test/);
 });
 

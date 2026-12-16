@@ -4474,7 +4474,10 @@ async function main() {
         if (tw) desc.timestampWrites = tw;
       };
       if (!NO.ocean) {
-        ocean.encode(enc, time, Math.max(0.25, wp.amp * env.sea), OCEAN_CHOP, takePass('ocean'), {
+        // Phase A: storm/cover lifts FFT chop (not only amp) so wx=storm reads choppier open sea.
+        const stormChop = Math.min(1.0, env.cover * (0.35 + 0.65 * (env.v ? env.v[1] : 0)));
+        const seaChop = OCEAN_CHOP * (1.0 + 0.72 * stormChop) * Math.min(1.35, 0.88 + 0.22 * env.sea);
+        ocean.encode(enc, time, Math.max(0.25, wp.amp * env.sea), seaChop, takePass('ocean'), {
           pace: costPace, frame: frames
         });
       }

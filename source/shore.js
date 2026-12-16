@@ -1075,9 +1075,10 @@ struct SplatV {
   // Oblate kernels fuse into a liquid sheet; keep them wide enough that SSFR thickness
   // accumulates into an obvious crash body (over-fine kernels read as empty water).
   let baseR = min(S.pRad * mix(0.86, 1.08, coh) * (1.0 + clamp(dist * 0.0038, 0.0, 0.32)), dist * 0.026);
-  let thinSwash = smoothstep(0.20, 0.02, abs(pf.y));
-  let radH = baseR * 1.58;
-  let radV = baseR * mix(0.78, 0.48, thinSwash);
+  // Phase A: flatter kernels on the wash tip so SSFR reads as a sheet into wet sand.
+  let thinSwash = smoothstep(0.24, 0.02, abs(pf.y));
+  let radH = baseR * 1.62;
+  let radV = baseR * mix(0.72, 0.36, thinSwash);
   let wp = worldC + F.right * (c.x * radH) + F.upv * (c.y * radV);
   o.clip = F.viewProj * vec4<f32>(wp, 1.0);
   o.worldC = worldC;
@@ -1151,9 +1152,9 @@ struct SplatOut {
     return o;
   }
   let baseR = min(S.pRad * 1.22 * mix(0.86, 1.08, coh) * (1.0 + clamp(dist * 0.0038, 0.0, 0.32)), dist * 0.028);
-  let thinSwash = smoothstep(0.20, 0.02, abs(pf.y));
-  let radH = baseR * 1.62;
-  let radV = baseR * mix(0.80, 0.50, thinSwash);
+  let thinSwash = smoothstep(0.24, 0.02, abs(pf.y));
+  let radH = baseR * 1.66;
+  let radV = baseR * mix(0.74, 0.38, thinSwash);
   let wp = worldC + F.right * (c.x * radH) + F.upv * (c.y * radV);
   o.clip = F.viewProj * vec4<f32>(wp, 1.0);
   o.worldC = worldC;
