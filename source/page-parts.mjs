@@ -18,6 +18,7 @@ export const CRITICAL_FILES = [
   'env-sim.js',
   'insects.js',
   'birds.js',
+  'land-animals.js',
   'app.js',
 ];
 

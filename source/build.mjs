@@ -54,6 +54,7 @@ const parts = [
   { file: 'audio-mix.js', tier: 'critical', delivery: 'inline', role: 'Place and weather levels for procedural ambience' },
   { file: 'insects.js', tier: 'secondary', delivery: 'inline', role: 'Insect & blossom procedural life' },
   { file: 'birds.js', tier: 'secondary', delivery: 'inline', role: 'Tropical bird flocks & behaviors' },
+  { file: 'land-animals.js', tier: 'secondary', delivery: 'inline', role: 'Tropical land animals, gait, and skin' },
   { file: 'scale.js', tier: 'critical', delivery: 'inline', role: 'Measured resolution and pass-pace scaler' },
   { file: 'explore.js', tier: 'critical', delivery: 'inline', role: 'Walk, swim, fly, and phone touch wish' },
   { file: 'world-gen.js', tier: 'critical', delivery: 'inline', role: 'Plant meshes, forest mask, and instance scatter' },

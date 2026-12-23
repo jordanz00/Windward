@@ -2079,6 +2079,7 @@ async function main() {
     // one is in the draw list. The ripple sim only in play. Deep-sea animals use the fish pipeline.
     lazyPipe('bolt', boltPL, 'vsSky', 'fsBoltVol', { blend: add });
     lazyPipe('bird', geoPL, 'vsBird', 'fsBird', { buffers: meshBuffers, depth: sceneZ });
+    lazyPipe('land', geoPL, 'vsLand', 'fsLand', { buffers: meshBuffers, depth: sceneZ });
     lazyPipe('fish', geoPL, 'vsFish', 'fsFish', { buffers: meshBuffers, depth: sceneZ });
     lazyPipe('uwVeg', geoPL, 'vsUwVeg', 'fsUwVeg', { buffers: meshBuffers, blend: over, depth: depthOn('depth32float', false, 'less') });
     lazyPipe('shadowFish', skyPL, 'vsShadowFish', null, { buffers: meshBuffers, depth: shadowZ });
@@ -3332,6 +3333,13 @@ async function main() {
     const birdArr = new Float32Array(Math.max(1, birdLife.n) * ISTRIDE);
     const birdInstB = device.createBuffer({ size: birdArr.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     let birdDraws = [];
+    const landLife = new LandLife(world, q);
+    const landPack = packMeshes(landMeshes());
+    const landVB = upload(landPack.vert, GPUBufferUsage.VERTEX);
+    const landIB = upload(landPack.idx, GPUBufferUsage.INDEX);
+    const landArr = new Float32Array(Math.max(1, landLife.n) * ISTRIDE);
+    const landInstB = device.createBuffer({ size: landArr.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    let landDraws = [];
     const bugPack = packMeshes(bugMeshes());
     const bugVB = upload(bugPack.vert, GPUBufferUsage.VERTEX), bugIB = upload(bugPack.idx, GPUBufferUsage.INDEX);
     const bugArr = new Float32Array(bugLife.agents.length * BUG_STRIDE);
@@ -3669,6 +3677,9 @@ async function main() {
       if (!NO.mesh) drawMeshes(pass, pipes.mesh, geo, meshVB, meshIB, instB, draws);
       if (birds && birdDraws.length) {
         drawMeshes(pass, needPipe('bird'), geo, birdVB, birdIB, birdInstB, birdDraws);
+      }
+      if (birds && landDraws.length) {
+        drawMeshes(pass, needPipe('land'), geo, landVB, landIB, landInstB, landDraws);
       }
       if (birds && fishDraws.length) drawMeshes(pass, needPipe('fish'), geo, fishVB, fishIB, fishInstB, fishDraws);
       if (birds && (grassCount || denseCount) && pipes.grass && !NO.grass) {
@@ -4330,6 +4341,7 @@ async function main() {
       if (camY >= waveHere - 0.05) {
         bugLife.update(dt, time, camX, camY, camZ);
         birdLife.update(dt, time, camX, camY, camZ);
+        landLife.update(dt, time, camX, camY, camZ);
       }
       cpuSimMs += performance.now() - tSim;
       if (bugCam && bugCam.a) {
@@ -4557,6 +4569,11 @@ async function main() {
         }
         birdDraws = birdLife.collect(birdArr, uf, camX, camY, camZ, 160, birdPack.ranges);
         if (birdDraws.end) device.queue.writeBuffer(birdInstB, 0, birdArr, 0, birdDraws.end * ISTRIDE);
+      }
+      if (under) landDraws = bugDrawsEmpty;
+      else {
+        landDraws = landLife.collect(landArr, uf, camX, camY, camZ, 80, landPack.ranges);
+        if (landDraws.end) device.queue.writeBuffer(landInstB, 0, landArr, 0, landDraws.end * ISTRIDE);
       }
 
       // Dolphin breach / reentry contact → same water disturbance path as a touch splat.

@@ -2564,6 +2564,7 @@ ${typeof UNDERWATER_WGSL === 'string' ? UNDERWATER_WGSL : ''}
 ${FISH_WGSL}
 ${BUG_WGSL}
 ${BIRD_WGSL}
+${typeof LAND_WGSL === 'string' ? LAND_WGSL : ''}
 fn steepQ(i: i32) -> f32 {
   let v = F.steep[i >> 2];
   let k = i & 3;

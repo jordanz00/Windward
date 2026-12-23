@@ -1,6 +1,6 @@
 // Plant meshes, the forest mask, and the instance scatter.
 // Moved out of app.js as the same functions, in the same packed script.
-// underwater.js, birds.js, insects.js, and the deferred wreck still see
+// underwater.js, birds.js, insects.js, land-animals.js, and the deferred wreck still see
 // Mesh, tube, LEAF, and makeRock. Placement stays in app.js.
 
 function smooth01(e0, e1, x) {
