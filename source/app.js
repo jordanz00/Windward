@@ -1,8 +1,8 @@
 const PRESETS = {
   // Shore density held (not raised for continuity). breaker: existing #52 ribbon mesh only.
   // textent ≈ span so the heightfield bed fills the open ocean; fsSky seaBedAt continues past the rim.
-  // Pixel budget only (scale, dpr, maxPx). Density counts stay the scene. High stops at 1080p
-  // so a retina laptop does not open above the frame the M1-class window can hold.
+  // Pixel budget only (scale, dpr, maxPx). Density counts stay the scene. High uses
+  // native device pixels so a retina window is not CSS-upscaled soft.
   // Forest understory budgets raised so BB-02/03 read dense floor + mid-layer (Crytek P0 RETURN).
   // Hostile image RETURN: BB stills must read unmistakable canopy + living floor at q=low.
   // Lite = low-power pass: weak integrated GPUs / low-core CPUs. Still WebGPU (no GPU ⇒ no 3D island).
@@ -10,9 +10,10 @@ const PRESETS = {
   lite: { name: 'lite', hres: 256, span: 420, terrain: 160, textent: 408, water: 128, shore: 224, breaker: [40, 6],  grass: 4200, weed: 420, palms: 80,  broad: 140, forest: 900,  rocks: 22, vines: 280, moss: 520, stacks: 3,  birds: 3,  fish: 0.35, reef: 14, seagrass: 380,  shadow: 2, clouds: 1, sky: [1024, 256, 8, 128], drops: 2200, refl: 0, scale: 0.72, dpr: 1,    maxPx: 720000 },
   low:  { name: 'low',  hres: 384, span: 560, terrain: 240, textent: 548, water: 200, shore: 320, breaker: [64, 8],  grass: 8400, weed: 840, palms: 150, broad: 280, forest: 1700, rocks: 40, vines: 520, moss: 980, stacks: 6,  birds: 6,  fish: 0.6, reef: 26, seagrass: 760,  shadow: 4, clouds: 1, sky: [1536, 384, 16, 256], drops: 5000, refl: 1, scale: 0.85, dpr: 1,    maxPx: 1100000 },
   med:  { name: 'med',  hres: 512, span: 560, terrain: 210, textent: 552, water: 268, shore: 384, breaker: [96, 10], grass: 9999, weed: 1800, palms: 230, broad: 340, forest: 2600, rocks: 70, vines: 720, moss: 1400, stacks: 9,  birds: 9,  fish: 1,   reef: 40, seagrass: 1720, shadow: 6, clouds: 2, sky: [2048, 512, 16, 384], drops: 9000, refl: 1, scale: 0.9,  dpr: 1.1,  maxPx: 1500000 },
-  // Showcase keeps retina dpr; tighter maxPx + dyn pace hold ≥30 on M1 without muddy boot.
-  // 1.51M ≈ ~1380×1100 before dyn — fill budget for High crash-zone without particle cuts.
-  high: { name: 'high', hres: 640, span: 560, terrain: 300, textent: 556, water: 304, shore: 448, breaker: [128, 12], grass: 9999, weed: 2600, palms: 300, broad: 420, forest: 3600, rocks: 100, vines: 960, moss: 1900, stacks: 12, birds: 14, fish: 1.5, reef: 56, seagrass: 2800, shadow: 10, clouds: 3, sky: [2560, 640, 32, 512], drops: 14000, refl: 1, scale: 1,   dpr: 1.25, maxPx: 1512000 }
+  // Showcase High draws at native device pixels. A 1.25 dpr cap plus 1.51M maxPx
+  // CSS-upscaled the canvas and softened trees, shore, ocean, and sky.
+  // Efficiency is pace sheds, not a smaller backing store. M1 FPS UNVERIFIED.
+  high: { name: 'high', hres: 640, span: 560, terrain: 300, textent: 556, water: 304, shore: 448, breaker: [128, 12], grass: 9999, weed: 2600, palms: 300, broad: 420, forest: 3600, rocks: 100, vines: 960, moss: 1900, stacks: 12, birds: 14, fish: 1.5, reef: 56, seagrass: 2800, shadow: 10, clouds: 3, sky: [2560, 640, 32, 512], drops: 14000, refl: 1, scale: 1,   dpr: 2, maxPx: 8294400 }
 };
 
 const WAVES = [
@@ -3487,10 +3488,11 @@ async function main() {
         }
       } catch (e) {}
     }
-    // High stays at full preset pixels on boot. A stored dyn cut would CSS-upscale
-    // the canvas and soften trees and the rest of the frame. Runtime dyn can still shed.
+    // High stays at full preset pixels. A stored or runtime dyn cut would CSS-upscale
+    // the canvas and soften trees and the rest of the frame. Pace sheds stay live.
     if (qName === 'high') {
       scaleCtl.scale = 1;
+      scaleCtl.ceil = 1;
       dynScale = 1;
     }
     if (shoreSim.setEfficiency) shoreSim.setEfficiency(costPace);
@@ -3500,7 +3502,8 @@ async function main() {
       const dpr = Math.min(window.devicePixelRatio || 1, q.dpr);
       let w = Math.max(2, Math.floor(innerWidth * dpr * q.scale));
       let h = Math.max(2, Math.floor(innerHeight * dpr * q.scale));
-      if (w * h > q.maxPx) {
+      // High keeps native device pixels. Other tiers still honor maxPx.
+      if (qName !== 'high' && w * h > q.maxPx) {
         const k = Math.sqrt(q.maxPx / (w * h));
         w = Math.max(2, (w * k) | 0); h = Math.max(2, (h * k) | 0);
       }
@@ -4054,8 +4057,13 @@ async function main() {
             applyShoreEfficiency(costPace);
             // Early pixel resize (configure + destroy) flashes black ~3s in.
             // Pace-only shedding is enough until the device has a settled queue.
+            // High never pixel-cuts: a smaller backing store CSS-upscales soft.
             if (scaleCtl.resize) {
-              if (frames >= 90) { queueDynResize(scaleCtl.scale); dynHold = 1.25; }
+              if (qName === 'high') {
+                scaleCtl.scale = 1;
+                scaleCtl.resize = 0;
+                scaleCtl.reason = 'high-keep-pixels';
+              } else if (frames >= 90) { queueDynResize(scaleCtl.scale); dynHold = 1.25; }
               else { scaleCtl.scale = dynScale; scaleCtl.resize = 0; scaleCtl.reason = 'scale-defer'; dynHold = 0.5; }
             }
             PERF.scale = scaleCtl.reason;

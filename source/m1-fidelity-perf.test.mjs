@@ -65,7 +65,9 @@ test('coast one-step and ocean short-cascade follow dyn pace', () => {
 test('SSFR efficiency follows dyn pace without particle cuts', () => {
   assert.match(shore, /function setEfficiency\(pace\)/);
   assert.match(shore, /skipPolishBlur = true/);
-  assert.match(shore, /blurRad: 3/);
+  assert.match(shore, /blurRad: 1/);
+  assert.match(shore, /ssfrScale: 1.00/);
+  assert.match(shore, /if \(preset.name === 'high'\) return 1;/);
   assert.match(shore, /ssfrScaleEff/);
   assert.match(shore, /base \* 0\.64/);
   assert.match(app, /applyShoreEfficiency\(costPace\)/);
@@ -85,8 +87,10 @@ test('dyn pace shortens plant reach and near-shadow cadence under floor', () => 
   assert.match(app, /Math\.max\(reachFloor, plantReachBase \* reachMul\)/);
   assert.match(app, /period = costPace >= 3 \? 6/);
   assert.match(app, /costPace < 1/);
-  assert.match(app, /dpr: 1\.25/);
-  assert.match(app, /maxPx: 1512000/);
+  assert.match(app, /dpr: 2, maxPx: 8294400/);
+  assert.match(app, /qName !== 'high' && w \* h > q\.maxPx/);
+  assert.equal(app.includes('dpr: 1.25'), false);
+  assert.equal(app.includes('maxPx: 1512000'), false);
   assert.equal(app.includes('dpr: 1.1,  maxPx: 2073600'), false);
   assert.equal(app.includes('maxPx: 1680000'), false);
 });
@@ -102,7 +106,11 @@ test('all quality tiers open with a pace shed toward ≥30', () => {
 
 test('High boots sharp: full pixels, no silhouette ghost mix', () => {
   assert.equal(app.includes('scaleCtl.scale, 0.94'), false);
-  assert.match(app, /High stays at full preset pixels on boot/);
+  assert.match(app, /High stays at full preset pixels/);
+  assert.match(app, /high-keep-pixels/);
   assert.match(shaders, /const edgeGain = 0\.0;/);
   assert.equal(shaders.includes('samples > 1 ? 0.14 : 0.48'), false);
+  assert.match(shaders, /textureLoad\(airTex, p, 0\)/);
+  assert.equal(shaders.includes('(acc + tapAcc) * (0.08 / 9.0)'), false);
+  assert.match(shaders, /Spatial bloom is off/);
 });

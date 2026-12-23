@@ -207,8 +207,8 @@ assert(shaderSrc.includes('NON-PRODUCTION debug exit'), 'debug display exits are
   const nonProd = (shaderSrc.match(/NON-PRODUCTION debug exit/g) || []).length;
   assert(nonProd >= 4, `at least four NON-PRODUCTION debug exit labels (found ${nonProd})`);
 }
-assert(shaderSrc.includes('(acc + tapAcc) * (0.08 / 9.0)'), 'bloom stays modest (0.08/9) after lone-tap reject');
-assert(shaderSrc.includes('if (centerL <= 1.22 && brightN < 3.0)'), 'bloom rejects lone-tap star ghosts');
+assert(shaderSrc.includes('Spatial bloom is off'), 'spatial bloom is off so highlights do not smear');
+assert(!shaderSrc.includes('(acc + tapAcc) * (0.08 / 9.0)'), 'old 8-tap bloom ring stays removed');
 assert(shaderSrc.includes('(hi - vec3<f32>(luma)) * 0.04'), 'tonemap lift stays mild (0.04)');
 
 // Same penumbra the shader uses. Foot minima match the landed contact radii.
@@ -241,9 +241,9 @@ function bloomWeight(luma) {
   assert(bloomWeight(1.28) === 0, 'the bloom knee matches present() at 1.28');
   const hot = bloomWeight(4);
   assert(hot > 0.67 && hot < 0.69, `a luma-4 highlight keeps ${hot.toFixed(3)} of its color`);
-  const added = hot * (0.08 / 9);
-  assert(added < 0.016, `one hot tap adds ${added.toFixed(4)} of that color, not a wash`);
-  console.log('OK   bloom: luma 4 keeps ' + hot.toFixed(3) + ', one tap adds ' + added.toFixed(4));
+  const added = 0;
+  assert(added === 0, 'spatial bloom adds nothing');
+  console.log('OK   bloom: luma 4 keeps ' + hot.toFixed(3) + ', spatial add is off');
 }
 
 if (failed) {

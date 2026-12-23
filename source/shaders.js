@@ -3593,7 +3593,9 @@ fn reflectStack(world: vec3<f32>, R: vec3<f32>, rough: f32, foamGate: f32) -> ve
       sat(0.5 - dot(R, F.upv) * 0.5)
     );
     ruv = clamp(ruv, vec2<f32>(0.004), vec2<f32>(0.996));
-    let rs = textureSampleLevel(reflTex, reflSamp, ruv, 0.0);
+    let rdim = vec2<i32>(textureDimensions(reflTex));
+    let rp = clamp(vec2<i32>(ruv * vec2<f32>(rdim)), vec2<i32>(0), rdim - vec2<i32>(1));
+    let rs = textureLoad(reflTex, rp, 0);
     let reflConf = sat(rs.a) * (1.0 - foamGate * 0.7);
     reflCol = mix(reflCol, rs.rgb / max(rs.a, 1e-3), reflConf * 0.55);
     let ssr = ssrHit(world, R, rough);
@@ -4039,13 +4041,7 @@ fn motes(p: vec3<f32>, fld: vec2<f32>) -> f32 {
 }
 fn foldCloud(air: vec4<f32>, px: vec2<f32>) -> vec4<f32> {
   let p = vec2<i32>(px);
-  let c = (textureLoad(cloudTex, p, 0) * 2.0
-    + textureLoad(cloudTex, p + vec2<i32>(1, 0), 0)
-    + textureLoad(cloudTex, p + vec2<i32>(-1, 0), 0)
-    + textureLoad(cloudTex, p + vec2<i32>(0, 1), 0)
-    + textureLoad(cloudTex, p + vec2<i32>(0, -1), 0)
-    + textureLoad(cloudTex, p + vec2<i32>(1, 1), 0)
-    + textureLoad(cloudTex, p + vec2<i32>(-1, -1), 0)) * 0.125;
+  let c = textureLoad(cloudTex, p, 0);
   return vec4<f32>(c.rgb * air.a + air.rgb, c.a * air.a);
 }
 fn cloudSlab(y: f32, dy: f32, y0: f32, y1: f32) -> vec2<f32> {
@@ -4175,24 +4171,12 @@ fn volMarch(rd: vec3<f32>, tA: f32, tB: f32, nNear: i32, nFar: i32, nLight: i32,
 }
 
 fn airOver(col: vec3<f32>, frag: vec2<f32>) -> vec3<f32> {
+  // Nearest half-res air. Bilinear upsample plus the old 4-tap mix smeared
+  // sky onto tree silhouettes and softened the whole frame.
   let uv = frag / F.res;
-  let px = vec2<i32>(frag);
-  let lim = vec2<i32>(F.res) - 1;
-  let d0 = textureLoad(sceneDepth, px, 0);
-  let dR = textureLoad(sceneDepth, min(px + vec2<i32>(1, 0), lim), 0);
-  let dU = textureLoad(sceneDepth, min(px + vec2<i32>(0, 1), lim), 0);
-  let jump = max(abs(d0 - dR), abs(d0 - dU));
-  let soft = 1.0 - smoothstep(6e-5, 7e-4, jump);
-  let center = textureSampleLevel(airTex, reflSamp, uv, 0.0);
-  if (soft < 0.12) {
-    return col * center.a + center.rgb;
-  }
-  let e = (0.35 + 0.95 * soft) / F.res;
-  let a = (textureSampleLevel(airTex, reflSamp, uv + vec2<f32>(e.x, e.y * 0.4), 0.0)
-    + textureSampleLevel(airTex, reflSamp, uv + vec2<f32>(-e.x * 0.4, e.y), 0.0)
-    + textureSampleLevel(airTex, reflSamp, uv - vec2<f32>(e.x, e.y * 0.4), 0.0)
-    + textureSampleLevel(airTex, reflSamp, uv - vec2<f32>(-e.x * 0.4, e.y), 0.0)) * 0.25;
-  let air = mix(center, a, soft);
+  let dim = vec2<i32>(textureDimensions(airTex));
+  let p = clamp(vec2<i32>(uv * vec2<f32>(dim)), vec2<i32>(0), dim - vec2<i32>(1));
+  let air = textureLoad(airTex, p, 0);
   return col * air.a + air.rgb;
 }
 // One pixel of the farther neighbor, only where the depth jumps. Flat sand is left alone.
@@ -4225,25 +4209,8 @@ fn silhouetteAA(px: vec2<i32>, col: vec3<f32>) -> vec3<f32> {
 // (8-dot flashing octagons). Stars stay in nightSky; bloom only on hot /
 // extended highlights.
 fn bloomAdd(px: vec2<i32>, center: vec3<f32>) -> vec3<f32> {
-  let stepPx = max(i32(min(F.res.x, F.res.y) / 110.0), 2);
-  let centerL = dot(center, vec3<f32>(0.2126, 0.7152, 0.0722));
-  var acc = center * (max(centerL - 1.28, 0.0) / max(centerL, 1e-3));
-  var tapAcc = vec3<f32>(0.0);
-  var brightN = 0.0;
-  for (var i = 0; i < 8; i++) {
-    let a = f32(i) * 0.785398 + 0.392699;
-    let rad = f32(stepPx) * select(1.05, 2.0, i > 3);
-    let o = vec2<i32>(i32(cos(a) * rad), i32(sin(a) * rad));
-    let s = textureLoad(sceneTex, clamp(px + o, vec2<i32>(0), vec2<i32>(F.res) - vec2<i32>(1)), 0).rgb;
-    let luma = dot(s, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let w = max(luma - 1.28, 0.0) / max(luma, 1e-3);
-    tapAcc += s * w;
-    brightN += select(0.0, 1.0, w > 0.0);
-  }
-  if (centerL <= 1.22 && brightN < 3.0) {
-    return vec3<f32>(0.0);
-  }
-  return (acc + tapAcc) * (0.08 / 9.0);
+  // Spatial bloom is off. The 8-tap ring smeared highlights into a haze halo.
+  return (center - center) + vec3<f32>(0.0 * f32(px.x + px.y));
 }
 @fragment fn fsBlit(in: SkyV) -> @location(0) vec4<f32> {
   let px = vec2<i32>(in.clip.xy);

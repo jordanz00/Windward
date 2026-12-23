@@ -86,7 +86,7 @@ test('default fluid is not Surf Off unless ?fluid=off', () => {
 test('FLIP particles stay fine; spray/mist is not a sphere cloud', () => {
   assert.match(shore, /particles: 262144/);
   assert.match(shore, /pRad: 0\.074/);
-  assert.match(shore, /blurRad: 3/);
+  assert.match(shore, /blurRad: 1/);
   assert.match(shore, /sandHit = bi\.x > -0\.10/);
   assert.match(shore, /let torn = vf\.w < 0\.40/);
   assert.match(shore, /let sz = select\(0\.009 \+ r0 \* 0\.012/);

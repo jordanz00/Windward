@@ -13,10 +13,10 @@ const app = readFileSync(join(root, 'source/app.js'), 'utf8');
 const uw = readFileSync(join(root, 'source/underwater.js'), 'utf8');
 const health = readFileSync(join(root, 'source/health-gate.mjs'), 'utf8');
 
-test('Phase E: bloom lone-tap ghost reject is tighter', () => {
+test('Phase E: spatial bloom stays off so star ghosts cannot ring', () => {
   assert.match(shaders, /TideGlass Phase E/);
-  assert.match(shaders, /centerL <= 1\.22 && brightN < 3\.0/);
-  assert.match(shaders, /\(acc \+ tapAcc\) \* \(0\.08 \/ 9\.0\)/);
+  assert.match(shaders, /Spatial bloom is off/);
+  assert.equal(shaders.includes('(acc + tapAcc) * (0.08 / 9.0)'), false);
 });
 
 test('Phase E: nightSky keeps catalog stars below bloom fight', () => {

@@ -28,9 +28,9 @@ const FLUID_MAX_CELLS = FLUID_MAX_GX * FLUID_MAX_GY * FLUID_MAX_GZ;
 // Isolated spray/mist is Ihmsen-style diffuse material: tiny ballistic droplets.
 const FLUID_PRESETS = {
   off:  { name: 'off',  particles: 0,      spray: 0,    gx: 0,   gy: 0,  gz: 0,  iters: 0, ssfrScale: 0,    blurRad: 0, pRad: 0.072 },
-  low:  { name: 'low',  particles: 110592, spray: 4096, gx: 88,  gy: 24, gz: 44, iters: 5, ssfrScale: 0.78, blurRad: 2, pRad: 0.090 },
-  med:  { name: 'med',  particles: 163840, spray: 6144, gx: 104, gy: 26, gz: 48, iters: 7, ssfrScale: 0.90, blurRad: 2, pRad: 0.082 },
-  high: { name: 'high', particles: 262144, spray: 8192, gx: 120, gy: 30, gz: 56, iters: 9, ssfrScale: 0.98, blurRad: 3, pRad: 0.074 }
+  low:  { name: 'low',  particles: 110592, spray: 4096, gx: 88,  gy: 24, gz: 44, iters: 5, ssfrScale: 0.78, blurRad: 1, pRad: 0.090 },
+  med:  { name: 'med',  particles: 163840, spray: 6144, gx: 104, gy: 26, gz: 48, iters: 7, ssfrScale: 0.90, blurRad: 1, pRad: 0.082 },
+  high: { name: 'high', particles: 262144, spray: 8192, gx: 120, gy: 30, gz: 56, iters: 9, ssfrScale: 1.00, blurRad: 1, pRad: 0.074 }
 };
 
 function fluidSimWgsl() {
@@ -1244,7 +1244,7 @@ struct SprayV {
     axB = -F.right * dirS.y + F.upv * dirS.x;
   }
   let capRad = select(d * 0.0042, d * 0.011, isMist);
-  let rad = min(rawSz * (1.0 + age * select(0.28, 1.15, isMist)), capRad);
+  let rad = min(rawSz * (1.0 + age * select(0.18, 0.42, isMist)), capRad);
   let stretch = select(clamp(1.0 + vLenS * 0.38, 1.0, 2.9), 1.15, isMist);
   let wp = pl.xyz + axA * (c.x * rad * stretch) + axB * (c.y * rad * select(0.75, 0.85, isMist));
   o.clip = F.viewProj * vec4<f32>(wp, 1.0);
@@ -1837,6 +1837,9 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
 
   function ssfrScaleEff() {
     const base = preset.ssfrScale > 0 ? preset.ssfrScale : 0.5;
+    // High stays at scene resolution. Pace-1 used to drop SSFR to ~84% and
+    // bilinear-upsample the crash sheet, which smeared the shoreline.
+    if (preset.name === 'high') return 1;
     if (effPace >= 3) return base * 0.64;
     if (effPace >= 2) return base * 0.76;
     if (effPace >= 1) return base * 0.86;

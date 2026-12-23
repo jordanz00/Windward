@@ -10,10 +10,10 @@ const WW_STICK_R = 72;
 // Pointer-lock pixels. A phone swipe uses WW_LOOK_TOUCH (160 px turns 90°).
 const WW_LOOK_FINE = 0.00215;
 const WW_LOOK_TOUCH = (Math.PI / 2) / 160;
-// Play-mode feel. 63% of a step closes in 1/rate seconds. Creamier than a
-// snappy FPS: look ~83 ms, view eye ~100 ms. Captures / Places snap exact.
-const WW_LOOK_SMOOTH = 12;
-const WW_MOVE_SMOOTH = 10;
+// Play-mode feel. 63% of a step closes in 1/rate seconds. Look tracks faster
+// so a turn does not leave a motion trail. Captures / Places snap exact.
+const WW_LOOK_SMOOTH = 24;
+const WW_MOVE_SMOOTH = 16;
 // Large look error speeds catch-up so a flick is not mushy; micro-aims stay soft.
 const WW_LOOK_BOOST = 0.85;
 const WW_LOOK_BOOST_ERR = 0.55;

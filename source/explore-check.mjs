@@ -141,7 +141,7 @@ check('swim reaches 63% on the closed-form frame', Math.abs(swim.ms - swim.close
 check('fly reaches 63% on the closed-form frame', Math.abs(fly.ms - fly.closed) <= 1000 / 60 + 1e-6, JSON.stringify(fly));
 check('the stick itself adds no lag', wwStick(0, -72).z === 1 && wwApproach(0, 1, WW_WALK_ACCEL, 0) === 0);
 check('a bad approach does not invent speed', wwApproach(NaN, 1, WW_WALK_ACCEL, 0.016) === 0 && wwApproach(0.2, 1, 0, 0.016) === 0.2);
-check('look and move smooth rates are set', /WW_LOOK_SMOOTH\s*=\s*12/.test(exploreSrc) && /WW_MOVE_SMOOTH\s*=\s*10/.test(exploreSrc));
+check('look and move smooth rates are set', /WW_LOOK_SMOOTH\s*=\s*24/.test(exploreSrc) && /WW_MOVE_SMOOTH\s*=\s*16/.test(exploreSrc));
 check('yaw approach helper is exported', typeof wwApproachAng === 'function');
 const turn = wwApproachAng(0, Math.PI * 0.5, WW_LOOK_SMOOTH, 1 / WW_LOOK_SMOOTH);
 check('yaw approach reaches ~63% in 1/rate s', Math.abs(turn - Math.PI * 0.5 * (1 - Math.exp(-1))) < 1e-12);
