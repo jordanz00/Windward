@@ -25,8 +25,8 @@ test('storm lifts FFT chop scale, not only amplitude', () => {
 test('wash tip thinSwash / flatter SSFR kernels (no particle cut)', () => {
   assert.match(shaders, /thinSwash = smoothstep\(0\.58, 0\.05, thick\)/);
   assert.match(shaders, /mix\(1\.0, 0\.11, thinSwash\)/);
-  assert.match(shore, /mix\(0\.72, 0\.36, thinSwash\)/);
-  assert.match(shore, /particles: 196608/);
+  assert.match(shore, /mix\(0\.60, 0\.30, thinSwash\)/);
+  assert.match(shore, /particles: 262144/);
 });
 
 test('wet sand residual is softer than clearcoat', () => {

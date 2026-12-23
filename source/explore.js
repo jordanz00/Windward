@@ -10,10 +10,20 @@ const WW_STICK_R = 72;
 // Pointer-lock pixels. A phone swipe uses WW_LOOK_TOUCH (160 px turns 90°).
 const WW_LOOK_FINE = 0.00215;
 const WW_LOOK_TOUCH = (Math.PI / 2) / 160;
-// Play-mode feel. 63% of a step closes in 1/rate seconds. Captures and
-// Places snaps bypass these and set the eye exactly.
-const WW_LOOK_SMOOTH = 18;
-const WW_MOVE_SMOOTH = 14;
+// Play-mode feel. 63% of a step closes in 1/rate seconds. Creamier than a
+// snappy FPS: look ~83 ms, view eye ~100 ms. Captures / Places snap exact.
+const WW_LOOK_SMOOTH = 12;
+const WW_MOVE_SMOOTH = 10;
+// Large look error speeds catch-up so a flick is not mushy; micro-aims stay soft.
+const WW_LOOK_BOOST = 0.85;
+const WW_LOOK_BOOST_ERR = 0.55;
+// Velocity approach: faster into a wish, creamier coast when releasing.
+const WW_WALK_ACCEL = 8;
+const WW_WALK_DECEL = 6;
+const WW_SWIM_ACCEL = 5;
+const WW_SWIM_DECEL = 4;
+const WW_FLY_ACCEL = 7;
+const WW_FLY_DECEL = 5;
 
 function wwTouchZone(x, width) {
   if (!(width > 0) || !Number.isFinite(x)) return 'look';
@@ -101,6 +111,30 @@ function wwApproachAng(cur, target, rate, dt) {
   while (d > Math.PI) d -= Math.PI * 2;
   while (d < -Math.PI) d += Math.PI * 2;
   return cur + d * (1 - Math.exp(-rate * dt));
+}
+
+// Look rate that stays soft on micro-aims and catches up on a hard flick.
+function wwLookRate(cur, target, base) {
+  const b = Number.isFinite(base) && base > 0 ? base : WW_LOOK_SMOOTH;
+  if (!Number.isFinite(cur) || !Number.isFinite(target)) return b;
+  let d = target - cur;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  const u = Math.min(1, Math.abs(d) / WW_LOOK_BOOST_ERR);
+  return b * (1 + WW_LOOK_BOOST * u * u);
+}
+
+// Asymmetric velocity: accel into a wish, creamier coast when releasing.
+function wwApproachToward(cur, target, rateAccel, rateDecel, dt) {
+  if (!Number.isFinite(cur)) return 0;
+  if (!Number.isFinite(target) || !(dt > 0)) return cur;
+  const to = target - cur;
+  const slowing = (cur * to) < 0 || Math.abs(target) < Math.abs(cur) - 1e-9;
+  const rate = slowing
+    ? (rateDecel > 0 ? rateDecel : rateAccel)
+    : (rateAccel > 0 ? rateAccel : rateDecel);
+  if (!(rate > 0)) return cur;
+  return wwApproach(cur, target, rate, dt);
 }
 
 // Dive metres. Down wins if both are held. Same rates as the old Q / Space branch.

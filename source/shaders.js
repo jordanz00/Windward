@@ -1,7 +1,8 @@
 function shaderCode(res, span, wgrid, samples) {
   const texel = (span * 2) / (res - 1);
-  // MSAA already softens silhouettes. The extra mix is only for the one-sample path.
-  const edgeGain = samples > 1 ? 0.14 : 0.48;
+  // Neighbor-color mix copied sky/background onto tree and mesh edges (ghost fringe)
+  // and softened every silhouette. Keep the one-sample path sharp.
+  const edgeGain = 0.0;
   return `// Photorealism P0-A lighting contract (docs/photorealism-rendering-audit.md §10).
 // Photorealism Phase 1 — unified dielectric Material + presets (docs/photorealism-material-library.md).
 // Frame lighting units — linear HDR scene energy unless noted. Written by envWrite + fillCam.
@@ -323,24 +324,27 @@ fn shoulder(x: vec3<f32>) -> vec3<f32> {
   let a = x * (2.51 * x + 0.03);
   let b = x * (2.43 * x + 0.59) + 0.14;
   let s = a / b;
-  return s / (1.0 + max(s - 0.94, vec3<f32>(0.0)) * 0.55);
+  // Earlier / stronger roll-off — cinematography highlight shoulder (still Narkowicz family).
+  return s / (1.0 + max(s - 0.91, vec3<f32>(0.0)) * 0.70);
 }
 // Filmic shoulder + approx sRGB encode. Not ACES RRT. Exposure = F.exposure.
-// P0-A: keep lift/contrast mild — grading is not a substitute for lighting honesty.
+// Cine photo grade: deeper blacks, warm/cool split, restrained lift — still not Look PASS.
 fn tonemap(c: vec3<f32>) -> vec3<f32> {
   let x = max(c, vec3<f32>(0.0)) * F.exposure;
   var soft = shoulder(x);
   if (F.day.w > 0.0) {
     let m = max(max(x.r, x.g), max(x.b, 1e-5));
-    soft = mix(soft, x * (shoulder(vec3<f32>(m)).x / m), 0.48 * F.day.w);
+    // Preserve golden-hour chroma through the shoulder (BB-G01 intent).
+    soft = mix(soft, x * (shoulder(vec3<f32>(m)).x / m), 0.58 * F.day.w);
   }
   let luma = dot(soft, vec3<f32>(0.2126, 0.7152, 0.0722));
-  let shadow = soft + vec3<f32>(0.018, 0.01, -0.006) * (1.0 - smoothstep(0.0, 0.22, luma));
-  let hi = shadow - vec3<f32>(0.01, 0.004, -0.012) * smoothstep(0.55, 0.95, luma);
-  let lift = hi + (hi - vec3<f32>(luma)) * 0.05;
-  let contrast = mix(lift, lift * lift * (3.0 - 2.0 * lift), 0.12);
+  // Split toning: warm crushed shadows / cooler highlights (cinematographer print).
+  let shadow = soft + vec3<f32>(0.010, 0.005, -0.012) * (1.0 - smoothstep(0.0, 0.20, luma));
+  let hi = shadow - vec3<f32>(0.012, 0.006, -0.016) * smoothstep(0.52, 0.92, luma);
+  let lift = hi + (hi - vec3<f32>(luma)) * 0.04;
+  let contrast = mix(lift, lift * lift * (3.0 - 2.0 * lift), 0.18);
   let mid = smoothstep(0.04, 0.18, luma) * (1.0 - smoothstep(0.52, 0.9, luma));
-  let photo = mix(contrast, vec3<f32>(dot(contrast, vec3<f32>(0.2126, 0.7152, 0.0722))), mid * 0.06);
+  let photo = mix(contrast, vec3<f32>(dot(contrast, vec3<f32>(0.2126, 0.7152, 0.0722))), mid * 0.09);
   return pow(clamp(photo, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(0.4545));
 }
 // PRODUCTION display grade. Linear HDR in → display-referred out (vignette / mid sat / UW).
@@ -351,13 +355,15 @@ fn present(linear: vec3<f32>, frag: vec2<f32>) -> vec3<f32> {
   // stays coherent with the surface Fresnel window (1 - F_water) after column absorption.
   var hdr = linear * (1.0 + 0.11 * F.under);
   let hi = max(max(hdr.r, hdr.g), hdr.b);
-  hdr += hdr * sat((hi - 1.15) * 0.55) * 0.18;
+  // Higher knee + quieter gain — bloom only on true specular peaks (cine restraint).
+  hdr += hdr * sat((hi - 1.28) * 0.55) * 0.13;
   var col = tonemap(hdr);
   let uv = frag / max(F.res, vec2<f32>(1.0));
   let rad = length(uv - 0.5);
-  col *= 1.0 - smoothstep(0.5, 0.94, rad) * 0.08;
+  // Soft cinema vignette — frames the island without crushing corners.
+  col *= 1.0 - smoothstep(0.45, 0.96, rad) * 0.12;
   let midL = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
-  col = mix(col, col + (col - vec3<f32>(midL)) * 0.05, smoothstep(0.07, 0.5, midL) * (1.0 - smoothstep(0.62, 0.95, midL)));
+  col = mix(col, col + (col - vec3<f32>(midL)) * 0.08, smoothstep(0.07, 0.5, midL) * (1.0 - smoothstep(0.62, 0.95, midL)));
   let ukB = underK();
   if (ukB > 0.01) {
     col *= mix(1.0, mix(1.0, 0.68, sat(rad * 1.4)), ukB);
@@ -409,17 +415,17 @@ fn airKeep(dist: f32, dy: f32) -> vec3<f32> {
   let hb = max(F.camPos.y + dy, 0.0) * 0.001;
   let t = dist * 0.001;
   let humid = sat(F.wx.w);
-  // The extra veil is boundary-layer haze. A steep look keeps pathKeep and drops the milk.
+  // Clearer photographic air on fair days — less milk on the horizon / ridges.
   let slope = abs(dy) / max(dist, 1e-3);
-  let level = smoothstep(0.42, 0.06, slope);
-  let veil = (0.16 * humid * humid + 1.35 * sat(F.wx.z) + 2.9 * F.wx.x + 0.15 * sat(F.day.w))
+  let level = smoothstep(0.35, 0.05, slope);
+  let veil = (0.11 * humid * humid + 1.05 * sat(F.wx.z) + 2.9 * F.wx.x + 0.09 * sat(F.day.w))
     * layerMean(ha, hb, 0.16) * mix(1.0, 0.42, sat(F.sunTrue.w)) * mix(0.28, 1.0, level);
   return pathKeep(t, ha, hb) * exp(-t * veil);
 }
 fn airMix(col: vec3<f32>, dir: vec3<f32>, dist: f32) -> vec3<f32> {
   let keep = airKeep(dist, dir.y * dist);
-  // Hillaire 2020-style isotropic multiple scatter: in-scattered air is not a single bounce.
-  let ms = 1.0 + 0.16 * (1.0 - keep) * max(F.sunDir.y, 0.0);
+  // Hillaire 2020-style isotropic multiple scatter — restrained for cinema clarity.
+  let ms = 1.0 + 0.11 * (1.0 - keep) * max(F.sunDir.y, 0.0);
   return col * keep + hazeColor(dir) * (1.0 - keep) * ms;
 }
 fn underK() -> f32 { return smoothstep(0.04, 0.88, F.under); }
@@ -815,8 +821,9 @@ fn evalBRDF(
   let Tr = exp(-sigmaT * path);
   let backLit = max(-nl, 0.0);
   let viewThru = sat(dot(V, L));
-  let Tamt = leafK * backLit * (0.28 + 0.72 * viewThru);
-  let frontKeep = mix(1.0, mix(1.0, 0.70, 1.0 - sat((Tr.x + Tr.y + Tr.z) * 0.333)), leafK);
+  // Transmission / edge-leak capped so dense tropical crowns do not glow a soft halo.
+  let Tamt = leafK * backLit * (0.18 + 0.42 * viewThru);
+  let frontKeep = mix(1.0, mix(1.0, 0.78, 1.0 - sat((Tr.x + Tr.y + Tr.z) * 0.333)), leafK);
   var col = alb * (1.0 - Fs) * light * frontKeep;
   let specGain = select(mix(2.15, 0.04, leafK), 1.05, leaf < 0.05);
   let skyGain = select(mix(1.12, 0.03, leafK), 0.55, leaf < 0.05);
@@ -831,7 +838,7 @@ fn evalBRDF(
   let envK = sat((1.0 - rough) * (1.0 - rough));
   col += mix(envBlur, envSharp, envK) * Fs * skyVis * sat(N.y * 1.5 + 0.35) * skyGain;
   col += alb * sunR * Tr * Tamt * mix(0.62, 1.0, sh);
-  let leak = edge * edge * leafK * max(nl, 0.0) * 0.22;
+  let leak = edge * edge * leafK * max(nl, 0.0) * 0.10;
   col += alb * sunR * leak * sh * vec3<f32>(0.92, 1.04, 0.78);
   // OpenPBR Charlie sheen — wet dielectric fuzz, not a second coat lobe.
   if (leaf < 0.05 && m.wet > 0.08) {
@@ -893,8 +900,9 @@ fn shadeWet(world: vec3<f32>, nrm: vec3<f32>, albedo: vec3<f32>, leaf: f32, glos
     + gndBounce * skyVis * contactInd
     + boltOnSurf(world, n, 1.05) * mix(0.62, 1.0, skyVis) * contactInd
     + sunR * vec3<f32>(0.28, 0.44, 0.12) * (0.14 * roof * max(L.y, 0.0) * cs) * contactDir
-    // WPR-05: one canopy multi-scatter bounce (albedo-tinted sky) under the roof mask.
-    + hemiRadiance(vec3<f32>(0.0, 1.0, 0.0)) * materialAlbedo(m) * roof * leafK * 0.28 * contactInd)
+    // WPR-05: one canopy multi-scatter bounce under the roof mask.
+    // Kept modest — high bounce milked a green haze around tropical crowns.
+    + hemiRadiance(vec3<f32>(0.0, 1.0, 0.0)) * materialAlbedo(m) * roof * leafK * 0.12 * contactInd)
     * mix(1.0, mix(0.55, 0.94, sunDiff), leafK);
   let onFloor = 1.0 - smoothstep(0.35, 2.6, world.y - fld.x);
   let floorLit = sat((sh - 0.42) * 2.2) * roof * onFloor * max(L.y, 0.03) * (1.0 - 0.55 * sat(F.wx.x));
@@ -1909,14 +1917,6 @@ fn leafCells(q: vec2<f32>) -> vec4<f32> {
 fn sampleSet(n: u32) -> u32 {
   return select(0u, 1u, n > 0u) | select(0u, 8u, n > 1u) | select(0u, 2u, n > 2u) | select(0u, 4u, n > 3u);
 }
-// Stable 4×4 Bayer threshold in [0,1) from clip-pixel coords — LOD dissolve only.
-fn lodBayer(px: vec2<u32>) -> f32 {
-  let x = px.x & 3u;
-  let y = px.y & 3u;
-  // Standard ordered matrix via bit interleave (no world-space hash).
-  let v = ((x & 1u) << 3u) | ((y & 1u) << 2u) | (((x >> 1u) & 1u) << 1u) | ((y >> 1u) & 1u);
-  return (f32(v) + 0.5) / 16.0;
-}
 struct MeshOut {
   @location(0) col: vec4<f32>,
   @builtin(sample_mask) mask: u32,
@@ -1927,16 +1927,14 @@ struct MeshOut {
   if (in.fade > 0.5) {
     let coarse = in.fade > 64.5;
     let share = (in.fade - select(0.0, 64.0, coarse)) / 64.0;
-    // Both meshes use the same threshold: wherever their geometry overlaps,
-    // precisely one LOD owns the pixel/sample. Leaf silhouettes are cut below.
+    // Hard LOD handoff (no Bayer / pixel jitter). Fine and coarse stay complementary
+    // so overlapping geometry never double-draws — without ordered dither sparkle.
     if (${samples} > 1) {
-      let px = vec2<u32>(in.clip.xy);
-      let jit = (f32(((px.x & 1u) * 2u) ^ ((px.y & 1u) * 3u)) + 0.5) * 0.25;
-      mask = sampleSet(u32(share * 4.0 + jit));
+      mask = sampleSet(u32(clamp(share * 4.0 + 0.5, 0.0, 4.0)));
       if (coarse) { mask = 15u ^ mask; }
       if (mask == 0u) { discard; }
     } else {
-      let fine = share >= lodBayer(vec2<u32>(in.clip.xy));
+      let fine = share >= 0.5;
       if (coarse == fine) { discard; }
     }
   }
@@ -1977,7 +1975,8 @@ struct MeshOut {
     alb *= mix(1.0, 0.58, cavity);
     if (dot(n, Vv) < 0.0) {
       n = -n;
-      alb = mix(alb, alb * vec3<f32>(0.62, 0.95, 0.58), 0.35) * 0.86;
+      // Backface stays dark olive — bright chlorophyll tint read as branch haze.
+      alb = mix(alb, alb * vec3<f32>(0.55, 0.72, 0.48), 0.18) * 0.78;
     }
     // Photographic canopy: deep olive in shade, yellow-green only on the sun face.
     // A uniform green boost read as a game tree from the first glance.
@@ -2017,22 +2016,21 @@ struct MeshOut {
       leaf *= 1.45;
       alb *= vec3<f32>(0.9, 1.14, 0.86);
     }
-    // Geometric leaf coverage — taper only the outer UV rim / tip. A hash discard
-    // here used to stipple every leaflet (haze / dither / soft speckles). Keep the
-    // blade body solid; thin the silhouette with a hard cutout, or A2C when MSAA is on.
+    // Geometric leaf coverage — hard silhouette cutout (no soft alpha fringe haze).
+    // Hash discard used to stipple leaflets; wide smoothstep margins left a frosted halo.
     let ax = abs(in.uv.x);
-    let margin = smoothstep(0.78, 1.0, ax);
-    let tipA = smoothstep(0.86, 1.0, tip);
-    var leafAlpha = clamp(1.0 - max(margin, tipA * 0.92), 0.0, 1.0);
+    let margin = smoothstep(0.90, 0.995, ax);
+    let tipA = smoothstep(0.94, 1.0, tip);
+    var leafAlpha = clamp(1.0 - max(margin, tipA), 0.0, 1.0);
     // Submerged leaflets: slightly more open tip, still deterministic (no stipple).
     if (in.world.y < -0.1) {
-      leafAlpha *= mix(1.0, 0.82, tipA);
+      leafAlpha *= mix(1.0, 0.88, tipA);
     }
     if (${samples} > 1) {
       let nCov = u32(leafAlpha * 4.0 + 0.5);
       mask = mask & sampleSet(min(nCov, 4u));
       if (mask == 0u) { discard; }
-    } else if (leafAlpha < 0.5) {
+    } else if (leafAlpha < 0.55) {
       discard;
     }
   } else {
@@ -2217,8 +2215,9 @@ struct MeshOut {
     if (anC.x > anC.y && anC.x > anC.z) { pqC = in.rest.zy; } else if (anC.z > anC.y) { pqC = in.rest.xy; }
     let cells = leafCells(pqC * 0.9 + 11.0);
     let thinEdge = smoothstep(0.28, 0.58, cells.x);
-    // Thinner crown shells transmit more so backlit canopy is chlorophyll, not a painted ball.
-    crownLeaf = mix(0.48, 1.62, thinEdge) * (0.64 + 0.46 * cells.w);
+    // Keep crown shells matte-green. High transmission (was up to ~1.6) milked a
+    // soft haze around tropical branch silhouettes against the sky.
+    crownLeaf = mix(0.18, 0.55, thinEdge) * (0.7 + 0.3 * cells.w);
     crownGloss = 0.0;
   }
   // Phase 1: mesh kinds → Material family. Preserve authored leaf/gloss (do not clamp leaf).
@@ -2248,17 +2247,78 @@ struct MeshOut {
     }
   }
   var col = shadeMaterial(in.world, n, meshMat);
-  if (kind == 3) {
-    // Grazing sheen only. Backlight is WPR-05 thin-leaf inside shadeMaterial — no second RGB SSS.
-    let graz = pow(sat(1.0 - abs(dot(n, Vv))), 5.5);
-    col += alb * vec3<f32>(0.7, 1.05, 0.52) * graz * 0.01 * F.day.rgb;
-  }
+  // kind==3: no grazing rim add — it read as a green haze halo around branch tips.
+  // TideGlass sea cave tags 40..43 — wet rock chamber + oculus skylight fill.
+  {
+    let tag = i32(floor(in.uv.x + 1e-3));
+    if (tag >= 40 && tag <= 43) {
+      let u = fract(in.uv.x);
+      let v = in.uv.y;
+      let p = in.world;
+      let mott = n2(p.xz * 0.55 + vec2<f32>(p.y * 0.2, 2.1));
+      let wet = n2(p.xz * 1.8 + vec2<f32>(3.0, p.y));
+      if (tag == 40) {
+        // Wet floor trough: darker, slightly glossy.
+        alb *= 0.55 + 0.35 * mott;
+        alb = mix(alb, alb * vec3<f32>(0.55, 0.62, 0.68), smoothstep(0.35, 0.8, wet) * 0.45);
+        gloss = 0.12 + 0.1 * wet;
+        n = normalize(n + vec3<f32>(mott - 0.5, 0.0, wet - 0.5) * 0.35);
+      } else if (tag == 41) {
+        alb *= 0.62 + 0.4 * mott;
+        alb = mix(alb, alb * vec3<f32>(0.7, 0.66, 0.6), 0.2);
+        gloss = 0.04;
+        n = normalize(n + vec3<f32>((mott - 0.5) * 0.6, (wet - 0.5) * 0.25, (mott - 0.5) * 0.4));
+      } else if (tag == 42) {
+        alb *= 0.48 + 0.28 * mott;
+        gloss = 0.03;
+      } else {
+        // Rim / arch — catches skylight.
+        alb *= 0.7 + 0.35 * mott;
+        gloss = 0.08;
+      }
+      col = shade(in.world, n, alb, 0.0, gloss);
+      // Oculus shafts: soft sun shafts under the three ceiling openings (sea-cave.js locals).
+      // Origin matches __wwSeaCaveSite CX/CZ = (202, 55).
+      let caveOrigin = vec2<f32>(202.0, 55.0);
+      let dxS = p.x - caveOrigin.x; let dzS = p.z - caveOrigin.y;
+      // Chamber yaw = 0: local X = world X - CX.
+      let lx = dxS; let lz = dzS;
+      let insideCave = sat(1.0 - max(abs(lz) - 7.0, 0.0) * 1.2)
+        * sat(1.0 - max(-(lx - (-8.3)), 0.0) * 0.35)
+        * sat(1.0 - max(lx - 8.5, 0.0) * 0.5);
+      if (insideCave > 0.02) {
+        let sun = normalize(F.sunDir);
+        var shaft = 0.0;
+        var floorPool = 0.0;
+        // xyz = local hole center (x,y,z); w = aperture radius (matches sea-cave OCULI).
+        let holes = array<vec4<f32>, 3>(
+          vec4<f32>(8.2 - 5.5, 7.2, 0.0, 2.45),
+          vec4<f32>(8.2 - 9.8, 7.2, -2.4, 1.35),
+          vec4<f32>(8.2 - 9.2, 7.2, 2.6, 1.25)
+        );
+        for (var hi = 0; hi < 3; hi++) {
+          let h = holes[hi];
+          let toH = vec3<f32>(h.x - lx, h.y - p.y, h.z - lz);
+          let dH = length(toH);
+          let align = sat(dot(normalize(toH), sun));
+          let disk = sat(1.0 - length(vec2<f32>(lx - h.x, lz - h.z)) / (h.w * 1.22));
+          shaft += pow(align, 6.5) * disk * smoothstep(16.0, 1.6, dH);
+          floorPool += disk * smoothstep(7.2, 0.25, abs(p.y - (-0.35)));
+        }
+        let day = smoothstep(0.02, 0.14, F.sunTrue.y);
+        let beam = F.sunCol * vec3<f32>(0.98, 0.99, 1.06) * shaft * day * insideCave * 1.05;
+        let bounce = F.day.rgb * vec3<f32>(0.58, 0.74, 0.82) * insideCave * 0.22;
+        let mouth = sat((lx - 2.6) / 5.0) * sat(1.0 - abs(lz) / 6.4);
+        let entrance = F.sunCol * vec3<f32>(0.82, 0.94, 1.08) * mouth * day * 0.58;
+        let pool = F.sunCol * vec3<f32>(1.0, 0.97, 0.9) * floorPool * day * insideCave
+          * select(0.58, 0.12, tag != 40);
+        col += beam + bounce + entrance + pool;
+      }
+    } else if (tag >= 30 && tag <= 39) {
   // Overlook cabin interior tags: floor uv.x = tag + fract(u). Tags 30..39 (lanterns stay ≥50).
   // Reuses n2 procedural beds — rustic boards / stone / linen, matte not plastic.
   // Warm lamp + open-window daylight fill keeps rooms readable (no black cave).
-  {
-    let tag = i32(floor(in.uv.x + 1e-3));
-    if (tag >= 30 && tag <= 39) {
+
       let u = fract(in.uv.x);
       let v = in.uv.y;
       let p = in.world;
@@ -2479,17 +2539,16 @@ struct GrassV {
   if (in.kind < 0.5) {
     col *= mix(0.62, 1.0, smoothstep(0.0, 0.5, max(in.world.y - ground, 0.0)));
   }
-  // Geometric blade coverage — solid midrib/body, taper only the outer rim / tip.
-  // Hash discard previously stippled every blade into a haze of soft speckles.
-  let edge = smoothstep(0.38, 0.5, abs(in.uv.x - 0.5));
-  let tipA = smoothstep(0.78, 1.0, in.uv.y);
-  var leafAlpha = clamp(1.0 - max(edge, tipA * 0.9), 0.0, 1.0);
+  // Geometric blade coverage — hard rim/tip cut (no soft alpha fringe haze).
+  let edge = smoothstep(0.44, 0.5, abs(in.uv.x - 0.5));
+  let tipA = smoothstep(0.90, 1.0, in.uv.y);
+  var leafAlpha = clamp(1.0 - max(edge, tipA), 0.0, 1.0);
   var leafAmt = 0.82 + 0.5 * in.uv.y;
   if (in.kind > 0.5) {
-    leafAlpha *= mix(1.0, 0.78, tipA);
+    leafAlpha *= mix(1.0, 0.88, tipA);
     leafAmt = 1.15 + 0.5 * in.uv.y;
   }
-  if (leafAlpha < 0.5) { discard; }
+  if (leafAlpha < 0.55) { discard; }
   // Phase 1: grass / weed blades share the Material preset path.
   return vec4<f32>(shadeMaterial(in.world, in.nrm, matPresetGrass(col, leafAmt)), 1.0);
 }
@@ -3492,13 +3551,17 @@ fn taaResolve(px: vec2<i32>, col: vec3<f32>, dep: f32) -> vec3<f32> {
 // rgb = hit color, a = confidence. Miss → 0 so caller keeps sky/planar.
 fn ssrHit(origin: vec3<f32>, R: vec3<f32>, rough: f32) -> vec4<f32> {
   // Roughness cone: GGX-style jitter of the reflection ray (stochastic SSR).
+  // M1 ≥30: fewer depth marches under dyn pace; miss still falls back to sky/planar.
+  if (F.dynPace >= 2.5) { return vec4<f32>(0.0); }
   let jx = n2(origin.xz * 0.31 + vec2<f32>(F.time * 0.7, 3.1)) - 0.5;
   let jy = n2(origin.xz * 0.27 + vec2<f32>(F.time * 0.51, 8.2)) - 0.5;
   var Rd = normalize(R + vec3<f32>(jx, 0.0, jy) * rough * 0.55);
   var p = origin + Rd * 0.18;
   let lim = vec2<i32>(F.res) - vec2<i32>(1);
-  // Seven longer steps ≈ prior ten-step reach; miss still falls back to sky/planar.
+  let ssrSteps = select(7, select(5, 3, F.dynPace >= 2.0), F.dynPace >= 1.0);
+  // Seven longer steps ≈ prior ten-step reach at pace 0; shorter under load.
   for (var i = 0; i < 7; i++) {
+    if (i >= ssrSteps) { break; }
     p += Rd * (0.36 + f32(i) * 0.18);
     let clip = F.viewProj * vec4<f32>(p, 1.0);
     if (clip.w <= 1e-4) { break; }
@@ -3556,20 +3619,22 @@ fn reflectStack(world: vec3<f32>, R: vec3<f32>, rough: f32, foamGate: f32) -> ve
 
 
 fn rainRings(xz: vec2<f32>) -> vec2<f32> {
+  // TideGlass Phase E: denser / stronger rings under storm rain (F.wx.x).
   var s = vec2<f32>(0.0);
+  let rainK = sat(F.wx.x);
   for (var k = 0; k < 3; k++) {
     let p = xz * (1.9 + f32(k) * 1.3) + vec2<f32>(f32(k) * 17.3, f32(k) * 5.1);
     let c = floor(p);
     let h = hash22(c + vec2<f32>(f32(k) * 3.1, 1.0));
     let cyc = F.time * (1.1 + 0.7 * h.x) + h.y * 7.0;
-    if (hash21(c + vec2<f32>(floor(cyc), 9.0)) > F.wx.x * 1.3) { continue; }
+    if (hash21(c + vec2<f32>(floor(cyc), 9.0)) > rainK * 1.55) { continue; }
     let t = fract(cyc);
     let d = fract(p) - 0.5 - (hash22(c + vec2<f32>(floor(cyc), 4.0)) - 0.5) * 0.5;
     let r = length(d);
     let x = (r - t * 0.42) * 11.0;
     s += d / max(r, 1e-3) * sin(x * 5.5) * exp(-x * x) * (1.0 - t) * (1.0 - t);
   }
-  return s * 0.5;
+  return s * (0.5 + 0.35 * rainK);
 }
 
 struct DropV {
@@ -4154,30 +4219,31 @@ fn silhouetteAA(px: vec2<i32>, col: vec3<f32>) -> vec3<f32> {
   let farCol = textureLoad(sceneTex, farPx, 0).rgb;
   return mix(col, farCol, edge * ${edgeGain.toFixed(2)});
 }
-// Spatial glow for energy above the same 1.15 knee present() already shoulders.
-// Linear only — not a second grade. P0-A: keep bloom modest; it is not photorealism.
-// WPR night look / #207: reject lone-tap star ghosts (8-dot flashing octagons).
-// Stars stay in nightSky; bloom only on the hot pixel / extended highlights.
+// Spatial glow for energy above the same 1.28 knee present() already shoulders.
+// Linear only — not a second grade. Cine restraint: bloom is lens flare, not a wash.
+// WPR night look / #207 + TideGlass Phase E: reject lone-tap star ghosts
+// (8-dot flashing octagons). Stars stay in nightSky; bloom only on hot /
+// extended highlights.
 fn bloomAdd(px: vec2<i32>, center: vec3<f32>) -> vec3<f32> {
   let stepPx = max(i32(min(F.res.x, F.res.y) / 110.0), 2);
   let centerL = dot(center, vec3<f32>(0.2126, 0.7152, 0.0722));
-  var acc = center * (max(centerL - 1.15, 0.0) / max(centerL, 1e-3));
+  var acc = center * (max(centerL - 1.28, 0.0) / max(centerL, 1e-3));
   var tapAcc = vec3<f32>(0.0);
   var brightN = 0.0;
   for (var i = 0; i < 8; i++) {
     let a = f32(i) * 0.785398 + 0.392699;
-    let rad = f32(stepPx) * select(1.15, 2.35, i > 3);
+    let rad = f32(stepPx) * select(1.05, 2.0, i > 3);
     let o = vec2<i32>(i32(cos(a) * rad), i32(sin(a) * rad));
     let s = textureLoad(sceneTex, clamp(px + o, vec2<i32>(0), vec2<i32>(F.res) - vec2<i32>(1)), 0).rgb;
     let luma = dot(s, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let w = max(luma - 1.15, 0.0) / max(luma, 1e-3);
+    let w = max(luma - 1.28, 0.0) / max(luma, 1e-3);
     tapAcc += s * w;
     brightN += select(0.0, 1.0, w > 0.0);
   }
-  if (centerL <= 1.15 && brightN < 2.5) {
+  if (centerL <= 1.22 && brightN < 3.0) {
     return vec3<f32>(0.0);
   }
-  return (acc + tapAcc) * (0.12 / 9.0);
+  return (acc + tapAcc) * (0.08 / 9.0);
 }
 @fragment fn fsBlit(in: SkyV) -> @location(0) vec4<f32> {
   let px = vec2<i32>(in.clip.xy);
@@ -4198,14 +4264,16 @@ fn bloomAdd(px: vec2<i32>, center: vec3<f32>) -> vec3<f32> {
   var lit = sceneCol;
   if (dep < 0.9995) {
     lit = silhouetteAA(px, sceneCol);
-    // Earlier blit sheds for M1 ≥30: GTAO/SSGI off at pace ≥1.5; contact at ≥1.
-    // Sky pixels already skipped above. Healthy pace 0 keeps full AO.
-    if (F.dynPace < 1.5) {
+    // M1 ≥30: High boots at pace 1 — GTAO/SSGI must shed there (was still on at <1.5).
+    // Healthy pace 0 keeps full AO + contact. Pace ≥1: cheap sky-facing fill so solids
+    // do not go flat without the march.
+    if (F.dynPace < 1.0) {
       let gi = giGather(px, dep);
       lit = lit * mix(1.0, gi.a, 0.45) + gi.rgb * 0.14;
-    }
-    if (F.dynPace < 1.0) {
       lit *= mix(1.0, ssShadow(px, dep), 0.34);
+    } else {
+      let nFast = depthNormal(px, dep);
+      lit *= mix(0.90, 1.0, sat(nFast.y * 0.55 + 0.45));
     }
   }
   var linear = airOver(lit, in.clip.xy) + bloomAdd(px, sceneCol);
@@ -4309,14 +4377,15 @@ fn hidden(clip: vec4<f32>) -> bool {
   // True spectral Jacobian whitecaps + whole-island Tier B breaking-crest, bore, and swash foam
   let shoal = smoothstep(3.5, 0.35, depthW);
   // Storm cover + rain lift whitecaps; pairs with FFT chopScale storm boost in app.js.
-  let stormFoam = 1.0 + 0.72 * sat(F.mood.y) + 0.48 * sat(F.wx.x);
+  // TideGlass Phase E: Tempest-class whitecap lift (still Jacobian foam — no new sim).
+  let stormFoam = 1.0 + 0.88 * sat(F.mood.y) + 0.62 * sat(F.wx.x);
   let jacFold = sat(ocn.z * 0.85 + chp.z * 0.95 + smoothstep(0.76, 0.34, shD.w) * 0.65);
   let streakN = n2(oceanRot(in.xz0) * vec2<f32>(0.055, 0.26) + vec2<f32>(F.time * 0.06, 1.7));
   // The swell crest fold lands near 0.4 after the 0.85 scale. The old 0.28..0.88
   // ramp turned that into almost nothing, so the open sea stayed bare.
-  let openCap = smoothstep(0.15, 0.62, jacFold) * smoothstep(0.22, 0.72, scale)
-    * (0.45 + 0.55 * streakN) * (1.0 - shoal * 0.5);
-  let openFoam = openCap * 0.75 * max(F.mood.w, 0.35) * stormFoam
+  let openCap = smoothstep(0.12, 0.58, jacFold) * smoothstep(0.18, 0.7, scale)
+    * (0.42 + 0.58 * streakN) * (1.0 - shoal * 0.48);
+  let openFoam = openCap * 0.82 * max(F.mood.w, 0.35) * stormFoam
     * (1.0 - smoothstep(0.65, 3.2, foot) * 0.72) * (1.0 - band.z * 0.65);
   let brkNoise = 0.55 + 0.45 * n2(in.xz0 * 0.32 + vec2<f32>(F.time * 0.18, -F.time * 0.14));
   // Crest and bore used to be continuous lines of constant shore distance.
@@ -4805,11 +4874,11 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
 
   col = airMix(col, -V, distS);
   // Kill sparse loner beads; keep the crashing sheet opaque where kernels overlap.
-  // Open-water floor is low so plunging lips read; sand tip still feathers to wet film.
+  // Open-water floor rejects isolated particle spheres; sand tip still feathers to wet film.
   let onDrySand = smoothstep(-0.08, 0.14, bedY);
   let edgeOrg = (n2(W.xz * 2.1 + vec2<f32>(F.time * 0.14, -F.time * 0.10)) - 0.5) * 0.11 * onDrySand;
-  let thickFloor = mix(0.045, 0.19, onDrySand);
-  let thickCeil = mix(0.18, 0.42, onDrySand);
+  let thickFloor = mix(0.062, 0.20, onDrySand);
+  let thickCeil = mix(0.20, 0.44, onDrySand);
   let sheetAlpha = smoothstep(thickFloor, thickCeil, thick + edgeOrg + foam * 0.10 * (1.0 - onDrySand * 0.55));
   let sandFade = smoothstep(0.40, 0.05, bedY);
   let underFade = 1.0 - smoothstep(0.48, 0.85, F.under);

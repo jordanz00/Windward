@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Crashing shoreline sim upgrades — keep 196608 particles / 0.12 m crash edge; raise η + couple.
+// Crashing shoreline sim upgrades — 262144 fine particles / 0.12 m crash edge; raise η + couple.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'fs';
@@ -14,7 +14,7 @@ const app = readFileSync(join(root, 'source/app.js'), 'utf8');
 const health = readFileSync(join(root, 'source/health-gate.mjs'), 'utf8');
 
 test('FLIP density and crash-zone pack stay intact', () => {
-  assert.match(shore, /particles: 196608/);
+  assert.match(shore, /particles: 262144/);
   assert.match(app, /edge = 0\.12 \+ 0\.18 \* u \* u \* \(3 - 2 \* u\)/);
 });
 

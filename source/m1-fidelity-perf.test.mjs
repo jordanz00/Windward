@@ -13,8 +13,9 @@ const shaders = readFileSync(join(root, 'source/shaders.js'), 'utf8');
 const scale = readFileSync(join(root, 'source/scale.js'), 'utf8');
 
 test('FLIP high particle / crash-zone density targets stay intact', () => {
-  assert.match(shore, /particles: 196608/);
+  assert.match(shore, /particles: 262144/);
   assert.match(app, /edge = 0\.12 \+ 0\.18 \* u \* u \* \(3 - 2 \* u\)/);
+  assert.equal(shore.includes('particles: 196608'), false);
   assert.equal(shore.includes('particles: 98304'), false);
 });
 
@@ -35,12 +36,14 @@ test('coast spray is paced; hist is a stub while TAA is bypassed', () => {
 test('blit skips GI/contact-shadow on sky; scaler holds ≥30 with pace-before-pixels', () => {
   assert.match(shaders, /if \(dep < 0\.9995\)/);
   assert.match(shaders, /dynPace: f32/);
-  assert.match(shaders, /F\.dynPace < 1\.5/);
+  // High boots at pace 1 — GTAO+contact must shed there (not at 1.5).
   assert.match(shaders, /F\.dynPace < 1\.0/);
+  assert.match(shaders, /cheap sky-facing fill/);
+  assert.match(shaders, /ssrSteps = select\(7/);
   assert.match(app, /uf\[267\] = costPace/);
   assert.match(scale, /WW_FPS_TARGET = 30/);
   assert.match(scale, /fps < WW_FPS_TARGET && s\.pace < 3/);
-  assert.match(scale, /fps > 50 && s\.pace > s\.floor/);
+  assert.match(scale, /fps > 45 && s\.pace > s\.floor/);
   assert.match(scale, /fps < 32 && s\.scale > 0\.40/);
   assert.match(scale, /wwScaleSampleMs/);
   assert.match(scale, /return 300/);
@@ -61,13 +64,14 @@ test('coast one-step and ocean short-cascade follow dyn pace', () => {
 
 test('SSFR efficiency follows dyn pace without particle cuts', () => {
   assert.match(shore, /function setEfficiency\(pace\)/);
-  assert.match(shore, /skipPolishBlur = effPace >= 1/);
+  assert.match(shore, /skipPolishBlur = true/);
+  assert.match(shore, /blurRad: 3/);
   assert.match(shore, /ssfrScaleEff/);
   assert.match(shore, /base \* 0\.64/);
   assert.match(app, /applyShoreEfficiency\(costPace\)/);
   assert.match(app, /queueDynResize/);
   assert.match(shore, /Do NOT reallocate SSFR here/);
-  assert.match(shore, /particles: 196608/);
+  assert.match(shore, /particles: 262144/);
   // Pace ≥3 reuses last thickness every other frame (no particle cut).
   assert.match(shore, /needsThickRedraw/);
   assert.match(shore, /effPace < 3 \|\| \(thickTick & 1\) === 0/);
@@ -79,11 +83,12 @@ test('dyn pace shortens plant reach and near-shadow cadence under floor', () => 
   assert.match(app, /reachMul = costPace >= 3 \? 0\.62/);
   assert.match(app, /reachFloor = qName === 'lite' \? 180 : 240/);
   assert.match(app, /Math\.max\(reachFloor, plantReachBase \* reachMul\)/);
-  assert.match(app, /period = costPace >= 3 \? 5/);
-  assert.match(app, /costPace < 2/);
+  assert.match(app, /period = costPace >= 3 \? 6/);
+  assert.match(app, /costPace < 1/);
   assert.match(app, /dpr: 1\.25/);
-  assert.match(app, /maxPx: 1680000/);
+  assert.match(app, /maxPx: 1512000/);
   assert.equal(app.includes('dpr: 1.1,  maxPx: 2073600'), false);
+  assert.equal(app.includes('maxPx: 1680000'), false);
 });
 
 test('all quality tiers open with a pace shed toward ≥30', () => {
@@ -93,4 +98,11 @@ test('all quality tiers open with a pace shed toward ≥30', () => {
   assert.match(app, /qName === 'lite'[\s\S]*?scaleCtl\.pace = 2/);
   assert.match(app, /kind === 'refl'\) return costPace < 1/);
   assert.match(app, /kind === 'air'\) return costPace < 2/);
+});
+
+test('High boots sharp: full pixels, no silhouette ghost mix', () => {
+  assert.equal(app.includes('scaleCtl.scale, 0.94'), false);
+  assert.match(app, /High stays at full preset pixels on boot/);
+  assert.match(shaders, /const edgeGain = 0\.0;/);
+  assert.equal(shaders.includes('samples > 1 ? 0.14 : 0.48'), false);
 });

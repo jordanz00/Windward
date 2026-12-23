@@ -166,13 +166,14 @@ function envLight(cover) {
   env.low = smooth01(0.4, 0.08, sy) * smooth01(-0.12, -0.02, sy);
   const glow = envLum(envSunT(Math.max(sy, -0.03) + 0.06, env.haze).map((t, i) => t * env.space[i])) * env.low;
   const Lc = envLum(env.keyCol) * (env.key[1] + 1.5 * glare * up) + glow * (0.5 + 4 * glare) + envLum(env.amb);
-  let expo = 0.74 * Math.min(4.8, Math.pow(env.L0 / Math.max(Lc, 1e-4), 0.47))
+  // Cine meter: slight underexposure for deeper print blacks; golden-hour close protects aureole.
+  let expo = 0.68 * Math.min(4.8, Math.pow(env.L0 / Math.max(Lc, 1e-4), 0.47))
     * Math.pow(Lc / Math.max(L, 1e-4), 0.22);
   // A daytime storm stays gloomy, but not so shut that the cloud deck becomes a hole.
   expo *= mix(1, 0.52, stormK * dayK);
   // The aureole is brighter than the ground this meter was built on. A small close
   // keeps that glow coloured. env.low is 0 with the sun above ~24 deg.
-  expo *= mix(1, 0.94, env.low);
+  expo *= mix(1, 0.90, env.low);
   env.expo = expo;
   // The bake's sun. Enough remains that an anvil and its billows read as cloud.
   const discK = mix(1, 0.55, stormK * dayK);
@@ -402,7 +403,8 @@ function envStep(dt, time, placeCover, placeHaze, seaDir, seaAmp) {
   // Gradual exposure adaptation: forest shade vs bright lagoon should feel like one eye opening.
   const target = env.expo;
   if (env.expoSmooth == null) env.expoSmooth = target;
-  const tauE = blending ? 0.45 : (target > env.expoSmooth ? 0.9 : 1.8);
+  // Slower open into shade = more photographic drama (adaptation lag).
+  const tauE = blending ? 0.45 : (target > env.expoSmooth ? 1.2 : 1.8);
   env.expoSmooth += (target - env.expoSmooth) * (1 - Math.exp(-Math.max(dt, 1e-3) / tauE));
   env.expo = env.expoSmooth;
   envMoistFlush();

@@ -35,19 +35,21 @@ const BIRD_SPECIES = [
     sep: 1.8, coh: 0.2, ali: 0.15, alt: [3, 16], habitat: 'forest',
     body: [0.28, 0.42, 0.22], belly: [0.72, 0.7, 0.55], tip: [0.18, 0.28, 0.14], beak: [0.2, 0.18, 0.12],
     span: 0.42, fork: 0.12, neck: 0.04, hunt: 1 },
-  { id: 'swallow', role: 6, n: 28, len: 0.15, reach: 90, cruise: 11, burst: 18, flap: 10, glide: 0.45,
-    sep: 1.6, coh: 1.05, ali: 1.0, alt: [10, 55], habitat: 'air', simNear: 26, simMid: 58,
+  // TideGlass Phase B: denser swallow murmuration (LOD via simNear/simMid; no GPU boids).
+  { id: 'swallow', role: 6, n: 42, len: 0.15, reach: 90, cruise: 11, burst: 18, flap: 10, glide: 0.45,
+    sep: 1.1, coh: 1.35, ali: 1.25, alt: [10, 55], habitat: 'air', simNear: 26, simMid: 58,
     body: [0.18, 0.28, 0.42], belly: [0.72, 0.55, 0.35], tip: [0.08, 0.1, 0.14], beak: [0.12, 0.1, 0.08],
     span: 0.5, fork: 0.5, neck: 0.03, hunt: 1 },
   // TideGlass Phase A: coastal gulls — soar flock + beach walkers (sandpiper walk path).
+  // Phase B: shore visit loops (fly ↔ wet-sand walk) on the soar row; walkers lift more often.
   { id: 'gull', role: 1, n: 14, len: 0.48, reach: 150, cruise: 9.5, burst: 14, flap: 5.2, glide: 0.48,
     sep: 2.8, coh: 0.75, ali: 0.8, alt: [4, 28], habitat: 'coast', simNear: 40, simMid: 90,
     body: [0.72, 0.74, 0.76], belly: [0.92, 0.92, 0.90], tip: [0.18, 0.18, 0.20], beak: [0.85, 0.45, 0.12],
-    span: 1.05, fork: 0.12, neck: 0.10, legs: 1 },
-  { id: 'gull-walk', role: 2, n: 10, len: 0.42, reach: 60, cruise: 6.5, burst: 11, flap: 6, glide: 0.2,
+    span: 1.05, fork: 0.12, neck: 0.10, legs: 1, shoreLoop: 1 },
+  { id: 'gull-walk', role: 2, n: 12, len: 0.42, reach: 60, cruise: 6.5, burst: 11, flap: 6, glide: 0.2,
     sep: 1.2, coh: 0.55, ali: 0.35, alt: [0.06, 0.28], habitat: 'beach',
     body: [0.70, 0.72, 0.74], belly: [0.90, 0.90, 0.88], tip: [0.16, 0.16, 0.18], beak: [0.85, 0.45, 0.12],
-    span: 0.95, fork: 0.10, neck: 0.09, legs: 1 }
+    span: 0.95, fork: 0.10, neck: 0.09, legs: 1, shoreLoop: 1 }
 ];
 globalThis.__wwABS = (e) => wwRegisterSpecies(BIRD_SPECIES, e);
 
@@ -339,8 +341,14 @@ BirdLife.prototype.updateFlocks = function (dt) {
     f.hab = B.habitat;
     const px = f.cx, pz = f.cz;
     f.face += Math.sin(this.time * 0.17 + f.cx * 0.01) * 0.85 * dt;
+    // Swallow murmuration: sharper ribbon folds so the sheet reads as one turning field.
+    if (B.role === 6) {
+      f.face += Math.sin(this.time * 0.55 + f.cx * 0.04) * 2.4 * dt;
+      f.face += Math.sin(this.time * 1.1 + f.cz * 0.03) * 1.6 * dt;
+      f.r = 4 + 6 * (0.5 + 0.5 * Math.sin(this.time * 0.4 + f.cx * 0.02));
+    }
     // Wide orbit / cruise; wind drift.
-    const sp = B.cruise * 0.55;
+    const sp = B.cruise * (B.role === 6 ? 0.72 : 0.55);
     f.vx = Math.cos(f.face) * sp; f.vz = Math.sin(f.face) * sp;
     const gust = envSimWindAt(f.cx, f.cz);
     const drift = gust * 0.25;
@@ -415,8 +423,9 @@ BirdLife.prototype.beachWalk = function (a, dt, B) {
       a.tx = bx; a.tz = bz;
       a.ty = Math.max(this.ground(a.tx, a.tz), 0) + 0.05;
       a.t = 0.6 + rnd() * 1.4;
-      // A hard gust keeps them on the sand instead of lifting off over the bent grass.
-      if (rnd() < 0.12 && envSimWindAt(a.x, a.z) < 9) { a.st = 0; a.t = 3 + rnd() * 4; a.mode = 0; a.ty = a.y + 4 + rnd() * 6; }
+      // Phase B gull walk/fly loop: lift more often along the wet strand (gust still pins them).
+      const lift = B.shoreLoop ? 0.28 : 0.12;
+      if (rnd() < lift && envSimWindAt(a.x, a.z) < 9) { a.st = 0; a.t = 3 + rnd() * 4; a.mode = 0; a.ty = a.y + 4 + rnd() * 6; }
     }
     const sp = 0.55 + a.seed * 0.4;
     const dx = a.tx - a.x, dz = a.tz - a.z, d = Math.hypot(dx, dz);
@@ -630,6 +639,57 @@ BirdLife.prototype.aerialHunt = function (a, dt, B) {
   if (a.st === 4) this.chasePrey(a, dt, B);
 };
 
+// TideGlass Phase B: flying gulls drop onto wet sand, shuffle, then lift again.
+BirdLife.prototype.maybeShoreLand = function (a, dt, B) {
+  if (!B.shoreLoop || B.habitat !== 'coast' || a.st === 6 || a.st === 9) return;
+  a.landT = (a.landT == null ? 4 + this.rnd() * 8 : a.landT) - dt;
+  if (a.landT > 0) return;
+  a.landT = 10 + this.rnd() * 14;
+  const bx = this.beach.x, bz = this.beach.z;
+  if (Math.hypot(a.x - bx, a.z - bz) > 58) return;
+  if (this.rnd() > 0.32) return;
+  let tx = bx, tz = bz, best = -1;
+  for (let k = 0; k < 5; k++) {
+    const x = bx + (this.rnd() - 0.5) * 28, z = bz + (this.rnd() - 0.5) * 22;
+    const score = wwBeachFoot(this.ground(x, z), this.wash(x, z), 'beach');
+    if (score > best) { best = score; tx = x; tz = z; }
+  }
+  a.st = 9; a.t = 3.5 + this.rnd() * 4.5;
+  a.tx = tx; a.tz = tz;
+  a.ty = Math.max(this.ground(tx, tz), 0) + 0.08;
+};
+
+BirdLife.prototype.shoreVisit = function (a, dt, B) {
+  const rnd = this.rnd;
+  a.t -= dt;
+  const g = Math.max(this.ground(a.x, a.z), 0);
+  if (a.y > g + 0.55) {
+    this.steer(a, a.tx, a.ty, a.tz, B.cruise * 0.9, 11, dt);
+    a.mode = 0; a.amp = 0.7; a.ph += dt * B.flap;
+    if (a.t < 0) { a.st = 0; a.mode = 0; }
+    return;
+  }
+  a.y = g + 0.05; a.vx = a.vy = a.vz = 0; a.mode = 2; a.amp = 0; a.pitch = 0.08; a.roll = 0;
+  if (a.t < 1.8 || a.tx == null) {
+    const along = Math.atan2(this.beach.z - a.z, this.beach.x - a.x) + Math.PI * 0.5;
+    a.tx = a.x + Math.cos(along + (rnd() - 0.5)) * (0.8 + rnd() * 2.2);
+    a.tz = a.z + Math.sin(along + (rnd() - 0.5)) * (0.8 + rnd() * 2.2);
+  }
+  const dx = a.tx - a.x, dz = a.tz - a.z, d = Math.hypot(dx, dz);
+  if (d > 0.06) {
+    a.yaw += (Math.atan2(dz, dx) - a.yaw) * Math.min(1, dt * 6);
+    const sp = 0.6 + a.seed * 0.35;
+    a.x += Math.cos(a.yaw) * sp * dt; a.z += Math.sin(a.yaw) * sp * dt;
+    a.gait += dt * sp / 0.04; a.ph = a.gait;
+  }
+  a.y = Math.max(this.ground(a.x, a.z), 0) + 0.05;
+  if (a.t < 0 || this.wash(a.x, a.z) > 0.7) {
+    a.st = 0; a.mode = 0; a.amp = 0.85; a.vy = B.burst * 0.42;
+    a.ty = B.alt[0] + 2 + rnd() * 6;
+    a.landT = 8 + rnd() * 10;
+  }
+};
+
 BirdLife.prototype.update = function (dt, time, cx, cy, cz) {
   if (dt <= 0) return;
   dt = Math.min(dt, 0.05);
@@ -665,7 +725,7 @@ BirdLife.prototype.update = function (dt, time, cx, cy, cz) {
     // Flocking roles only. Ground birds stay on the full state machine: they are close,
     // and skipping them would consume a different number of shared random draws.
     const flockRole = B.role === 0 || B.role === 1 || B.role === 6;
-    const busy = a.st === 6 || a.st === 4 || a.st === 7;
+    const busy = a.st === 6 || a.st === 4 || a.st === 7 || a.st === 9;
     const near = B.simNear != null ? B.simNear : 48;
     const mid = B.simMid != null ? B.simMid : 110;
     const band = (flockRole && !busy) ? wwSimBand(d, near, mid) : 0;
@@ -679,8 +739,10 @@ BirdLife.prototype.update = function (dt, time, cx, cy, cz) {
     if (band >= 1) tally[1]++; else if (flockRole) tally[0]++;
 
     if (B.role === 0 || B.role === 1) {
-      if (a.st !== 6 && B.habitat === 'coast') this.maybeFish(a, dt);
-      if (a.st === 6) this.diveFish(a, dt, B);
+      if (a.st !== 6 && a.st !== 9 && B.habitat === 'coast') this.maybeFish(a, dt);
+      if (a.st !== 6 && a.st !== 9 && B.shoreLoop) this.maybeShoreLand(a, dt, B);
+      if (a.st === 9) this.shoreVisit(a, dt, B);
+      else if (a.st === 6) this.diveFish(a, dt, B);
       else this.soar(a, dt, B);
     } else if (B.role === 2) this.beachWalk(a, dt, B);
     else if (B.role === 3) this.wader(a, dt, B);

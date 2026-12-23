@@ -1,6 +1,7 @@
-// Places strip copy and the eight number-key cameras. Eval'd from app.js (direct) so
+// Places strip copy and the number-key cameras. Eval'd from app.js (direct) so
 // WEATHER, lookYP, fieldSample and downhillYaw are in scope. var so the names land there.
-// Keys 1–8 snap to nShots (the eight composite views). Shift+1–6 still uses PLACES.
+// Keys 1–8 snap to nShots; key 9 is the sea-cave beauty framing (goSeaCave).
+// Shift+1–6 still uses PLACES. Shift+9 keeps the spinner-pod snap.
 var wxRow = (id) => WEATHER[id].slice(1);
 var PLACES = [
   { title: 'Palm Beach', line: 'Sand, palms, and the wash.', swatch: 'linear-gradient(#bfe0ea, #37a9a0 48%, #efe3c4 52%)' },
@@ -18,13 +19,19 @@ var SPACES = [
   { title: 'Offshore', line: 'The island, low on the horizon.', swatch: 'linear-gradient(#f3a07a, #c45b78 44%, #2a3d6b)', hour: 18.02, wx: 'after', v: wxRow('after'), wet: 0.85, dur: 3.4, spot: 4 },
   { title: 'The Reef', line: 'Underwater, among the coral heads.', swatch: 'linear-gradient(#6d7888, #2c3a48 50%, #1a2830)', hour: ENV_H0, wx: 'storm', v: wxRow('storm'), wet: 1, dur: 3.8, spot: 1 },
   { title: 'The Forest', line: 'Out of the trees, onto the headland.', swatch: 'linear-gradient(#1b2740, #3d5a7a 48%, #c5d2e4)', hour: 22.5, wx: 'clear', v: [0.05, 0, 0.16, 0.4, 2.0, 0.12, 0.1, 0, 0.1, 0.45], wet: 0.05, dur: 3.6, spot: 0 },
-  { title: 'The Wreck', line: 'Underwater, a century of weed and sand.', swatch: 'linear-gradient(#2a7f93, #14505c 52%, #4a3a26)', hour: ENV_H0, wx: 'clear', v: wxRow('clear'), wet: 0, dur: 3.6, spot: 5 }
+  { title: 'The Wreck', line: 'Underwater, a century of weed and sand.', swatch: 'linear-gradient(#2a7f93, #14505c 52%, #4a3a26)', hour: ENV_H0, wx: 'clear', v: wxRow('clear'), wet: 0, dur: 3.6, spot: 5 },
+  { title: 'Sea Cave', line: 'Oculus light, lit throat, wash at the mouth.', swatch: 'linear-gradient(#9ec7e0, #3a6a78 42%, #2a2a28 70%, #6a9aaa)', hour: 10.5, wx: 'clear', v: wxRow('clear'), wet: 0.55, dur: 3.2, spot: null, cave: 1 }
 ];
 var shots = [];
 var goShot = function (i) {
+  const space = SPACES[i];
+  if (space && space.cave && typeof goSeaCave === 'function') {
+    goSeaCave();
+    return;
+  }
   const prevY = camY;
   const s = shots[i];
-  if (!s) goSpot(SPACES[i] && SPACES[i].spot);
+  if (!s) goSpot(space && space.spot);
   else {
     orbit = false;
     camX = s.x; camY = s.y; camZ = s.z; yaw = s.yaw; pitch = s.pitch;

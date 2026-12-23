@@ -10,7 +10,7 @@ const app = readFileSync(join(root, 'source/app.js'), 'utf8');
 const wg = readFileSync(join(root, 'source/world-gen.js'), 'utf8');
 const shore = readFileSync(join(root, 'source/shore.js'), 'utf8');
 
-test('tree and palm cuts leave room for a long ordered dissolve', () => {
+test('tree and palm cuts leave room for a long LOD handoff band', () => {
   assert.match(app, /makeTree\(sd, 0\), makeTree\(sd, 1\), makeTree\(sd, 2\)\], 7\.5, \[145, 310\]/);
   assert.match(app, /makePalm\(sd, 0\), makePalm\(sd, 1\), makePalm\(sd, 2\)\], 10\.5, \[195, 390\]/);
 });

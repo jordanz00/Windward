@@ -13,7 +13,7 @@ const shore = readFileSync(join(root, 'source/shore.js'), 'utf8');
 
 test('crash geometry headroom from #235 stack is present', () => {
   assert.match(shore, /FLUID_Y1 = 2\.60/);
-  assert.match(shore, /particles: 196608/);
+  assert.match(shore, /particles: 262144/);
 });
 
 test('foam is optical depth with soft density, not chalk albedo', () => {

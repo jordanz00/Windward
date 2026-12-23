@@ -1646,7 +1646,7 @@ Scatter.prototype.collect = function (out, at, vp, ex, ey, ez, reach, coarser, i
                 // Transparent underwater vegetation opts out: its fragment
                 // shader does not decode LOD coverage.
                 if (vp && this.fade !== false) {
-                  // Wider ordered dissolve so crowns morph instead of popping.
+                  // Wider LOD handoff band so crowns morph instead of popping.
                   let band = Math.min(Math.max(c * 0.95, 64), 160) * (1.0 + 0.20 * stagger);
                   // Finish one dissolve before starting the next (also on small canvases).
                   if (lod + 1 < last && lod + 1 < cuts.length) {
@@ -1657,7 +1657,7 @@ Scatter.prototype.collect = function (out, at, vp, ex, ey, ez, reach, coarser, i
                   }
                   const u = (dist - c) / band;
                   if (u < 1) {
-                    // Quintic smoothstep — flatter ends so Bayer coverage eases in/out.
+                    // Quintic smoothstep — flatter ends so hard LOD share eases in/out.
                     const s = u * u * u * (u * (u * 6 - 15) + 10);
                     q = Math.round((1 - s) * 64);
                     if (q > 0) {

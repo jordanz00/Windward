@@ -12,9 +12,20 @@ vm.createContext(ctx);
 vm.runInContext(readFileSync(new URL('./explore.js', import.meta.url), 'utf8'), ctx);
 
 const {
-  wwTouchZone, wwStick, wwLookDelta, wwTouchSample, wwWish, wwApproach, wwApproachAng, wwDive, wwLane,
+  wwTouchZone, wwStick, wwLookDelta, wwTouchSample, wwWish, wwApproach, wwApproachAng,
+  wwLookRate, wwApproachToward, wwDive, wwLane,
 } = ctx;
 const exploreSrc = readFileSync(new URL('./explore.js', import.meta.url), 'utf8');
+function constNum(name) {
+  const m = exploreSrc.match(new RegExp('const\\s+' + name + '\\s*=\\s*([0-9.]+)'));
+  return m ? Number(m[1]) : NaN;
+}
+const WW_LOOK_SMOOTH = constNum('WW_LOOK_SMOOTH');
+const WW_MOVE_SMOOTH = constNum('WW_MOVE_SMOOTH');
+const WW_WALK_ACCEL = constNum('WW_WALK_ACCEL');
+const WW_WALK_DECEL = constNum('WW_WALK_DECEL');
+const WW_FLY_ACCEL = constNum('WW_FLY_ACCEL');
+const WW_FLY_DECEL = constNum('WW_FLY_DECEL');
 
 let failed = 0;
 function check(name, cond, detail) {
@@ -31,6 +42,7 @@ const build = readFileSync(new URL('./build.mjs', import.meta.url), 'utf8');
 
 check('app uses the shared wish', app.includes('wwWish(') && app.includes('wwTouchSample(') && app.includes('wwDive(') && app.includes('wwApproach('));
 check('app eases look and view eye', app.includes('wwApproachAng(') && app.includes('WW_LOOK_SMOOTH') && app.includes('WW_MOVE_SMOOTH') && app.includes('snapCamFeel('));
+check('app uses adaptive look + dual vel', app.includes('wwLookRate(') && app.includes('wwApproachToward(') && app.includes('WW_WALK_ACCEL') && app.includes('WW_FLY_DECEL'));
 check('a touch no longer walks by itself', !app.includes('touchN >= 1') && !app.includes('touchN >= 2'));
 check('phone look is not the old 1.4 pixel scale', !app.includes('touchLY) * 1.4'));
 check('stylesheet has a 44px target', css.includes('min-height: 44px') && css.includes('touch-action: manipulation'));
@@ -123,19 +135,30 @@ function framesTo(rate) {
   }
   return { n, ms: n * 1000 / 60, closed: 1000 / rate, v };
 }
-const land = framesTo(11), swim = framesTo(6), fly = framesTo(9);
+const land = framesTo(WW_WALK_ACCEL), swim = framesTo(5), fly = framesTo(WW_FLY_ACCEL);
 check('land reaches 63% on the closed-form frame', Math.abs(land.ms - land.closed) <= 1000 / 60 + 1e-6, JSON.stringify(land));
 check('swim reaches 63% on the closed-form frame', Math.abs(swim.ms - swim.closed) <= 1000 / 60 + 1e-6, JSON.stringify(swim));
 check('fly reaches 63% on the closed-form frame', Math.abs(fly.ms - fly.closed) <= 1000 / 60 + 1e-6, JSON.stringify(fly));
-check('the stick itself adds no lag', wwStick(0, -72).z === 1 && wwApproach(0, 1, 11, 0) === 0);
-check('a bad approach does not invent speed', wwApproach(NaN, 1, 11, 0.016) === 0 && wwApproach(0.2, 1, 0, 0.016) === 0.2);
-check('look and move smooth rates are set', /WW_LOOK_SMOOTH\s*=\s*18/.test(exploreSrc) && /WW_MOVE_SMOOTH\s*=\s*14/.test(exploreSrc));
+check('the stick itself adds no lag', wwStick(0, -72).z === 1 && wwApproach(0, 1, WW_WALK_ACCEL, 0) === 0);
+check('a bad approach does not invent speed', wwApproach(NaN, 1, WW_WALK_ACCEL, 0.016) === 0 && wwApproach(0.2, 1, 0, 0.016) === 0.2);
+check('look and move smooth rates are set', /WW_LOOK_SMOOTH\s*=\s*12/.test(exploreSrc) && /WW_MOVE_SMOOTH\s*=\s*10/.test(exploreSrc));
 check('yaw approach helper is exported', typeof wwApproachAng === 'function');
-const turn = wwApproachAng(0, Math.PI * 0.5, 18, 1 / 18);
+const turn = wwApproachAng(0, Math.PI * 0.5, WW_LOOK_SMOOTH, 1 / WW_LOOK_SMOOTH);
 check('yaw approach reaches ~63% in 1/rate s', Math.abs(turn - Math.PI * 0.5 * (1 - Math.exp(-1))) < 1e-12);
 // From +3 toward -3 the short arc is +0.28 rad, not −6.
-const wrap = wwApproachAng(3, -3, 18, 1 / 60);
+const wrap = wwApproachAng(3, -3, WW_LOOK_SMOOTH, 1 / 60);
 check('yaw approach takes the short turn', wrap > 3 && wrap < 3.3);
+check('look rate helpers export', typeof wwLookRate === 'function' && typeof wwApproachToward === 'function');
+const softLook = wwLookRate(0, 0.05, WW_LOOK_SMOOTH);
+const hardLook = wwLookRate(0, 0.55, WW_LOOK_SMOOTH);
+check('micro-aim look stays near base', softLook >= WW_LOOK_SMOOTH && softLook < WW_LOOK_SMOOTH * 1.05);
+check('hard flick look boosts catch-up', hardLook > softLook * 1.4 && hardLook <= WW_LOOK_SMOOTH * (1 + 0.85) + 1e-9);
+const coast = wwApproachToward(4, 0, WW_WALK_ACCEL, WW_WALK_DECEL, 1 / 60);
+const push = wwApproachToward(0, 4, WW_WALK_ACCEL, WW_WALK_DECEL, 1 / 60);
+const coastFast = wwApproach(4, 0, WW_WALK_ACCEL, 1 / 60);
+check('coast uses softer decel than accel', Math.abs(4 - coast) < Math.abs(4 - coastFast) - 1e-9);
+check('push uses accel toward wish', Math.abs(push - wwApproach(0, 4, WW_WALK_ACCEL, 1 / 60)) < 1e-12);
+check('smooth constants stay positive', WW_LOOK_SMOOTH > 0 && WW_MOVE_SMOOTH > 0 && WW_WALK_DECEL < WW_WALK_ACCEL && WW_FLY_DECEL < WW_FLY_ACCEL);
 
 // Dive rates, including the cap and the shallow relax.
 check('dive down 0.5s from rest', Math.abs(wwDive(0, 0.5, true, false) - 0.8) < 1e-12);

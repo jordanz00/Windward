@@ -267,7 +267,7 @@ fn atmosphere(rd: vec3<f32>, h0: f32) -> Air {
   if (lowEl > 0.001) {
     let away = 1.0 - pow(sat(mu), 4.0);
     let zen = smoothstep(0.04, 0.58, d.y) * away;
-    a.c = mix(a.c, a.c * vec3<f32>(0.88, 0.94, 1.08) + vec3<f32>(0.004, 0.008, 0.022), zen * lowEl * 0.48);
+    a.c = mix(a.c, a.c * vec3<f32>(0.88, 0.94, 1.08) + vec3<f32>(0.004, 0.008, 0.022), zen * lowEl * 0.58);
     let toSun = pow(sat(mu), 6.0) * exp(-d.y * 6.5);
     a.c += F.disc.rgb * sunT(h0, max(F.sunTrue.y, 0.0)) * toSun * lowEl * 0.16;
     let belt = smoothstep(0.18, 0.0, F.sunTrue.y) * smoothstep(-0.30, -0.06, F.sunTrue.y);
@@ -278,7 +278,7 @@ fn atmosphere(rd: vec3<f32>, h0: f32) -> Air {
       let arch = exp(-abs(d.y - edge - 0.04) * 18.0) * opp;
       let shade = smoothstep(edge + 0.09, edge - 0.015, d.y) * opp;
       a.c += vec3<f32>(0.14, 0.06, 0.038) * arch * belt;
-      a.c *= mix(vec3<f32>(1.0), vec3<f32>(0.72, 0.76, 0.90), shade * belt * 0.7);
+      a.c *= mix(vec3<f32>(1.0), vec3<f32>(0.72, 0.76, 0.90), shade * belt * 0.82);
     }
   }
   // Light that left the same solar disc, bounced off sea and beach, and came back.
@@ -1135,10 +1135,12 @@ fn nightSky(rd: vec3<f32>, cover: f32) -> vec3<f32> {
     let eq = astroRaDec(rd);
     let horizon = sat(rd.y * 5.0);
     let moonWash = sat(F.astroB.w * 14.0);
+    // TideGlass Phase E: keep catalog points below bloom knee so lone-tap
+    // ghost reject in bloomAdd is not fighting over-bright star cores.
     let field = milkyWay(eq) * (0.85 + 0.15 * (1.0 - moonWash))
-      + catalogStars(eq)
-      + faintStars(eq) * (1.0 - 0.55 * moonWash);
-    col += (field * 4.2 + field * field * 1.35) * night * horizon * cover;
+      + catalogStars(eq) * 0.88
+      + faintStars(eq) * (1.0 - 0.55 * moonWash) * 0.92;
+    col += (field * 3.85 + field * field * 1.15) * night * horizon * cover;
   }
   // The iris opens for the dark ground. Divide it back out so the disc keeps its shape
   // instead of the whole face clipping to white. Same trick as the insects.
@@ -1176,8 +1178,9 @@ fn skyColor(rd: vec3<f32>) -> vec3<f32> { return skyLook(rd, 1.0); }
 // at the beach is not painted with the horizon strip.
 fn hazeColor(dir: vec3<f32>) -> vec3<f32> {
   let d = normalize(dir + vec3<f32>(1e-5, 0.0, 0.0));
-  let graze = smoothstep(0.28, 0.02, abs(d.y));
-  let y = mix(clamp(d.y, -0.08, 0.28), -0.02, 0.28 + 0.55 * graze);
+  // Tighter graze — island silhouettes keep their own sky color (cine clarity).
+  let graze = smoothstep(0.20, 0.02, abs(d.y));
+  let y = mix(clamp(d.y, -0.08, 0.28), -0.02, 0.22 + 0.40 * graze);
   return skyLook(normalize(vec3<f32>(d.x, y, d.z)), 0.0);
 }
 

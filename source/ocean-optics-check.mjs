@@ -45,7 +45,7 @@ function transAt(metres, bedK) {
 }
 
 assert(shaderSrc.includes('fn present(linear: vec3<f32>, frag: vec2<f32>) -> vec3<f32>'), 'present() is the production display grade');
-assert(shaderSrc.includes('hdr += hdr * sat((hi - 1.15) * 0.55) * 0.18'), 'present() shoulder is unchanged');
+assert(shaderSrc.includes('hdr += hdr * sat((hi - 1.28) * 0.55) * 0.13'), 'present() cine shoulder knee');
 assert(shaderSrc.includes('var linear = airOver(lit, in.clip.xy) + bloomAdd(px, sceneCol);'), 'blit still adds AA and bloom before present()');
 assert(shaderSrc.includes('fn reflectStack('), 'shared reflectStack resolves sky → planar → SSR');
 assert(shaderSrc.includes('reflectStack(in.world, Rdir, rough, foam)'), 'FFT sheet uses reflectStack (one model with SSFR)');
@@ -79,7 +79,7 @@ assert(shaderSrc.includes('return 0.02 + 0.98 * pow(1.0 - n, p) / (1.0 + 22.7 * 
   assert(shoreSrc.includes('fft.y * 0.24'), 'P0-C still preserves FLIP FFT height couple');
   ok('P0-C water optics coherence contract');
 }
-assert(shaderSrc.includes('smoothstep(0.15, 0.62, jacFold)'), 'open-sea foam ramp meets the crest fold');
+assert(shaderSrc.includes('smoothstep(0.12, 0.58, jacFold)'), 'open-sea foam ramp meets the crest fold');
 assert(shaderSrc.includes('if (sDist >= 26.0 || sDist <= -1.4)'), 'open sea beyond 26 m stays outside the shore wave');
 assert(shaderSrc.includes('let mCn = mix(1.38, 2.62, shoal)'), 'mesh shore uses the shared cnoidal peak');
 assert(shoreSrc.includes('let mCn = mix(1.38, 2.62, shoal)'), 'FLIP shore uses the shared cnoidal peak');

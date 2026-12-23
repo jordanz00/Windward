@@ -1,8 +1,8 @@
 // Real 3D GPU FLIP/PIC Shoreline Fluid Solver + Continuous Multi-Pass SSFR Surface
 // + Fine Sea-Mist Spray + Shoreline Anchor Remap (all beaches / coves).
-// Restores the #114-era (185f114) crashing SSFR feel with denser/finer particles than #114,
-// a longer active volume than the #116 48×24 postage stamp, and Tier-B whole-island surf
-// handoff into 3-cascade spectral open-sea ocean.
+// Crashing SSFR sheet from denser, finer FLIP particles (screen-space fuse, not
+// visible spheres), plus Ihmsen-style spray/mist on lip, plunge, and sand impact.
+// Long alongshore volume; Tier-B whole-island surf hands off to 3-cascade FFT.
 
 const SHORE_NX = 128;
 const SHORE_NZ = 64;
@@ -14,20 +14,23 @@ const FLUID_Y0 = -0.95;
 // Vertical headroom for plunging lips (~2.6 m lid). Old 1.90 m clipped breaker arcs.
 const FLUID_Y1 = 2.60;
 const FLUID_LY = FLUID_Y1 - FLUID_Y0;
-const FLUID_MAX_P = 196608;
-const FLUID_MAX_SPRAY = 6144;
+const FLUID_MAX_P = 262144;
+const FLUID_MAX_SPRAY = 8192;
 const FLUID_MAX_GX = 120;
 const FLUID_MAX_GY = 30;
 const FLUID_MAX_GZ = 56;
 const FLUID_MAX_CELLS = FLUID_MAX_GX * FLUID_MAX_GY * FLUID_MAX_GZ;
 
-// Showcase kernels: denser than #114 counts, but pRad in the restore band (~0.08–0.11)
-// so SSFR thickness accumulates into an obvious crashing sheet (0.05 was glass-bead thin).
+// Fine overlapping kernels + denser counts. A tight local depth fuse hides
+// sphere curvature; a wide SSFR blur sheet and polish pass smear the frame.
+// pRad stays large enough that neighboring kernels still overlap after the
+// density raise; 0.05-class radii read as isolated glass beads.
+// Isolated spray/mist is Ihmsen-style diffuse material: tiny ballistic droplets.
 const FLUID_PRESETS = {
-  off:  { name: 'off',  particles: 0,      spray: 0,    gx: 0,   gy: 0,  gz: 0,  iters: 0, ssfrScale: 0,    blurRad: 0, pRad: 0.090 },
-  low:  { name: 'low',  particles: 73728,  spray: 3072, gx: 88,  gy: 24, gz: 44, iters: 5, ssfrScale: 0.78, blurRad: 8, pRad: 0.110 },
-  med:  { name: 'med',  particles: 122880, spray: 4608, gx: 104, gy: 26, gz: 48, iters: 7, ssfrScale: 0.90, blurRad: 9, pRad: 0.095 },
-  high: { name: 'high', particles: 196608, spray: 6144, gx: 120, gy: 30, gz: 56, iters: 9, ssfrScale: 0.98, blurRad: 10, pRad: 0.085 }
+  off:  { name: 'off',  particles: 0,      spray: 0,    gx: 0,   gy: 0,  gz: 0,  iters: 0, ssfrScale: 0,    blurRad: 0, pRad: 0.072 },
+  low:  { name: 'low',  particles: 110592, spray: 4096, gx: 88,  gy: 24, gz: 44, iters: 5, ssfrScale: 0.78, blurRad: 2, pRad: 0.090 },
+  med:  { name: 'med',  particles: 163840, spray: 6144, gx: 104, gy: 26, gz: 48, iters: 7, ssfrScale: 0.90, blurRad: 2, pRad: 0.082 },
+  high: { name: 'high', particles: 262144, spray: 8192, gx: 120, gy: 30, gz: 56, iters: 9, ssfrScale: 0.98, blurRad: 3, pRad: 0.074 }
 };
 
 function fluidSimWgsl() {
@@ -738,13 +741,13 @@ fn g2pAdvect(@builtin(global_invocation_id) id: vec3<u32>) {
   let lipVar = fHash(i * 13u + 7u);
   if (!ballistic && brk * skin > 0.14 && ow0.w > 0.16 && vel.y < 1.85) {
     // Forward-arching plunging lip: vertical lift + onshore pitch from local wave orbital / depth.
-    let arcK = clamp(brk * skin * ow0.w * 2.2, 0.25, 1.0);
+    let arcK = clamp(brk * skin * ow0.w * 2.45, 0.28, 1.0);
     let Dloc = max(-bi0.x, 0.35);
     let cWave = sqrt(9.81 * Dloc);
-    let pitch = max(-(2.9 + 1.45 * lipVar) * (0.72 + 0.28 * arcK), ow0.z * 1.15 - cWave * (0.55 + 0.45 * ow0.w));
-    vel.y = mix(vel.y, (2.15 + 1.55 * lipVar) * arcK + 0.55, 0.68);
+    let pitch = max(-(3.15 + 1.55 * lipVar) * (0.74 + 0.26 * arcK), ow0.z * 1.18 - cWave * (0.58 + 0.42 * ow0.w));
+    vel.y = mix(vel.y, (2.35 + 1.65 * lipVar) * arcK + 0.62, 0.72);
     vel.z = min(vel.z, pitch);
-    vel.x += (fHash(i * 17u + 3u) - 0.5) * 0.95 * arcK;
+    vel.x += (fHash(i * 17u + 3u) - 0.5) * 1.05 * arcK;
   }
   if (p.y > U.y0 + U.ly - 0.18) { vel.y = min(vel.y, 0.0); }
   vel = clamp(vel, vec3<f32>(-8.5, -6.8, -9.2), vec3<f32>(8.5, 5.8, 8.5));
@@ -793,6 +796,11 @@ fn g2pAdvect(@builtin(global_invocation_id) id: vec3<u32>) {
       // Deflect downward plunge energy into onshore bore surge & lateral fan
       vel.z -= imp * 0.95 * (1.0 - onSand * 0.4);
       vel.x += (lipVar - 0.5) * imp * 1.1;
+      // Sand impact throws a short splash crown (trapped-air / Weber-style).
+      if (onSand > 0.35 && imp > 0.18) {
+        vel.y = max(vel.y, 0.55 + imp * 1.55);
+        vel.z -= imp * 0.55;
+      }
     }
     if (vn < 0.0) { vel -= bn * vn; }
     let receding = smoothstep(-0.15, 0.35, vel.z);
@@ -872,32 +880,35 @@ fn stepSprays(@builtin(global_invocation_id) id: vec3<u32>) {
   }
 
   if (pl.w <= 0.0 && U.pCount > 0u) {
-    // Probe up to 3 candidate FLIP particles so crashes reliably burst with ballistic spray & mist
-    for (var probe = 0u; probe < 3u; probe++) {
+    // Probe FLIP particles so lip, plunge, bore, and sand impact burst as spray/mist.
+    for (var probe = 0u; probe < 4u; probe++) {
       let pIdx = (i * 11u + U.stepSeed * 97u + probe * 3571u) % U.pCount;
       let pf = parts[pIdx].posFoam;
       let vf = parts[pIdx].velFlag;
       if (vf.w < 0.15) { continue; }
       let sp = length(vf.xyz);
       let bi = bedInfo(pf.x, pf.z);
-      let lip = pf.w > 0.30 && pf.y > bi.x + 0.08 && sp > 1.05 && vf.z < -0.4 && bi.y > -1.0 && bi.y < 12.0;
-      let plungeImp = (vf.y < -0.75 || pf.w > 0.48) && sp > 1.35 && bi.y > -1.8 && bi.y < 13.0;
-      let boreCrash = pf.w > 0.42 && pf.y > bi.x + 0.04 && sp > 1.65 && bi.y > -2.4 && bi.y < 8.0;
-      if ((lip || plungeImp || boreCrash) && pf.y < 1.65) {
+      let lip = pf.w > 0.28 && pf.y > bi.x + 0.08 && sp > 1.00 && vf.z < -0.35 && bi.y > -1.0 && bi.y < 12.0;
+      let plungeImp = (vf.y < -0.70 || pf.w > 0.44) && sp > 1.25 && bi.y > -1.8 && bi.y < 13.0;
+      let boreCrash = pf.w > 0.38 && pf.y > bi.x + 0.04 && sp > 1.50 && bi.y > -2.4 && bi.y < 8.0;
+      let sandHit = bi.x > -0.10 && pf.y < bi.x + 0.18 && sp > 1.15 && (vf.y < -0.35 || pf.w > 0.30);
+      // Torn ligaments: low cohesion + kinetic energy (Ihmsen trapped-air / spray class).
+      let torn = vf.w < 0.40 && sp > 1.30 && pf.y > bi.x + 0.10 && pf.w > 0.16;
+      if ((lip || plungeImp || boreCrash || sandHit || torn) && pf.y < 1.85) {
         let r0 = fHash(i * 5u + U.stepSeed * 19u + probe * 7u + 11u);
         let r1 = fHash(i * 5u + U.stepSeed * 37u + probe * 13u + 53u);
         let r2 = fHash(i * 5u + U.stepSeed * 61u + probe * 23u + 97u);
         let wxz = toWorldXZ(pf.x, pf.z);
-        let isMist = r2 > 0.56;
-        let fanX = (r0 - 0.5) * select(2.6, 1.8, isMist);
-        let fanZ = select(vf.z * 0.78 - 0.65 - r1 * 1.45, vf.z * 0.45 - 0.35 - r1 * 0.75, isMist);
+        let isMist = r2 > 0.52;
+        let fanX = (r0 - 0.5) * select(2.8, 1.9, isMist);
+        let fanZ = select(vf.z * 0.78 - 0.70 - r1 * 1.55, vf.z * 0.45 - 0.38 - r1 * 0.80, isMist);
         let wVelXZ = U.along * (vf.x * 0.85 + fanX) + U.sea * fanZ;
         let wy = max(pf.y + 0.05, bi.x + 0.08);
-        let impLift = max(-vf.y, 0.0) * 0.65 + smoothstep(1.2, 3.8, sp) * 1.1;
-        let wvy = select(1.45 + r1 * 2.15 + impLift, 0.75 + r1 * 1.25 + impLift * 0.45, isMist);
-        let life = select(0.32 + r1 * 0.46, 0.55 + r1 * 0.65, isMist);
-        // Positive size = crisp ballistic splash droplet/jet; negative size = soft sunlit sea-mist plume.
-        let sz = select(0.018 + r0 * 0.026, -(0.055 + r0 * 0.075), isMist);
+        let impLift = max(-vf.y, 0.0) * 0.72 + smoothstep(1.2, 3.8, sp) * 1.2;
+        let wvy = select(1.55 + r1 * 2.25 + impLift, 0.80 + r1 * 1.30 + impLift * 0.48, isMist);
+        let life = select(0.34 + r1 * 0.48, 0.58 + r1 * 0.68, isMist);
+        // Positive size = tiny ballistic splash droplet; negative size = soft sea-mist plume.
+        let sz = select(0.009 + r0 * 0.012, -(0.038 + r0 * 0.048), isMist);
         pl = vec4<f32>(wxz.x, wy, wxz.y, life);
         vs = vec4<f32>(wVelXZ.x, wvy, wVelXZ.y, sz);
         break;
@@ -1072,13 +1083,12 @@ struct SplatV {
     o.radV = 0.0;
     return o;
   }
-  // Oblate kernels fuse into a liquid sheet; keep them wide enough that SSFR thickness
-  // accumulates into an obvious crash body (over-fine kernels read as empty water).
-  let baseR = min(S.pRad * mix(0.86, 1.08, coh) * (1.0 + clamp(dist * 0.0038, 0.0, 0.32)), dist * 0.026);
+  // Overlapping oblate kernels. Density carries thickness; blur removes sphere curvature.
+  let baseR = min(S.pRad * mix(0.88, 1.06, coh) * (1.0 + clamp(dist * 0.0032, 0.0, 0.28)), dist * 0.022);
   // Phase A: flatter kernels on the wash tip so SSFR reads as a sheet into wet sand.
   let thinSwash = smoothstep(0.24, 0.02, abs(pf.y));
-  let radH = baseR * 1.62;
-  let radV = baseR * mix(0.72, 0.36, thinSwash);
+  let radH = baseR * 1.60;
+  let radV = baseR * mix(0.60, 0.30, thinSwash);
   let wp = worldC + F.right * (c.x * radH) + F.upv * (c.y * radV);
   o.clip = F.viewProj * vec4<f32>(wp, 1.0);
   o.worldC = worldC;
@@ -1104,7 +1114,7 @@ struct SplatOut {
   let radH = in.info.x;
   let radV = in.radV;
   // Near-flat surface offset: round depth bumps read as individual water spheres.
-  let wSurf = in.worldC + F.right * (in.uv.x * radH) + F.upv * (in.uv.y * radV) - F.fwd * (nz * radV * 0.08);
+  let wSurf = in.worldC + F.right * (in.uv.x * radH) + F.upv * (in.uv.y * radV) - F.fwd * (nz * radV * 0.035);
   let cp = F.viewProj * vec4<f32>(wSurf, 1.0);
   if (cp.w <= 0.05) { discard; }
   let zNdc = cp.z / cp.w;
@@ -1151,10 +1161,10 @@ struct SplatOut {
     o.radV = 0.0;
     return o;
   }
-  let baseR = min(S.pRad * 1.22 * mix(0.86, 1.08, coh) * (1.0 + clamp(dist * 0.0038, 0.0, 0.32)), dist * 0.028);
+  let baseR = min(S.pRad * 1.20 * mix(0.88, 1.06, coh) * (1.0 + clamp(dist * 0.0032, 0.0, 0.28)), dist * 0.024);
   let thinSwash = smoothstep(0.24, 0.02, abs(pf.y));
-  let radH = baseR * 1.66;
-  let radV = baseR * mix(0.74, 0.38, thinSwash);
+  let radH = baseR * 1.64;
+  let radV = baseR * mix(0.62, 0.32, thinSwash);
   let wp = worldC + F.right * (c.x * radH) + F.upv * (c.y * radV);
   o.clip = F.viewProj * vec4<f32>(wp, 1.0);
   o.worldC = worldC;
@@ -1233,8 +1243,8 @@ struct SprayV {
     axA = F.right * dirS.x + F.upv * dirS.y;
     axB = -F.right * dirS.y + F.upv * dirS.x;
   }
-  let capRad = select(d * 0.0085, d * 0.018, isMist);
-  let rad = min(rawSz * (1.0 + age * select(0.35, 1.35, isMist)), capRad);
+  let capRad = select(d * 0.0042, d * 0.011, isMist);
+  let rad = min(rawSz * (1.0 + age * select(0.28, 1.15, isMist)), capRad);
   let stretch = select(clamp(1.0 + vLenS * 0.38, 1.0, 2.9), 1.15, isMist);
   let wp = pl.xyz + axA * (c.x * rad * stretch) + axB * (c.y * rad * select(0.75, 0.85, isMist));
   o.clip = F.viewProj * vec4<f32>(wp, 1.0);
@@ -1262,11 +1272,11 @@ struct SprayV {
   let sunLit = F.sunCol * (0.48 + mie * mix(0.65, 1.05, in.foam)) * sunVis;
   let tint = mix(vec3<f32>(0.88, 0.95, 0.96), vec3<f32>(0.96, 0.98, 0.99), in.foam);
   let hdr = (skyFill + sunLit * 0.72) * tint * F.exposure;
-  // Filmic shoulder + sRGB encode matching tonemap()
+  // Filmic shoulder + sRGB encode matching tonemap() cine grade
   let a = hdr * (2.51 * hdr + 0.03);
   let b = hdr * (2.43 * hdr + 0.59) + 0.14;
   let s = a / b;
-  let mapped = clamp(s / (1.0 + max(s - 0.94, vec3<f32>(0.0)) * 0.55), vec3<f32>(0.0), vec3<f32>(1.0));
+  let mapped = clamp(s / (1.0 + max(s - 0.91, vec3<f32>(0.0)) * 0.70), vec3<f32>(0.0), vec3<f32>(1.0));
   let col = pow(mapped, vec3<f32>(0.4545));
   return vec4<f32>(col, clamp(core * in.alpha, 0.0, 0.88));
 }
@@ -1365,9 +1375,8 @@ struct BlurU {
 @group(0) @binding(5) var dstA: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(6) var dstT: texture_storage_2d<rgba16float, write>;
 
-// Narrow-range bilateral depth + attribute + thickness blur:
-// Distance-adaptive stride in Pass 1 completely removes close-up spherical curvature
-// while preserving crisp curling wave silhouettes against background water.
+// Tight bilateral depth fuse only. Empty silhouette pixels stay empty so
+// thickness cannot bleed a hazy halo around the crashing sheet.
 @compute @workgroup_size(8, 8)
 fn blurAxis(@builtin(global_invocation_id) id: vec3<u32>) {
   let x = i32(id.x);
@@ -1384,13 +1393,13 @@ fn blurAxis(@builtin(global_invocation_id) id: vec3<u32>) {
     return;
   }
   let rad = B.rad;
-  let stepPx = select(1, B.stride, B.stride > 1 && z0 < 16.0);
-  // Slightly wider spatial kernel fuses dense fine particles into one liquid surface.
-  let sigS = max(f32(rad) * 0.66, 1.55);
+  let stepPx = max(B.stride, 1);
+  // Narrow spatial kernel: fuse neighboring particle depth, keep wave edges sharp.
+  let sigS = max(f32(rad) * 0.52, 0.85);
   let inv2S2 = 0.5 / (sigS * sigS);
-  let sigZ = clamp(0.20 + z0 * 0.018, 0.20, 0.58);
+  let sigZ = clamp(0.12 + z0 * 0.012, 0.12, 0.36);
   let inv2Z2 = 0.5 / (sigZ * sigZ);
-  let maxJump = sigZ * 2.6;
+  let maxJump = sigZ * 2.2;
 
   var sumZ = z0;
   var sumA = a0;
@@ -1404,10 +1413,6 @@ fn blurAxis(@builtin(global_invocation_id) id: vec3<u32>) {
     let np = clamp(ip + vec2<i32>(B.dirX * off, B.dirY * off), vec2<i32>(0), vec2<i32>(B.w - 1, B.h - 1));
     let fk = f32(k);
     let wS = exp(-fk * fk * inv2S2);
-    // Blur thickness across the full neighborhood (including empty silhouette pixels) so thin
-    // swash edges taper smoothly to zero with no circular particle scallops or stray dots.
-    sumT += textureLoad(srcT, np, 0) * wS;
-    sumWT += wS;
     let zn = textureLoad(srcZ, np, 0).x;
     if (zn <= 0.001) { continue; }
     let dz = zn - z0;
@@ -1415,7 +1420,9 @@ fn blurAxis(@builtin(global_invocation_id) id: vec3<u32>) {
     let w = wS * exp(-dz * dz * inv2Z2);
     sumZ += zn * w;
     sumA += textureLoad(srcA, np, 0) * w;
+    sumT += textureLoad(srcT, np, 0) * w;
     sumW += w;
+    sumWT += w;
   }
   let invW = 1.0 / sumW;
   let invWT = 1.0 / sumWT;
@@ -1823,10 +1830,10 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
   let holdFarInland = false;
   let simLive = true;
   let blurCacheKey = '';
-  // Dyn pace from the frame loop: cut SSFR fill/blur before particle density (showcase M1).
-  // Stronger under-floor scales keep the FLIP count; look stays via fuse blur + same splat.
+  // Dyn pace from the frame loop: cut SSFR fill before particle density (showcase M1).
+  // Polish blur stays off — it smeared the shoreline into haze.
   let effPace = 0;
-  let skipPolishBlur = false;
+  let skipPolishBlur = true;
 
   function ssfrScaleEff() {
     const base = preset.ssfrScale > 0 ? preset.ssfrScale : 0.5;
@@ -1840,11 +1847,10 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     const p = Math.max(0, Math.min(3, pace | 0));
     if (p === effPace) return false;
     effPace = p;
-    // Polish is the odd/even fix-up; fuse (pass 1) still owns the sheet.
+    // Polish stays off at every pace. A second SSFR blur pass hazes the frame.
     // Do NOT reallocate SSFR here: destroying textures while a prior submit still
     // references them blacks the swapchain (~2–4 s in when dyn pace first moves).
-    // Resolution follows view resize() only; pace sheds blur/sim work instead.
-    skipPolishBlur = effPace >= 1;
+    skipPolishBlur = true;
     return true;
   }
 
@@ -1903,7 +1909,7 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     fuF[28] = oldSeaX; fuF[29] = oldSeaZ; fuF[30] = 0; fuF[31] = 0;
     device.queue.writeBuffer(fluidUBuf, 0, fuBuf);
 
-    // SSFR splat + stride-2 fuse blur + compact r=3 stride-1 polish (eliminates odd/even stride checkerboard).
+    // SSFR splat + tight stride-1 local fuse. No polish pass.
     const isPosDbg = debugMode === 2;
     suF[0] = originX; suF[1] = originZ; suF[2] = lu; suF[3] = lv;
     suF[4] = alongX; suF[5] = alongZ; suF[6] = seaX; suF[7] = seaZ;
@@ -1911,14 +1917,13 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     device.queue.writeBuffer(splatUBuf, 0, suF);
 
     // Blur radii only change with quality / debug / resize / pace — skip four writes per FLIP frame.
-    const r1 = isPosDbg ? 0 : (effPace >= 3 ? Math.min(preset.blurRad, 6)
-      : effPace >= 1 ? Math.min(preset.blurRad, 7) : preset.blurRad);
-    const r2 = isPosDbg || skipPolishBlur ? 0 : 3;
+    const r1 = isPosDbg ? 0 : preset.blurRad;
+    const r2 = 0;
     const blurKey = `${ssfrW}x${ssfrH}:${r1}:${r2}:${isPosDbg | 0}:${effPace}`;
     if (blurKey !== blurCacheKey) {
       blurCacheKey = blurKey;
-      bH1[0] = 1; bH1[1] = 0; bH1[2] = r1; bH1[3] = ssfrW; bH1[4] = ssfrH; bH1[5] = 2;
-      bV1[0] = 0; bV1[1] = 1; bV1[2] = r1; bV1[3] = ssfrW; bV1[4] = ssfrH; bV1[5] = 2;
+      bH1[0] = 1; bH1[1] = 0; bH1[2] = r1; bH1[3] = ssfrW; bH1[4] = ssfrH; bH1[5] = 1;
+      bV1[0] = 0; bV1[1] = 1; bV1[2] = r1; bV1[3] = ssfrW; bV1[4] = ssfrH; bV1[5] = 1;
       bH2[0] = 1; bH2[1] = 0; bH2[2] = r2; bH2[3] = ssfrW; bH2[4] = ssfrH; bH2[5] = 1;
       bV2[0] = 0; bV2[1] = 1; bV2[2] = r2; bV2[3] = ssfrW; bV2[4] = ssfrH; bV2[5] = 1;
       device.queue.writeBuffer(blurUBufH1, 0, bH1);
@@ -2001,7 +2006,9 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     // Keep the quality ceiling; shave jacobi pairs when settled / under dyn pace
     // (pressure already near-converged — look stays the same, Metal saves dispatches).
     let pairs = Math.max(2, Math.floor(preset.iters / 2));
+    // M1 ≥30: shave jacobi earlier/harder under pace; never below 2 pairs (fidelity floor).
     if (warmSubsteps === 0 && (subDt < 0.014 || effPace >= 1)) pairs = Math.max(2, pairs - 1);
+    if (warmSubsteps === 0 && effPace >= 1) pairs = Math.max(2, pairs - 1);
     if (warmSubsteps === 0 && effPace >= 2) pairs = Math.max(2, pairs - 1);
     if (warmSubsteps === 0 && effPace >= 3) pairs = Math.max(2, pairs - 1);
 
@@ -2049,7 +2056,7 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
 
   function encodeSSFR(enc, geoBG) {
     // Deep inland: skip splat+blur (FLIP encode already paused). Avoids clearing
-    // and blurring an empty 196k sheet every frame on M1-class GPUs.
+    // and blurring an empty 262k sheet every frame on M1-class GPUs.
     if (!simLive || !ssfrBG || !ssfrZViewA) return;
     const sp = enc.beginRenderPass({
       colorAttachments: [
@@ -2092,13 +2099,9 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
       const bp = enc.beginComputePass();
       bp.setPipeline(blurPipe);
       const bx = Math.ceil(ssfrW / 8), by = Math.ceil(ssfrH / 8);
-      // Pass 1 fuses the sheet. Pass 2 polish is skipped under dyn pace ≥2 (same particles).
+      // One tight local fuse. Polish pass stays off so the frame is not smeared.
       bp.setBindGroup(0, blurBGH1); bp.dispatchWorkgroups(bx, by);
       bp.setBindGroup(0, blurBGV1); bp.dispatchWorkgroups(bx, by);
-      if (!skipPolishBlur) {
-        bp.setBindGroup(0, blurBGH2); bp.dispatchWorkgroups(bx, by);
-        bp.setBindGroup(0, blurBGV2); bp.dispatchWorkgroups(bx, by);
-      }
       bp.end();
     }
   }

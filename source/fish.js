@@ -22,7 +22,8 @@ const FISH_SPECIES = [
   { name: 'reef chromis', len: [0.07, 0.1], sb: 0.72, top: [0.15, 0.42, 0.8], bot: [0.15, 0.45, 0.85], wid: [0.06, 0.38, 0.7], ped: 0.036,
     tail: [0.6, 0.4, 0], dorsal: [0.24, 0.7, 0.085, 3], anal: [0.47, 0.7, 0.075, 0], pect: [0.27, -0.03, 0.17, 0.5], eye: [0.085, 0.035, 0.026, 0.1],
     fin: [[0.16, 0.36, 0.36], [0.08, 0.17, 0.19]],
-    role: 0, cruise: 0.2, burst: 1.0, turn: 6, sep: 0.085, clear: 0.1, top_: 0.3, shy: 1.5, wander: 0.5, idle: 0.3, coh: 1.2, ali: 0.5, wag: 1, scull: 1, prey: 1 },
+    // Phase B: denser reef-school cohesion (CPU; no GPU boids).
+    role: 0, cruise: 0.2, burst: 1.0, turn: 6, sep: 0.085, clear: 0.1, top_: 0.3, shy: 1.5, wander: 0.5, idle: 0.3, coh: 1.45, ali: 0.85, wag: 1, scull: 1, prey: 1 },
   { name: 'ember anemonefish', len: [0.07, 0.1], sb: 0.78, top: [0.16, 0.42, 0.65], bot: [0.16, 0.45, 0.7], wid: [0.075, 0.36, 0.6], ped: 0.05,
     tail: [0.0, 0.27, 0.5], dorsal: [0.22, 0.76, 0.08, 3], anal: [0.5, 0.76, 0.085, 0], pect: [0.28, -0.04, 0.2, 0.75], eye: [0.09, 0.04, 0.025, 0.1],
     fin: [[0.62, 0.20, 0.04], [0.10, 0.03, 0.02]],
@@ -50,12 +51,14 @@ const FISH_SPECIES = [
   { name: 'gold-line fusilier', len: [0.17, 0.24], sb: 0.76, top: [0.1, 0.42, 0.9], bot: [0.095, 0.45, 0.95], wid: [0.055, 0.38, 0.8], ped: 0.022,
     tail: [0.74, 0.3, 0], dorsal: [0.3, 0.74, 0.036, 0], anal: [0.54, 0.74, 0.03, 0], pect: [0.25, -0.02, 0.15, 0.35], eye: [0.07, 0.03, 0.023, 0.05],
     fin: [[0.30, 0.42, 0.50], [0.12, 0.17, 0.22]],
-    role: 5, cruise: 0.45, burst: 1.8, turn: 3.2, sep: 0.16, clear: 0.4, top_: 0.5, shy: 2.2, wander: 0.2, idle: 0.9, coh: 1, ali: 0.9, wag: 0.9, scull: 0.2, prey: 1 },
+    // Phase B bait-ball: tighter sep, stronger coh/ali, faster turns under alarm.
+    role: 5, cruise: 0.45, burst: 1.8, turn: 4.2, sep: 0.12, clear: 0.4, top_: 0.5, shy: 2.2, wander: 0.2, idle: 0.9, coh: 1.45, ali: 1.35, wag: 0.9, scull: 0.2, prey: 1, baitBall: 1 },
   // Large animals (approx body-of-revolution meshes) — affordable landmarks in the reef.
   { name: 'green turtle', len: [0.75, 0.95], sb: 0.88, top: [0.14, 0.38, 0.55], bot: [0.1, 0.4, 0.6], wid: [0.22, 0.4, 0.7], ped: 0.04,
     tail: [0.0, 0.12, 0.8], dorsal: [0.35, 0.7, 0.02, 3], anal: [0.55, 0.75, 0.015, 3], pect: [0.22, -0.02, 0.28, 0.9], eye: [0.08, 0.05, 0.028, 0.15],
     fin: [[0.28, 0.42, 0.22], [0.45, 0.52, 0.28]],
-    role: 2, cruise: 0.28, burst: 0.85, turn: 1.4, sep: 1.2, clear: 0.35, top_: 0.55, shy: 2.8, wander: 0.15, idle: 0.7, coh: 0.4, ali: 0.1, wag: 0.25, scull: 1.6, prey: 0, graze: 0.4 },
+    // Phase C: Ostional-class wet-sand crawl when the bed is intertidal.
+    role: 2, cruise: 0.28, burst: 0.85, turn: 1.4, sep: 1.2, clear: 0.35, top_: 0.55, shy: 2.8, wander: 0.15, idle: 0.7, coh: 0.4, ali: 0.1, wag: 0.25, scull: 1.6, prey: 0, graze: 0.4, shoreCrawl: 1 },
   { name: 'spotted eagle ray', len: [0.9, 1.2], sb: 0.82, top: [0.06, 0.35, 0.7], bot: [0.05, 0.38, 0.75], wid: [0.42, 0.32, 0.55], ped: 0.02,
     tail: [0.2, 0.08, 0.9], dorsal: [0.4, 0.7, 0.02, 3], anal: [0.5, 0.72, 0.015, 3], pect: [0.2, 0.0, 0.35, 1.1], eye: [0.1, 0.04, 0.022, 0.2],
     fin: [[0.32, 0.28, 0.22], [0.55, 0.48, 0.35]],
@@ -114,6 +117,49 @@ function registerDolphinSpecies() {
   return DOLPHIN_SP;
 }
 globalThis.__wwDolphinSp = function () { return registerDolphinSpecies(); };
+
+// TideGlass Phase C megafauna — catalog-tail after deep-sea + dolphin (stable skinIds).
+let MANTA_SP = -1, WHALE_SP = -1;
+const MANTA_SPEC = {
+  name: 'reef manta', skinId: 96, shapeOf: 9,
+  len: [1.85, 2.45], sb: 0.84, top: [0.05, 0.34, 0.72], bot: [0.045, 0.36, 0.78], wid: [0.58, 0.30, 0.55], ped: 0.018,
+  tail: [0.15, 0.06, 0.92], dorsal: [0.42, 0.68, 0.015, 3], anal: [0.52, 0.7, 0.01, 3], pect: [0.18, 0.0, 0.42, 1.15],
+  eye: [0.09, 0.035, 0.02, 0.18], fin: [[0.18, 0.16, 0.16], [0.42, 0.40, 0.38]],
+  role: 5, cruise: 0.62, burst: 1.35, turn: 1.35, sep: 2.4, clear: 0.55, top_: 0.65, shy: 4.0,
+  wander: 0.12, idle: 0.8, coh: 0.75, ali: 0.85, wag: 0.28, scull: 0.35, prey: 0
+};
+const WHALE_SPEC = {
+  name: 'humpback pass', skinId: 97,
+  len: [4.6, 5.8], sb: 0.8, top: [0.13, 0.38, 0.7], bot: [0.11, 0.4, 0.75], wid: [0.095, 0.36, 0.65], ped: 0.028,
+  tail: [0.48, 0.55, 0.22], dorsal: [0.42, 0.58, 0.08, 2], anal: [0.6, 0.72, 0.0, 0],
+  pect: [0.26, -0.03, 0.32, 0.55], eye: [0.1, 0.03, 0.02, 0.06],
+  fin: [[0.28, 0.30, 0.34], [0.14, 0.16, 0.18]],
+  // Surface pass + rare soft breach; mesh/motion only (no whale audio).
+  flukeH: 1, role: 6, cruise: 1.05, burst: 2.6, turn: 0.55, sep: 6.5, clear: 0.85,
+  top_: 0.55, shy: 8.0, wander: 0.04, idle: 0.75, coh: 0.9, ali: 1.0, wag: 0.95,
+  scull: 0.08, prey: 0, breach: 1
+};
+function registerTideglassMega() {
+  if (MANTA_SP >= 0) return { manta: MANTA_SP, whale: WHALE_SP };
+  for (let i = 0; i < FISH_SPECIES.length; i++) {
+    if (FISH_SPECIES[i].name === 'reef manta') MANTA_SP = i;
+    if (FISH_SPECIES[i].name === 'humpback pass') WHALE_SP = i;
+  }
+  if (MANTA_SP >= 0 && WHALE_SP >= 0) return { manta: MANTA_SP, whale: WHALE_SP };
+  if (!globalThis.__wwDeepSeaReady && typeof document !== 'undefined') {
+    const el = document.getElementById('ww-deferred-deep-sea');
+    if (el) {
+      try { (0, eval)(el.textContent); } catch (e) { /* leave ready false */ }
+    }
+  }
+  if (!globalThis.__wwDeepSeaReady) return { manta: -1, whale: -1 };
+  if (typeof registerExtraMarineSpecies === 'function') registerExtraMarineSpecies();
+  registerDolphinSpecies();
+  if (MANTA_SP < 0) { MANTA_SP = FISH_SPECIES.length; FISH_SPECIES.push(MANTA_SPEC); }
+  if (WHALE_SP < 0) { WHALE_SP = FISH_SPECIES.length; FISH_SPECIES.push(WHALE_SPEC); }
+  return { manta: MANTA_SP, whale: WHALE_SP };
+}
+globalThis.__wwTideglassMega = registerTideglassMega;
 
 function fishProfile(sp, s) {
   const u = Math.min(Math.max(s / sp.sb, 0), 1);
@@ -1089,6 +1135,19 @@ function FishLife(world, reef, q, stacks) {
     if (bedAt(home[0], home[2]) > -1.0) continue;
     school(8, 1, home, 2.2, tour(h, 40, 4, 1.0, 0.2), 14);
   }
+  // TideGlass Phase C: Ostional-class crawl on dark wet sand near the strand.
+  for (let i = 0; i < Math.round(1 + 0.6 * f); i++) {
+    let home = null;
+    for (let tries = 0; tries < 28 && !home; tries++) {
+      const x = 35 + rnd() * 95, z = -40 + rnd() * 110;
+      const b = bedAt(x, z);
+      if (b > -0.15 && b < 0.55) home = [x, Math.max(b + 0.04, 0.02), z];
+    }
+    if (!home) continue;
+    school(8, 1, home, 3.2, null, 0);
+    S[S.length - 1].crawl = true;
+    S[S.length - 1].top_ = 0.02;
+  }
   // Eagle rays cruise the mid shelf / wall face.
   for (let i = 0; i < Math.round(1 + 0.8 * f); i++) {
     const pts = [];
@@ -1162,6 +1221,35 @@ function FishLife(world, reef, q, stacks) {
     }
   }
   if (this.dolphinSp == null) this.dolphinSp = -1;
+  // TideGlass Phase C: reef manta beside eagle rays; one humpback surface pass.
+  {
+    const mega = registerTideglassMega();
+    this.mantaSp = mega.manta;
+    this.whaleSp = mega.whale;
+    if (mega.manta >= 0) {
+      for (let i = 0; i < Math.round(1 + 0.7 * f); i++) {
+        const pts = [];
+        for (let j = 0; j < 7; j++) {
+          const p = [170 + rnd() * 110, -2.0 - rnd() * 2.8, -100 + rnd() * 180];
+          if (bedAt(p[0], p[2]) > -2.2) continue;
+          p[1] = Math.max(p[1], bedAt(p[0], p[2]) + 1.2);
+          if (pts.length && !open(pts[pts.length - 1], p, 1.8)) continue;
+          pts.push(p);
+        }
+        if (pts.length > 2) school(mega.manta, 1 + ((rnd() * 1.6) | 0), pts[0], 4.2, pts, 0);
+      }
+    }
+    if (mega.whale >= 0) {
+      const pts = ring(380, 10, 8, -2.8);
+      const deep = pts.filter((p) => bedAt(p[0], p[2]) < -6.5);
+      if (deep.length > 3) {
+        school(mega.whale, 1, deep[0], 7.5, deep, 8);
+        S[S.length - 1].big = true;
+      }
+    }
+  }
+  if (this.mantaSp == null) this.mantaSp = -1;
+  if (this.whaleSp == null) this.whaleSp = -1;
   // The rocky side: chromis and a few grazers around the submerged stacks.
   for (let i = 0; i + 3 < stacks.length; i += 4) {
     const x = stacks[i], y = stacks[i + 1], z = stacks[i + 2], r = stacks[i + 3];
@@ -1195,7 +1283,8 @@ function FishLife(world, reef, q, stacks) {
       this.amp[i] = 0.05;
       this.timer[i] = rnd() * 4;
       // Rare, staggered first breach — most of the time they just cruise.
-      if (sp.breach) this.timer[i] = 18 + rnd() * 28;
+      // Humpback pass (skin 97): much longer quiet surface cruise between soft breaches.
+      if (sp.breach) this.timer[i] = sp.skinId === 97 ? 48 + rnd() * 60 : 18 + rnd() * 28;
       this.breach[i] = 0;
     }
   }
@@ -1297,6 +1386,12 @@ FishLife.prototype.update = function (dt, time, ex, ey, ez) {
       step = dt * scale;
     }
     s.wind = envSimWindAt(s.cx, s.cz);
+    // Phase B: traveling bait schools pulse a short alarm so the sheet whips without a predator.
+    if (sp.baitBall && s.n > 20 && Math.sin(time * 0.17 + s.id * 3.1) > 0.97) {
+      s.alarm = Math.max(s.alarm, 0.75);
+      s.face += 2.4 * step;
+    }
+    if (s.alarm > 0 && sp.baitBall) s.face += 1.8 * step * Math.min(1, s.alarm);
     // The heading the school shares, for its fish to line up with.
     let ax = 0, az = 0;
     for (let i = s.first; i < s.first + s.n; i++) { ax += this.vx[i]; az += this.vz[i]; }
@@ -1369,6 +1464,32 @@ FishLife.prototype.stepFish = function (i, s, sp, dt, time, level, ex, ey, ez) {
   const world = this.world, px = this.px, py = this.py, pz = this.pz;
   const L = this.len[i], sd = this.seed[i];
   let x = px[i], y = py[i], z = pz[i], ux = this.vx[i], uy = this.vy[i], uz = this.vz[i];
+  // Phase C Ostional crawl: flippers on dark wet sand when the school is marked crawl
+  // or the animal has wandered onto the intertidal band.
+  if (sp.shoreCrawl) {
+    const bedNow = fieldSample(world, x, z);
+    const onSand = (s.crawl || bedNow > -0.3) && bedNow < 0.75;
+    if (onSand) {
+      this.timer[i] -= dt;
+      const along = Math.atan2(s.hz - z, s.hx - x) + Math.PI * 0.5 + Math.sin(time * 0.2 + sd * 9) * 0.35;
+      if (this.timer[i] < 0 || Math.hypot(ux, uz) < 0.02) {
+        const v = sp.cruise * (0.35 + 0.25 * sd);
+        ux = Math.cos(along) * v; uz = Math.sin(along) * v; uy = 0;
+        this.timer[i] = 1.2 + sd * 2.4;
+      }
+      x += ux * dt; z += uz * dt;
+      const bed = fieldSample(world, x, z);
+      y = Math.max(bed + 0.05, 0.02);
+      ux *= Math.exp(-dt * 1.8); uz *= Math.exp(-dt * 1.8);
+      px[i] = x; py[i] = y; pz[i] = z; this.vx[i] = ux; this.vy[i] = 0; this.vz[i] = uz;
+      const nh = Math.hypot(ux, uz);
+      if (nh > 0.04) this.yaw[i] += wwWrapAngle(Math.atan2(uz, ux) - this.yaw[i]) * Math.min(1, dt * 4);
+      this.pitch[i] += (0.12 - this.pitch[i]) * Math.min(1, dt * 3);
+      this.phase[i] = (this.phase[i] + 6.2832 * 1.4 * dt) % 6283.2;
+      this.amp[i] = 0.04; this.fin[i] = 0.55; this.bend[i] *= Math.exp(-dt * 4);
+      return;
+    }
+  }
   const spd = Math.hypot(ux, uy, uz) + 1e-5;
   const hs = Math.hypot(ux, uz) + 1e-5, hx = ux / hs, hz = uz / hs;
   const a0 = sp.cruise * 3 + 0.3;
@@ -1407,6 +1528,14 @@ FishLife.prototype.stepFish = function (i, s, sp, dt, time, level, ex, ey, ez) {
     }
     const al = sp.ali * (alarmed ? 2.5 : 1) * 2;
     ax += (s.ax - ux) * al; az += (s.az - uz) * al;
+  }
+
+  // TideGlass Phase B bait-ball: spin tangentially around the school center under alarm.
+  if (alarmed && sp.baitBall) {
+    const ox = x - s.cx, oz = z - s.cz, ol = Math.hypot(ox, oz) + 1e-5;
+    const spin = a0 * 2.8;
+    ax += (-oz / ol) * spin; az += (ox / ol) * spin;
+    ay += Math.sin(time * 8 + sd * 20) * a0 * 0.35;
   }
 
   // Its own mind: a restless sideways urge that differs for every fish.
@@ -1979,6 +2108,20 @@ fn fishSkin(sp0: i32, u: f32, v: f32, seed: f32) -> vec4<f32> {
     c = mix(c, vec3<f32>(0.42, 0.46, 0.50), stripe * 0.55);
     c = mix(c, vec3<f32>(0.08), smoothstep(0.03, 0.012, length(vec2<f32>(u - 0.18, (v - 0.12) * 0.2))) * 0.35);
     silver = 0.42;
+  } else if (sp == 96) {
+    // Reef manta — near-black dorsum, pale ventral, soft chevron.
+    c = mix(vec3<f32>(0.12, 0.12, 0.14), vec3<f32>(0.04, 0.04, 0.05), back);
+    c = mix(c, vec3<f32>(0.86, 0.84, 0.80), belly);
+    let chev = smoothstep(0.1, 0.02, abs(v + 0.15 - abs(u - 0.35) * 0.4));
+    c = mix(c, vec3<f32>(0.55, 0.55, 0.58), chev * back * 0.45);
+    silver = 0.18;
+  } else if (sp == 97) {
+    // Humpback pass — dark charcoal with pale ventral blaze (silhouette, not documentary paint).
+    c = mix(vec3<f32>(0.55, 0.56, 0.58), vec3<f32>(0.14, 0.15, 0.17), back);
+    c = mix(c, vec3<f32>(0.78, 0.76, 0.72), belly);
+    let scar = n2(vec2<f32>(u * 8.0 + seed * 3.0, v * 5.0));
+    c = mix(c, c * 0.82, smoothstep(0.55, 0.8, scar) * back * 0.35);
+    silver = 0.28;
   } else {
     c = mix(vec3<f32>(0.32, 0.25, 0.19), vec3<f32>(0.13, 0.1, 0.08), back);
     c = mix(c, vec3<f32>(0.5, 0.44, 0.38), belly);
@@ -2036,12 +2179,12 @@ fn fishSkin(sp0: i32, u: f32, v: f32, seed: f32) -> vec4<f32> {
     // Rays with thin membrane between them. The membrane lets light and the water behind through.
     // Spinner pectorals are solid (mesh sway ≠ 1); never treat skin 95 fins as clear film —
     // leap roll in i2.w would otherwise sparkle them multicolored via screen-space discard.
-    let clear = in.uv.x > 1.5 && sp != 95;
+    let clear = in.uv.x > 1.5 && sp != 95 && sp != 97;
     let fu = in.uv.x - select(0.0, 2.0, clear);
     let ray = smoothstep(0.2, 0.08, abs(fract(fu * 21.0) - 0.5));
     alb *= 0.86 + 0.2 * ray;
     through = (1.0 - ray * 0.5) * (0.35 + 0.45 * in.uv.y);
-    if (sp == 95) {
+    if (sp == 95 || sp == 97) {
       // Fleshy cetacean flipper: keep the vertex slate, light membrane only.
       through = 0.08 + 0.12 * in.uv.y;
       shine = 0.22;

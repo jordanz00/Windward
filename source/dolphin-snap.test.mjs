@@ -16,7 +16,8 @@ function check(name, cond, detail) {
   }
 }
 
-check('digit 9 calls the snap', app.includes("e.code === 'Digit9'") && app.includes('goDolphins()'));
+check('shift+digit 9 calls the dolphin snap', app.includes("e.code === 'Digit9'") && app.includes('goDolphins()') && app.includes('e.shiftKey) goDolphins()'));
+check('digit 9 alone goes to the sea cave', app.includes('goSeaCave') && app.includes('applySpace(8,'));
 const fn = app.slice(app.indexOf('function goDolphins'), app.indexOf('function goSpot'));
 check('snap is one frame', fn.includes('trip = null') && fn.includes('snapCamFeel()') && !fn.includes('goPlace') && !fn.includes('animate'));
 check('scenic fly only with spacecam', fn.includes("setFlyMode(qstr.has('spacecam'))"));
@@ -26,7 +27,7 @@ check('leap stays on wwBreachBallistic', fish.includes('wwBreachBallistic(st, dt
 check('contact is offset by the surface', fish.includes('y: y - surf') && fish.includes('y = st.y + surf'));
 check('species spin uses the fin channel', fish.includes('turns * 6.2832 / airT'));
 check('shader rolls skin 95', fish.includes('spId == 95') && fish.includes('sin(in.i2.w)'));
-check('cetacean pectorals are not clear film', fish.includes('sp.flukeH ? 0.35 : 1') && fish.includes('in.uv.x > 1.5 && sp != 95'));
+check('cetacean pectorals are not clear film', fish.includes('sp.flukeH ? 0.35 : 1') && fish.includes('sp != 95 && sp != 97'));
 check('the folded particle sheet is gone', app.includes('drawFluid') === false && shaders.includes('foldShore') === false);
 check('SSFR encode is restored', app.includes('encodeSSFR') === true);
 check('fine spray draws; droplet spheres stay off', app.includes('shoreSim.drawSpray') === true && app.includes('shoreSim.drawDroplets') === false);

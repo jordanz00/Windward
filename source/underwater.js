@@ -174,8 +174,12 @@ fn uwGodRays(rd: vec3<f32>, farIn: f32, jit: f32) -> vec3<f32> {
     let scatterK = (0.12 + beam * 1.18 + snow * (0.4 + beam)) * sh;
     // Slight warm-aqua near surface -> vivid luminous cyan deeper
     let beamTint = mix(vec3<f32>(0.82, 1.04, 1.00), vec3<f32>(0.36, 0.86, 0.98), sat(deep / 9.0));
+    // TideGlass sea-cave silhouette pocket + enterable chamber (CX=202). God-ray
+    // boost tracks the deferred mesh / island lip; Y band covers swim-in floor.
+    var caveK = exp(-((p.x - 204.0) * (p.x - 204.0) + (p.z - 55.0) * (p.z - 55.0)) / 280.0);
+    caveK *= smoothstep(2.5, -0.2, p.y) * smoothstep(-8.5, -1.2, p.y);
     // P0-C: shaft scatter 0.048 (was 0.056) — god-ray energy tracks caustic peak vs present().
-    acc += F.sunCol * beamTint * colAtt * scatterK * phase * dt * 0.048;
+    acc += F.sunCol * beamTint * colAtt * scatterK * phase * dt * 0.048 * (1.0 + 0.58 * caveK);
   }
   return acc * day;
 }

@@ -10,8 +10,9 @@ const PRESETS = {
   lite: { name: 'lite', hres: 256, span: 420, terrain: 160, textent: 408, water: 128, shore: 224, breaker: [40, 6],  grass: 4200, weed: 420, palms: 80,  broad: 140, forest: 900,  rocks: 22, vines: 280, moss: 520, stacks: 3,  birds: 3,  fish: 0.35, reef: 14, seagrass: 380,  shadow: 2, clouds: 1, sky: [1024, 256, 8, 128], drops: 2200, refl: 0, scale: 0.72, dpr: 1,    maxPx: 720000 },
   low:  { name: 'low',  hres: 384, span: 560, terrain: 240, textent: 548, water: 200, shore: 320, breaker: [64, 8],  grass: 8400, weed: 840, palms: 150, broad: 280, forest: 1700, rocks: 40, vines: 520, moss: 980, stacks: 6,  birds: 6,  fish: 0.6, reef: 26, seagrass: 760,  shadow: 4, clouds: 1, sky: [1536, 384, 16, 256], drops: 5000, refl: 1, scale: 0.85, dpr: 1,    maxPx: 1100000 },
   med:  { name: 'med',  hres: 512, span: 560, terrain: 210, textent: 552, water: 268, shore: 384, breaker: [96, 10], grass: 9999, weed: 1800, palms: 230, broad: 340, forest: 2600, rocks: 70, vines: 720, moss: 1400, stacks: 9,  birds: 9,  fish: 1,   reef: 40, seagrass: 1720, shadow: 6, clouds: 2, sky: [2048, 512, 16, 384], drops: 9000, refl: 1, scale: 0.9,  dpr: 1.1,  maxPx: 1500000 },
-  // Showcase keeps retina dpr; softer maxPx ceiling + dyn pace hold ≥30 on M1 without muddy boot.
-  high: { name: 'high', hres: 640, span: 560, terrain: 300, textent: 556, water: 304, shore: 448, breaker: [128, 12], grass: 9999, weed: 2600, palms: 300, broad: 420, forest: 3600, rocks: 100, vines: 960, moss: 1900, stacks: 12, birds: 14, fish: 1.5, reef: 56, seagrass: 2800, shadow: 10, clouds: 3, sky: [2560, 640, 32, 512], drops: 14000, refl: 1, scale: 1,   dpr: 1.25, maxPx: 1680000 }
+  // Showcase keeps retina dpr; tighter maxPx + dyn pace hold ≥30 on M1 without muddy boot.
+  // 1.51M ≈ ~1380×1100 before dyn — fill budget for High crash-zone without particle cuts.
+  high: { name: 'high', hres: 640, span: 560, terrain: 300, textent: 556, water: 304, shore: 448, breaker: [128, 12], grass: 9999, weed: 2600, palms: 300, broad: 420, forest: 3600, rocks: 100, vines: 960, moss: 1900, stacks: 12, birds: 14, fish: 1.5, reef: 56, seagrass: 2800, shadow: 10, clouds: 3, sky: [2560, 640, 32, 512], drops: 14000, refl: 1, scale: 1,   dpr: 1.25, maxPx: 1512000 }
 };
 
 const WAVES = [
@@ -259,8 +260,9 @@ function rollBasis(fwd, right, up, roll) {
 }
 // View-only. Collision, spots, and the shadow eye stay on the logical camera.
 const present = { y: 0, pitch: 0, roll: 0 };
-// Play feel: aim* takes look deltas; yaw/pitch ease toward them. xyz eases the
-// picture only. Captures / Places / orbit / trips snap via snapCamFeel().
+// Play feel: aim* takes look deltas; yaw/pitch ease toward them (adaptive rate).
+// xyz eases the picture only. Wish uses eased yaw so move turns with the look.
+// Captures / Places / orbit / trips snap via snapCamFeel().
 const camFeel = { x: 0, y: 0, z: 0, aimYaw: 0, aimPitch: 0, ready: 0 };
 function snapCamFeel() {
   camFeel.x = camX; camFeel.y = camY; camFeel.z = camZ;
@@ -751,7 +753,7 @@ function applySpace(i, opt) {
     else if (!same) envCineBegin(spaceSpec(i));
   }
   markSpace(i);
-  if (o.cam && s.spot != null && spots[s.spot]) { trip = null; goShot(i); }
+  if (o.cam && (s.cave || (s.spot != null && spots[s.spot]))) { trip = null; goShot(i); }
   if (!o.quiet) showCaption(s);
 }
 // Go to place i. animate=true still flies the scenic arc (spacecam / legacy); chrome snaps.
@@ -824,7 +826,7 @@ function dropRipple(cx, cy) {
 function bindStudio() {
   const nav = $('places');
   if (!nav) return;
-  // One Places strip: the eight looks. Click snaps the camera; weather/clouds/hour stay put.
+  // One Places strip: keys 1–9. Click snaps the camera; weather/clouds/hour stay put.
   SPACES.forEach((p, id) => {
     const b = document.createElement('button');
     b.type = 'button';
@@ -1349,8 +1351,16 @@ function walkStep(dt, time) {
     const vx = (camX - x0) / dt, vz = (camZ - z0) / dt, k = Math.min(1, speed / (Math.hypot(vx, vz) || 1));
     velX = vx * k; velZ = vz * k;
   }
-  const gh = fieldSample(world, camX, camZ);
+  let gh = fieldSample(world, camX, camZ);
   const wh = waveY(world, camX, camZ, time);
+  // Enterable sea cave: use chamber floor/ceiling so the heightfield lip does not eject the eye.
+  const cave = globalThis.__seaCave;
+  let caveCeil = null;
+  if (cave && cave.contains(camX, camZ)) {
+    const cf = cave.floorAt(camX, camZ);
+    caveCeil = cave.ceilAt(camX, camZ);
+    if (cf != null) gh = Math.min(gh, cf);
+  }
   const nowWet = gh < wh - 0.25;
   if (nowWet !== wet) { wet = nowWet; paintDepthButtons(); }
   if (nowWet) {
@@ -1369,14 +1379,16 @@ function walkStep(dt, time) {
   // bob or toss with the ocean. A rock is a floor too: a trough under a swimmer over one
   // leaves the eye resting on it, where a wall at the lower height would have pushed off.
   const top = walkTop(camX, camZ);
-  const eye = walkEye = Math.max(gh + 1.65 - 1.2 * Math.min(1, dive / 0.7), 0.42 - dive, top);
+  let eye = walkEye = Math.max(gh + 1.65 - 1.2 * Math.min(1, dive / 0.7), 0.42 - dive, top);
+  if (caveCeil != null) eye = Math.min(eye, caveCeil - 0.45);
   // Space on dry ground is a hop. It lifts the eye and nothing else: what the walker meets
   // is still met at standing height, so a hop carries nobody over a rock or into one.
   if (hop > 0 || hopV > 0) { hopV -= 13 * dt; hop = Math.max(0, hop + hopV * dt); if (hop === 0) hopV = 0; }
   else if (K.Space && gh >= wh - 0.25) hopV = 4.3;
-  camY += (eye + hop - camY) * ((qstr.has('shot') || env.jump) ? 1 : 1 - Math.exp(-dt * 18));
+  camY += (eye + hop - camY) * ((qstr.has('shot') || env.jump) ? 1 : 1 - Math.exp(-dt * 14));
   // The easing is for comfort; it is never allowed to leave the eye in the ground or the coral.
   camY = Math.max(camY, gh + 0.3, top);
+  if (caveCeil != null) camY = Math.min(camY, caveCeil - 0.35);
 }
 function bootKeys() {
   addEventListener('keydown', (e) => {
@@ -1451,12 +1463,13 @@ function bootKeys() {
         syncPickOpen();
       }
     }
-    // 1–8 (and the Places strip) snap the camera instantly. Weather, clouds, and hour stay put.
+    // 1–9 (and the Places strip) snap the camera instantly. Weather, clouds, and hour stay put.
     // Shift+1–6 still jumps to the six geographic spots (incl. Coral Garden).
-    // 9 snaps to the spinner pod. One frame, same as a place.
+    // 9 = sea cave beauty (oculus + lit throat + mouth wash). Shift+9 = spinner pod.
     if (e.code === 'Digit9' && mode === 2) {
       document.body.classList.remove('hour-open', 'weather-open');
-      goDolphins();
+      if (e.shiftKey) goDolphins();
+      else applySpace(8, { cam: true, keepEnv: true });
     }
     if (e.code >= 'Digit1' && e.code <= 'Digit8' && mode === 2) {
       const n = e.code.charCodeAt(5) - 49;
@@ -1635,7 +1648,45 @@ function aimMoon() {
   yaw = yp[0];
   pitch = land ? Math.max(0.02, Math.min(0.22, 0.06 + yp[1] * 0.2)) : Math.max(-1.2, Math.min(1.2, yp[1]));
 }
-// 9 snaps onto the spinner pod where it is now. One frame, same as a place. No scenic arc.
+// 9 snaps to the sea-cave beauty framing: apron in the wash, arch + oculus ahead.
+function goSeaCave() {
+  const sc = globalThis.__seaCave;
+  if (!sc || !world) return;
+  const pose = sc.beauty || sc.approach || sc.interior;
+  if (!pose) return;
+  const prevY = camY;
+  orbit = false;
+  trip = null;
+  camX = pose.x;
+  camZ = pose.z;
+  yaw = pose.yaw;
+  pitch = pose.pitch != null ? pose.pitch : 0.18;
+  const cf = typeof sc.floorAt === 'function' ? sc.floorAt(camX, camZ) : null;
+  const bed = fieldSample(world, camX, camZ);
+  const wash = waveY(world, camX, camZ, typeof time === 'number' ? time : 0);
+  camY = Math.max(cf != null ? cf + 1.35 : bed + 1.55, wash + 0.55);
+  setFlyMode(false);
+  dive = 0.35;
+  mode = 2;
+  velX = velY = velZ = 0;
+  present.y = present.pitch = present.roll = 0;
+  if (typeof snapCamFeel === 'function') snapCamFeel();
+  if (typeof env !== 'undefined' && env) {
+    env.expoSmooth = null;
+    env.jump = 1;
+    if (Math.abs(prevY - camY) > 12) env.skyDirty = true;
+  }
+  {
+    const half = simDomain * 0.5;
+    const sx = sc.splash ? sc.splash.x : camX;
+    const sz = sc.splash ? sc.splash.z : camZ;
+    simOx = sx - half;
+    simOz = sz - half;
+    ripClear = 1;
+  }
+  showCaption({ title: 'Sea Cave', line: 'Oculus light through the rock. Wash at the lit entrance.' });
+}
+// Shift+9 snaps onto the spinner pod where it is now. One frame, same as a place.
 function goDolphins() {
   const life = window.__fishLife;
   if (!life || typeof life.findDolphin !== 'function' || !world) return;
@@ -2164,6 +2215,9 @@ async function main() {
     // Coords match source/overlook-cabin.js (__wwOverlookCabinSite).
     const cabinX = -20, cabinZ = 102, cabinClear = 16;
     const nearCabin = (x, z) => Math.hypot(x - cabinX, z - cabinZ) < cabinClear;
+    // TideGlass sea cave (east shore). Coords match source/sea-cave.js (__wwSeaCaveSite).
+    const caveX = 202, caveZ = 55, caveClear = 24;
+    const nearCave = (x, z) => Math.hypot(x - caveX, z - caveZ) < caveClear;
     const sideX = -sdz, sideZ = sdx;
     const rowOx = shore ? shore.x : beach.x;
     const rowOz = shore ? shore.z : beach.z;
@@ -2208,7 +2262,7 @@ async function main() {
       const h = fieldSample(world, x, z);
       const s = fieldSlope(world, x, z);
       if (Math.hypot(x - beach.x, z - beach.z) < clearR) continue;
-      if (nearCabin(x, z)) continue;
+      if (nearCabin(x, z) || nearCave(x, z)) continue;
       const clump = vnoise(x * 0.012, z * 0.012);
       const clump2 = vnoise(x * 0.035 + 8, z * 0.035);
       const fm = forestMask(x, z, h, s);
@@ -2260,7 +2314,7 @@ async function main() {
     for (let i = 0, n = 0; i < 48 && n < 7; i++) { const a = rnd() * 6.28, r = 3 + rnd() * 6; if (plantFlower(lagoon.x + Math.cos(a) * r, lagoon.z + Math.sin(a) * r)) n++; }
     for (let i = 0, n = 0; i < 3000 && n < q.broad; i++) {
       const x = (rnd() - 0.5) * 450, z = (rnd() - 0.5) * 390;
-      if (nearCabin(x, z)) continue;
+      if (nearCabin(x, z) || nearCave(x, z)) continue;
       const h = fieldSample(world, x, z);
       if (h < 1.9 || vnoise(x * 0.02 + 9, z * 0.02) < 0.5 || forestMask(x, z, h, fieldSlope(world, x, z)) > 0.48) continue;
       if (plantFlower(x, z)) n++;
@@ -2398,7 +2452,7 @@ async function main() {
     for (let i = 0; i < q.forest * 40 && trees < q.forest; i++) {
       const x = (rnd() - 0.5) * 470;
       const z = (rnd() - 0.5) * 410;
-      if (nearCabin(x, z)) continue;
+      if (nearCabin(x, z) || nearCave(x, z)) continue;
       const h = fieldSample(world, x, z);
       if (h < 1.9) continue;
       const s = fieldSlope(world, x, z);
@@ -2448,7 +2502,7 @@ async function main() {
     for (let i = 0; i < q.rocks * 20 && rocks < q.rocks; i++) {
       const x = (rnd() - 0.5) * 500;
       const z = (rnd() - 0.5) * 420;
-      if (nearCabin(x, z)) continue;
+      if (nearCabin(x, z) || nearCave(x, z)) continue;
       const h = fieldSample(world, x, z);
       const s = fieldSlope(world, x, z);
       if (h < 0.15 || h > 3.2 || s > 0.62) continue;
@@ -2600,7 +2654,7 @@ async function main() {
       // Dry shoreline sand stays clear — upward-growing vines live underwater (plantReef).
       for (let i = 0; i < vineBudget * 22 && vines < vineBudget; i++) {
         const x = (og() - 0.5) * 420, z = (og() - 0.5) * 360;
-        if (nearCabin(x, z)) continue;
+        if (nearCabin(x, z) || nearCave(x, z)) continue;
         const h = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
         if (h < 1.55 || h > 7 || sl > 0.5) continue;
         const eco = ecoPrefs(x, z, h, sl);
@@ -2617,7 +2671,7 @@ async function main() {
       const mossFloor = mossBudget * 0.78;
       for (let i = 0; i < mossBudget * 34 && mossN < mossFloor; i++) {
         const x = (og() - 0.5) * 440, z = (og() - 0.5) * 380;
-        if (nearCabin(x, z)) continue;
+        if (nearCabin(x, z) || nearCave(x, z)) continue;
         const h = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
         if (h < 0.45 || h > 18 || sl > 0.55) continue;
         const eco = ecoPrefs(x, z, h, sl);
@@ -2657,7 +2711,7 @@ async function main() {
       // Surface roots under dense canopy.
       for (let i = 0; i < rootBudget * 24 && roots < rootBudget; i++) {
         const x = (og() - 0.5) * 400, z = (og() - 0.5) * 360;
-        if (nearCabin(x, z)) continue;
+        if (nearCabin(x, z) || nearCave(x, z)) continue;
         const h = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
         if (h < 1.4 || h > 16 || sl > 0.45) continue;
         const eco = ecoPrefs(x, z, h, sl);
@@ -2676,7 +2730,7 @@ async function main() {
         if (eco.shade < 0.28 && eco.jungle < 0.3) continue;
         const a = og() * 6.28, r = 0.9 + og() * (1.4 + tall * 0.04);
         const x = tx + Math.cos(a) * r, z = tz + Math.sin(a) * r;
-        if (nearCabin(x, z)) continue;
+        if (nearCabin(x, z) || nearCave(x, z)) continue;
         const h = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
         if (h < 1.2 || h > 14 || sl > 0.5) continue;
         const sc = 0.85 + og() * 1.15 + Math.min(0.45, tall * 0.02);
@@ -2699,7 +2753,7 @@ async function main() {
       let fe = 0;
       for (let i = 0; i < fernExtra * 32 && fe < fernExtra; i++) {
         const x = (og() - 0.5) * 430, z = (og() - 0.5) * 370;
-        if (nearCabin(x, z)) continue;
+        if (nearCabin(x, z) || nearCave(x, z)) continue;
         const h = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
         if (h < 1.0 || h > 14 || sl > 0.42) continue;
         const eco = ecoPrefs(x, z, h, sl);
@@ -2721,7 +2775,7 @@ async function main() {
       let gapN = 0;
       for (let i = 0; i < gapBudget * 48 && gapN < gapBudget; i++) {
         const x = (og() - 0.5) * 420, z = (og() - 0.5) * 360;
-        if (nearCabin(x, z)) continue;
+        if (nearCabin(x, z) || nearCave(x, z)) continue;
         const h = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
         if (h < 1.2 || h > 18 || sl > 0.46) continue;
         const fm = forestMask(x, z, h, sl);
@@ -2751,7 +2805,7 @@ async function main() {
       let floorN = 0;
       for (let i = 0; i < floorBudget * 90 && floorN < floorBudget; i++) {
         const x = (og() - 0.5) * 400, z = (og() - 0.5) * 340;
-        if (nearCabin(x, z)) continue;
+        if (nearCabin(x, z) || nearCave(x, z)) continue;
         const h = fieldSample(world, x, z), sl = fieldSlope(world, x, z);
         if (h < 1.0 || h > 24 || sl > 0.65) continue;
         const fm = forestMask(x, z, h, sl);
@@ -2820,6 +2874,19 @@ async function main() {
         plants: { fernIds: fernIds, shrubIds: shrubIds, flowerIds: flowerIds, rockIds: rockIds }
       });
     }
+    // TideGlass sea cave: enterable rock chamber with oculus ceiling (deferred).
+    if (!globalThis.__wwSeaCave) {
+      const scEl = document.getElementById('ww-deferred-sea-cave');
+      if (scEl) eval(scEl.textContent);
+    }
+    if (typeof globalThis.__wwSeaCave === 'function') {
+      globalThis.__wwSeaCave({
+        world: world,
+        scatter: scatter,
+        walkHits: walkHits,
+        site: { x: caveX, z: caveZ, yaw: 0 }
+      });
+    }
     // Hull generator stays off the critical pack. Direct eval sees Mesh / LEAF / tube from world-gen.js.
     if (!globalThis.__wwAncientWreck) {
       const awEl = document.getElementById('ww-deferred-ancient-wreck');
@@ -2837,7 +2904,7 @@ async function main() {
       for (let i = 0; i < leeN * 48 && (nSh < leeN || nFe < leeN); i++) {
         const x = (leeRnd() - 0.5) * 420;
         const z = (leeRnd() - 0.5) * 360;
-        if (nearCabin(x, z)) continue;
+        if (nearCabin(x, z) || nearCave(x, z)) continue;
         const h = fieldSample(world, x, z);
         const sl = fieldSlope(world, x, z);
         if (h < 0.85 || h > 11 || sl > 0.36) continue;
@@ -2883,11 +2950,21 @@ async function main() {
       };
       oc._playerXZ = () => [camX, camZ];
     }
+    // Sea cave approach: stand in the wash looking into the lit mouth (Places / Shift spot).
+    if (globalThis.__seaCave) {
+      const sc = globalThis.__seaCave;
+      const ax = sc.approach.x, az = sc.approach.z;
+      spots[6] = {
+        x: ax, y: Math.max(fieldSample(world, ax, az), waveY(world, ax, az, 0) - 0.1) + 1.35, z: az,
+        yaw: sc.approach.yaw, pitch: sc.approach.pitch, fly: false, dive: 0.35
+      };
+    }
     // Read-only handle for the view check (tools: source/view-check.mjs).
     window.__scene = {
       sun: () => Array.from(SUN), scatter: scatter, world: world, shots: () => shots, SPACES: SPACES,
       woody: [palmIds, treeIds, canopyIds, broadIds], field: (x, z) => fieldSample(world, x, z),
-      waveY: (x, z, t) => waveY(world, x, z, t), cabin: () => globalThis.__overlookCabin || null
+      waveY: (x, z, t) => waveY(world, x, z, t), cabin: () => globalThis.__overlookCabin || null,
+      cave: () => globalThis.__seaCave || null
     };
     let deepSea = null;
     function ensureDeepSea() {
@@ -3387,9 +3464,11 @@ async function main() {
       scaleCtl.floor = 0;
       costPace = 1;
     } else if (qName === 'high') {
-      // Start one pass shed; restore to full when fps > 50 (floor 0).
+      // Start one pass shed (GTAO/SSR/shadow grass off). Restore when fps > 45 (floor 0).
+      // Boot at full preset resolution so the canvas is not CSS-upscaled soft.
       scaleCtl.pace = 1;
       scaleCtl.floor = 0;
+      dynScale = 1;
       costPace = 1;
     }
     if (DYN) {
@@ -3407,6 +3486,12 @@ async function main() {
           }
         }
       } catch (e) {}
+    }
+    // High stays at full preset pixels on boot. A stored dyn cut would CSS-upscale
+    // the canvas and soften trees and the rest of the frame. Runtime dyn can still shed.
+    if (qName === 'high') {
+      scaleCtl.scale = 1;
+      dynScale = 1;
     }
     if (shoreSim.setEfficiency) shoreSim.setEfficiency(costPace);
     // Fresh colour targets must be drawn before a skipped frame is allowed to keep them.
@@ -3697,7 +3782,8 @@ async function main() {
         targetP += landKick;
       }
       hopWas = hop;
-      const k = 1 - Math.exp(-dt * (speed > 0.35 || flying ? 12 : 6));
+      // Softer body sway so stride bob rides under the creamier look/move lerp.
+      const k = 1 - Math.exp(-dt * (speed > 0.35 || flying ? 9 : 5));
       present.y += (targetY - present.y) * k;
       present.pitch += (targetP - present.pitch) * k;
       present.roll += (targetR - present.roll) * k;
@@ -4101,8 +4187,12 @@ async function main() {
           yaw = camFeel.aimYaw;
           pitch = camFeel.aimPitch;
         } else {
-          yaw = wwApproachAng(yaw, camFeel.aimYaw, WW_LOOK_SMOOTH, dt);
-          pitch = wwApproach(pitch, camFeel.aimPitch, WW_LOOK_SMOOTH, dt);
+          // Adaptive look rate + shared move eye: wish uses eased yaw/pitch so
+          // stride turns with the picture, not ahead of it.
+          const lookR = wwLookRate(yaw, camFeel.aimYaw, WW_LOOK_SMOOTH);
+          const pitchR = wwLookRate(pitch, camFeel.aimPitch, WW_LOOK_SMOOTH);
+          yaw = wwApproachAng(yaw, camFeel.aimYaw, lookR, dt);
+          pitch = wwApproach(pitch, camFeel.aimPitch, pitchR, dt);
         }
         pitch = Math.max(-1.45, Math.min(1.45, pitch));
         const sprint = !!(K.ShiftLeft || K.ShiftRight || stickSprint);
@@ -4114,17 +4204,22 @@ async function main() {
           stickX, stickZ, fly, rise, sink,
         );
         const wishX = wish.x, wishY = wish.y, wishZ = wish.z;
-        const hLen = Math.hypot(wishX, wishZ);
         if (fly) {
           // W and the left thumb go along the line of sight. Space and Up rise. Q and Down sink.
           const altLift = 1 + Math.min(6.5, Math.max(0, camY - 80) / 180);
           const spm = (sprint ? 48 : 14) * altLift;
-          const pushing = wishX || wishZ || wishY;
-          velX = wwApproach(velX, wishX * spm, pushing ? 9 : 7, dt);
-          velY = wwApproach(velY, wishY * spm, wishY ? 9 : 7, dt);
-          velZ = wwApproach(velZ, wishZ * spm, pushing ? 9 : 7, dt);
+          velX = wwApproachToward(velX, wishX * spm, WW_FLY_ACCEL, WW_FLY_DECEL, dt);
+          velY = wwApproachToward(velY, wishY * spm, WW_FLY_ACCEL, WW_FLY_DECEL, dt);
+          velZ = wwApproachToward(velZ, wishZ * spm, WW_FLY_ACCEL, WW_FLY_DECEL, dt);
           camX += velX * dt; camY += velY * dt; camZ += velZ * dt;
-          const floor = fieldSample(world, camX, camZ) + 0.4;
+          let floor = fieldSample(world, camX, camZ) + 0.4;
+          const caveFly = globalThis.__seaCave;
+          if (caveFly && caveFly.contains(camX, camZ)) {
+            const cf = caveFly.floorAt(camX, camZ);
+            const cc = caveFly.ceilAt(camX, camZ);
+            if (cf != null) floor = Math.min(floor, cf + 0.35);
+            if (cc != null && camY > cc - 0.4) { camY = cc - 0.4; if (velY > 0) velY = 0; }
+          }
           if (camY < floor) { camY = floor; if (velY < 0) velY = 0; }
           // Basic trunk collision while flying through the canopy band (not open sky).
           if (camY < floor + 22) {
@@ -4139,10 +4234,10 @@ async function main() {
           const wy = waveY(world, camX, camZ, time);
           const swimming = ground < wy - 0.25;
           const spm = swimming ? (dive > 0.7 ? (sprint ? 3.6 : 1.5) : (sprint ? 7.5 : 3.2)) : (sprint ? 8.4 : 4.2);
-          const moving = hLen > 1e-6;
-          const rate = moving ? (swimming ? 6 : 11) : (swimming ? 5 : 14);
-          velX = wwApproach(velX, wishX * spm, rate, dt);
-          velZ = wwApproach(velZ, wishZ * spm, rate, dt);
+          const accel = swimming ? WW_SWIM_ACCEL : WW_WALK_ACCEL;
+          const decel = swimming ? WW_SWIM_DECEL : WW_WALK_DECEL;
+          velX = wwApproachToward(velX, wishX * spm, accel, decel, dt);
+          velZ = wwApproachToward(velZ, wishZ * spm, accel, decel, dt);
           velY = 0;
           walkStep(dt, time);
         }
@@ -4165,6 +4260,41 @@ async function main() {
       let waveHere = waveY(world, camX, camZ, time);
       let tSim = performance.now();
       if (camY < waveHere + 55) fishLife.update(dt, time, camX, camY, camZ);
+      // Sea-cave mouth + interior: wash ripples + occasional mist (throttle under dyn pace).
+      {
+        const sc = globalThis.__seaCave;
+        const caveNear = sc && Math.hypot(camX - sc.splash.x, camZ - sc.splash.z) < (costPace >= 2 ? 42 : 64);
+        if (sc && fishLife.splashAt && caveNear) {
+          const mouthWave = waveY(world, sc.splash.x, sc.splash.z, time);
+          const pulse = 0.5 + 0.5 * Math.sin(time * 1.15 + mouthWave * 0.55);
+          const splashMask = costPace >= 2 ? 5 : 2;
+          if (pulse > 0.58 && (frames & splashMask) === 0) {
+            const jx = (Math.sin(time * 2.7) * 0.5) * sc.splash.r * 0.55;
+            const jz = (Math.cos(time * 2.1) * 0.5) * sc.splash.r * 0.55;
+            fishLife.splashAt(sc.splash.x + jx, sc.splash.z + jz, 0.85 + pulse * 0.95, 2.35 + pulse * 0.85, 0);
+            // Second mouth slap so the entrance wash never feels sparse.
+            if ((frames & 1) === 0) {
+              fishLife.splashAt(
+                sc.splash.x - jx * 0.65,
+                sc.splash.z + jz * 0.4,
+                0.55 + pulse * 0.55,
+                1.7 + pulse * 0.5,
+                0,
+              );
+            }
+            // Interior splash under the main oculus — water reads inside the chamber.
+            if (sc.interiorSplash && costPace < 3) {
+              const ix = sc.interiorSplash.x + Math.sin(time * 1.9) * 0.7;
+              const iz = sc.interiorSplash.z + Math.cos(time * 1.6) * 0.7;
+              fishLife.splashAt(ix, iz, 0.55 + pulse * 0.55, 1.65 + pulse * 0.55, 0);
+            }
+            // GPU mist crown at the lit mouth when swell peaks (breach drop band).
+            if (pulse > 0.78 && costPace < 2 && fishLife.emitBreachSplash && (frames & 3) === 0) {
+              fishLife.emitBreachSplash(sc.splash.x + jx * 0.4, sc.splash.z + jz * 0.4, 'reentry', 1.15, 0.48, 0.08);
+            }
+          }
+        }
+      }
       cpuSimMs += performance.now() - tSim;
       if (fishCam) {
         // A capture framing: stay beside one fish, or back from its school, and look at it.
@@ -4484,7 +4614,7 @@ async function main() {
       if (!wp.paused || (!NO.water && !NO.shoresim && shoreSim.isEnabled()) !== coastEnabled) {
         encodeCoast(enc, time, wp.paused ? 0 : dt * wp.sim, !NO.water && !NO.shoresim && shoreSim.isEnabled());
       }
-      // Underwater: skip FLIP/wet update (SSFR already gated). Saves jacobi on 196k parts.
+      // Underwater: skip FLIP/wet update (SSFR already gated). Saves jacobi on 262k parts.
       if (!wp.paused && !NO.shoresim && !under) {
         shoreSim.encode(enc, time, dt, { x: camX, y: camY, z: camZ, fx: Math.sin(yaw), fz: -Math.cos(yaw) });
       }
@@ -4525,7 +4655,8 @@ async function main() {
         drawMeshes(spass, pipes.shadowMesh, bgUB, meshVB, meshIB, instFarB, farDraws);
         // Meadows + flower shrubs: island map is coarse, but dense grass still darkens sand.
         // Under heavy pace, skip grass into the far cascade (near map still owns close blades).
-        if (pipes.shadowGrass && grassCount && !NO.grass && costPace < 2) {
+        // Far cascade grass shadows shed from pace ≥1 (High boot) — near map still owns blades.
+        if (pipes.shadowGrass && grassCount && !NO.grass && costPace < 1) {
           spass.setPipeline(pipes.shadowGrass); spass.setBindGroup(0, bgGround);
           spass.setVertexBuffer(0, grassVB); spass.setVertexBuffer(1, grassInstB);
           spass.setIndexBuffer(grassIB, 'uint16');
@@ -4538,7 +4669,7 @@ async function main() {
       // Under dyn pace, reuse a locked near map on a longer cadence when eye/sun are stable.
       let nearOn = frames < 3 || camY - fieldSample(world, camX, camZ) < 36;
       if (nearOn && costPace > 0 && frames >= 3 && nearShadowKey) {
-        const period = costPace >= 3 ? 5 : costPace >= 2 ? 4 : 3;
+        const period = costPace >= 3 ? 6 : costPace >= 2 ? 5 : costPace >= 1 ? 4 : 3;
         if ((frames % period) !== 0) {
           const nsk0 = nearShadowKey;
           const eyeMove = Math.hypot(camX - nsk0[0], camY - nsk0[1], camZ - nsk0[2]);
@@ -4597,7 +4728,7 @@ async function main() {
       drawWorld(sp, bgUB, geoNow, true, mainDraws, !!under);
       sp.end();
       // #114 SSFR: splat fine FLIP particles → bilateral blur → fsFluidShade composite.
-      // Skip when FLIP is paused deep inland (isSimLive) — same look, no empty 196k splat.
+      // Skip when FLIP is paused deep inland (isSimLive) — same look, no empty 262k splat.
       if (!under && !NO.water && !NO.shoresim && shoreSim.isSimLive()) {
         shoreSim.encodeSSFR(enc, geoNow);
       }
@@ -4656,7 +4787,9 @@ async function main() {
           // Rain and dust motes only for weather. Shore splash spheres stay off.
           // Dolphin breach crowns use instance band 90000 (not the shore sphere draw).
           const snap = envFrameSnap || envSimHooks();
-          const rain = Math.round(snap.rain * q.drops);
+          // TideGlass Phase E: modest storm densify; capped so High rain stays near budget.
+          const rainBoost = (snap.cover || 0) > 0.35 ? Math.min(0.10, 0.10 * (snap.cover || 0)) : 0;
+          const rain = Math.round(snap.rain * q.drops * (1.0 + rainBoost));
           const motes = Math.round(q.drops * 0.2 * Math.min(1, snap.humid + snap.mist) * (1 - snap.night));
           const breach = !!(fishLife && fishLife.splashEv);
           if (rain > 20 || motes > 20 || breach) {
@@ -5061,6 +5194,21 @@ async function main() {
           }
         }
         // dolphin frames a spinner pod (breach-capable cetacean). Pass warm= explicitly to catch a leap.
+        // cave=1 / beauty snaps to Places key-9 framing; mouth/interior keep explicit poses.
+        if (qstr.has('cave') && globalThis.__seaCave) {
+          const want = qstr.get('cave');
+          if (want === 'mouth' || want === 'interior') {
+            const sc = globalThis.__seaCave;
+            const pose = want === 'mouth' ? sc.approach : sc.interior;
+            camX = pose.x; camZ = pose.z; yaw = pose.yaw; pitch = pose.pitch;
+            const cf = sc.floorAt(camX, camZ);
+            camY = (cf != null ? cf : fieldSample(world, camX, camZ)) + 1.45;
+            dive = 0.45; fly = false; orbit = false; mode = 2;
+            if (typeof snapCamFeel === 'function') snapCamFeel();
+          } else if (typeof goSeaCave === 'function') {
+            goSeaCave();
+          }
+        }
         if (qstr.has('dolphin') && !qstr.has('fish')) {
           const ds = fishLife.dolphinSp >= 0 ? fishLife.dolphinSp : -1;
           if (ds >= 0) {

@@ -63,7 +63,8 @@ function wwScaleStep(s, fps, now) {
     s.pace++;
     changedPace = 1;
     s.reason = 'pace-down';
-  } else if (fps > 50 && s.pace > s.floor) {
+  } else if (fps > 45 && s.pace > s.floor) {
+    // Restore quality sooner once above the floor with headroom (was 50).
     s.undoPace = s.pace;
     s.pace--;
     changedPace = 1;

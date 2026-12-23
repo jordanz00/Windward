@@ -307,10 +307,15 @@ function coastHeight(x, z) {
 
   // Shelf notches / overhang hints: local raised lips with a hollow just landward —
   // reads as cave mouths in silhouette even though the field is single-valued.
-  const notch = Math.exp(-((x - 205) * (x - 205)) / 180 - ((z - 55) * (z - 55)) / 140);
-  const lip = Math.exp(-((x - 209) * (x - 209)) / 70 - ((z - 55) * (z - 55)) / 90);
-  if (lip > 0.02) bed = Math.max(bed, -3.4 + lip * 1.9);
-  bed -= notch * 1.4 * (1 - lip);
+  // TideGlass Phase D: heightfield pocket aligned with enterable sea-cave mesh
+  // (CX=202, mouth ≈ 210.2). True overhang is the deferred chamber — not this field.
+  const notch = Math.exp(-((x - 206) * (x - 206)) / 150 - ((z - 55) * (z - 55)) / 120);
+  const lip = Math.exp(-((x - 210.5) * (x - 210.5)) / 55 - ((z - 55) * (z - 55)) / 75);
+  if (lip > 0.02) bed = Math.max(bed, -3.1 + lip * 2.35);
+  bed -= notch * 2.15 * (1 - lip);
+  // Soft oculus well under the main ceiling opening (world ≈ 204.7).
+  const oculus = Math.exp(-((x - 204.5) * (x - 204.5)) / 95 - ((z - 55) * (z - 55)) / 85);
+  bed -= oculus * 1.55 * (1 - lip * 0.85);
 
   // 1800s wreck hollows — soft depressions on the mid shelf / upper slope (reachable swim band).
   const wreckHollow = Math.exp(-((x - 232) * (x - 232)) / 700 - ((z + 45) * (z + 45)) / 550);

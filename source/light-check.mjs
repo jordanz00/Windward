@@ -207,9 +207,9 @@ assert(shaderSrc.includes('NON-PRODUCTION debug exit'), 'debug display exits are
   const nonProd = (shaderSrc.match(/NON-PRODUCTION debug exit/g) || []).length;
   assert(nonProd >= 4, `at least four NON-PRODUCTION debug exit labels (found ${nonProd})`);
 }
-assert(shaderSrc.includes('(acc + tapAcc) * (0.12 / 9.0)'), 'bloom stays modest (0.12/9) after lone-tap reject');
-assert(shaderSrc.includes('if (centerL <= 1.15 && brightN < 2.5)'), 'bloom rejects lone-tap star ghosts');
-assert(shaderSrc.includes('(hi - vec3<f32>(luma)) * 0.05'), 'tonemap lift stays mild (0.05)');
+assert(shaderSrc.includes('(acc + tapAcc) * (0.08 / 9.0)'), 'bloom stays modest (0.08/9) after lone-tap reject');
+assert(shaderSrc.includes('if (centerL <= 1.22 && brightN < 3.0)'), 'bloom rejects lone-tap star ghosts');
+assert(shaderSrc.includes('(hi - vec3<f32>(luma)) * 0.04'), 'tonemap lift stays mild (0.04)');
 
 // Same penumbra the shader uses. Foot minima match the landed contact radii.
 function penumbraTexels(dz, depthSpan, mapMeters) {
@@ -234,14 +234,14 @@ function shadowSpan(dz, depthSpan, mapMeters, floorK, openLo, footLo, openHi, fo
   console.log('OK   penumbra: foot 1.25, open 3.6, 2 m near ' + gap2.toFixed(2) + ', 40 m far ' + farStair.toFixed(2));
 }
 function bloomWeight(luma) {
-  return Math.max(luma - 1.15, 0) / Math.max(luma, 1e-3);
+  return Math.max(luma - 1.28, 0) / Math.max(luma, 1e-3);
 }
 {
   assert(bloomWeight(0.4) === 0, 'a midtone adds no bloom');
-  assert(bloomWeight(1.15) === 0, 'the bloom knee matches present() at 1.15');
+  assert(bloomWeight(1.28) === 0, 'the bloom knee matches present() at 1.28');
   const hot = bloomWeight(4);
-  assert(hot > 0.7 && hot < 0.72, `a luma-4 highlight keeps ${hot.toFixed(3)} of its color`);
-  const added = hot * (0.12 / 9);
+  assert(hot > 0.67 && hot < 0.69, `a luma-4 highlight keeps ${hot.toFixed(3)} of its color`);
+  const added = hot * (0.08 / 9);
   assert(added < 0.016, `one hot tap adds ${added.toFixed(4)} of that color, not a wash`);
   console.log('OK   bloom: luma 4 keeps ' + hot.toFixed(3) + ', one tap adds ' + added.toFixed(4));
 }

@@ -69,7 +69,7 @@ test('FLIP spray sim runs; domain is larger than the #116 postage stamp', () => 
   assert.match(shore, /let mCn = mix\(1\.38, 2\.62, shoal\)/);
   assert.match(shore, /let a1 = 0\.78 \* amp \* grp/);
   assert.match(shader, /let a1 = 0\.78 \* amp \* grp/);
-  assert.match(shore, /pRad: 0\.085/);
+  assert.match(shore, /pRad: 0\.074/);
   assert.match(app, /r1 < 140/);
   assert.match(app, /edge = 0\.12 \+ 0\.18 \* u \* u \* \(3 - 2 \* u\)/);
 });
@@ -77,10 +77,25 @@ test('FLIP spray sim runs; domain is larger than the #116 postage stamp', () => 
 test('default fluid is not Surf Off unless ?fluid=off', () => {
   assert.match(app, /Only \?fluid=off\|low\|med\|high overrides/);
   assert.match(app, /: 'high'/);
-  assert.match(shore, /particles: 196608/);
+  assert.match(shore, /particles: 262144/);
   assert.match(app, /pipe\('fluidShade'/);
   assert.match(app, /shoreSim\.encodeSSFR/);
   assert.match(shore, /ssfrActive:/);
+});
+
+test('FLIP particles stay fine; spray/mist is not a sphere cloud', () => {
+  assert.match(shore, /particles: 262144/);
+  assert.match(shore, /pRad: 0\.074/);
+  assert.match(shore, /blurRad: 3/);
+  assert.match(shore, /sandHit = bi\.x > -0\.10/);
+  assert.match(shore, /let torn = vf\.w < 0\.40/);
+  assert.match(shore, /let sz = select\(0\.009 \+ r0 \* 0\.012/);
+  assert.match(shore, /skipPolishBlur = true/);
+  assert.match(shore, /let radH = baseR \* 1\.60/);
+  assert.equal(shore.includes('blurRad: 12'), false);
+  assert.equal(shore.includes('including empty silhouette pixels'), false);
+  assert.equal(app.includes('shoreSim.drawDroplets'), false);
+  assert.match(shader, /const edgeGain = 0\.0;/);
 });
 
 test('vsShore / vsBreaker stay in the shader but are not the drawn free surface', () => {

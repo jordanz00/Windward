@@ -38,8 +38,8 @@ test('dyn pace does not destroy SSFR mid-stream; pixel resize is deferred', () =
   assert.match(app, /frames >= 90/);
   assert.match(app, /scale-defer/);
   assert.match(shore, /Do NOT reallocate SSFR here/);
-  // setEfficiency must shed polish only — setQuality may still allocateSSFR on rare preset swaps.
+  // setEfficiency must keep polish off and must not reallocate SSFR.
   const eff = shore.slice(shore.indexOf('function setEfficiency'), shore.indexOf('function syncCamera'));
-  assert.match(eff, /skipPolishBlur = effPace >= 1/);
+  assert.match(eff, /skipPolishBlur = true/);
   assert.doesNotMatch(eff, /allocateSSFR/);
 });

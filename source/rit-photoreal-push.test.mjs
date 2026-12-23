@@ -16,9 +16,10 @@ test('canopy shade is olive, not a uniform neon green boost', () => {
   assert.match(shaders, /sunFace \* sunFace \* 0\.38/);
 });
 
-test('crown shells transmit more and canopy bounce stays bounded', () => {
-  assert.match(shaders, /crownLeaf = mix\(0\.48, 1\.62, thinEdge\)/);
-  assert.match(shaders, /roof \* leafK \* 0\.28/);
+test('crown shells stay matte (no tropical branch haze) and canopy bounce stays bounded', () => {
+  assert.match(shaders, /crownLeaf = mix\(0\.18, 0\.55, thinEdge\)/);
+  assert.match(shaders, /roof \* leafK \* 0\.12/);
+  assert.match(shaders, /no grazing rim add/);
 });
 
 test('bark foot is damp and forest floor contact is stronger', () => {
