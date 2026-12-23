@@ -335,6 +335,25 @@ fn uwSeabedShade(wp: vec3<f32>, nIn: vec3<f32>, slope: f32, foot: f32, albIn: ve
   let corCol = mix(vec3<f32>(0.46, 0.24, 0.32), vec3<f32>(0.58, 0.34, 0.38), fineN);
   alb = mix(alb, corCol, corallineW * 0.58);
 
+  // Continuous living floor: seagrass meadows, fern turf, and sparse deep growth.
+  // Domain-warped weights blend into sand/silt/rock so neighbouring beds do not seam.
+  let grassMeadow = sandW * smoothstep(0.55, -0.75, wp.y) * smoothstep(-9.8, -1.15, wp.y);
+  let fernTurf = (0.35 + 0.65 * (1.0 - sandW)) * smoothstep(-1.25, -2.8, wp.y) * smoothstep(-16.5, -5.2, wp.y);
+  let deepTurf = smoothstep(-8.0, -12.0, wp.y) * smoothstep(-24.0, -14.0, wp.y);
+  let grassCover = sat(smoothstep(0.26, 0.62, n2(bq * 0.052 + vec2<f32>(21.4, 8.2))) * grassMeadow);
+  let fernCover = sat(smoothstep(0.30, 0.68, n2(bq * 0.068 + vec2<f32>(4.8, 16.1))) * fernTurf);
+  let deepCover = sat(smoothstep(0.42, 0.78, n2(bq * 0.044 + vec2<f32>(9.1, 2.6))) * deepTurf * 0.72);
+  let bladeDir = vec2<f32>(0.82, 0.57);
+  let swayPh = sin(dot(q, bladeDir) * 6.8 + F.time * 1.28 + grassCover * 3.4);
+  let blade = 0.5 + 0.5 * sin(dot(q, vec2<f32>(-bladeDir.y, bladeDir.x)) * 16.5 + swayPh * 1.35);
+  let grassAlb = mix(vec3<f32>(0.07, 0.26, 0.09), vec3<f32>(0.20, 0.48, 0.16), sat(blade * 0.7 + fineN * 0.3));
+  let fernAlb = mix(vec3<f32>(0.05, 0.20, 0.18), vec3<f32>(0.16, 0.42, 0.34), sat(blade));
+  let turfAlb = mix(vec3<f32>(0.10, 0.16, 0.14), vec3<f32>(0.18, 0.28, 0.22), fineN);
+  alb = mix(alb, grassAlb, grassCover * 0.74);
+  alb = mix(alb, fernAlb, fernCover * 0.66);
+  alb = mix(alb, turfAlb, deepCover * 0.48);
+  n = normalize(n + vec3<f32>(bladeDir.x, 0.0, bladeDir.y) * (grassCover + fernCover) * swayPh * 0.07);
+
   // Smooth shoreline transition: blend back cleanly to beach/land albedo above -0.15m
   let subK = smoothstep(0.08, -0.55, wp.y);
   // Subtle depth-dependent wetness & mineral color grading
@@ -579,8 +598,8 @@ struct UwVegV {
   let wrapBack = max(-nl, 0.0) * (0.7 + (1.0 - alpha) * 0.55);
   let sss = (backScatter * 0.62 + wrapBack * 0.8) * (0.3 + 0.7 * (1.0 - rib)) * (0.5 + 0.5 * sh);
   let causLit = caus * (0.42 + 0.58 * sat(n.y * 0.6 + 0.5)) * (0.45 + 0.55 * sh);
-  let amb = waterAmbAG(in.world, n) * 1.12 + waterSideAG(in.world, n) * 0.85;
-  var col = alb * (sunE * (diff * sh * 0.95 + causLit * 1.05) + amb);
+  let amb = waterAmbAG(in.world, n) * 1.22 + waterSideAG(in.world, n) * 0.95;
+  var col = alb * (sunE * (diff * sh * 1.02 + causLit * 1.18) + amb);
   col += alb * sssTint * sunE * (sss * (0.45 + 0.7 * (1.0 - alpha)) + causLit * (1.0 - alpha) * 0.28);
   // Distance fog & underwater spectral extinction
   col = applyFog(col, in.world);
@@ -1054,7 +1073,8 @@ function plantUnderwaterWorld(world, scatter, uwVegScatter, reef, q) {
   const vProtos = [0, 1, 2, 3, 4, 5, 6].map((sp) => [0, 1].map((v) => {
     const maxR = sp === 0 ? 54 : sp === 6 ? 52 : sp === 4 ? 46 : sp === 3 ? 44 : 38;
     const proxR = sp === 0 || sp === 6 ? 3.0 : 1.4;
-    return uwVegScatter.proto([0, 1, 2].map((l) => makeUwVegMesh(sp, 307 + sp * 29 + v * 11, l)), proxR, [16, 32, maxR], [12, 24, maxR * 0.7]);
+    const farR = maxR + 16;
+    return uwVegScatter.proto([0, 1, 2].map((l) => makeUwVegMesh(sp, 307 + sp * 29 + v * 11, l)), proxR, [16, 32, farR], [12, 24, farR * 0.72]);
   }));
 
   const pick = (arr) => arr[(rnd() * arr.length) | 0];
@@ -1267,6 +1287,72 @@ function plantUnderwaterWorld(world, scatter, uwVegScatter, reef, q) {
       const sp = rnd() < 0.78 ? 4 : rnd() < 0.90 ? 1 : 5;
       const sc = Math.min(1.35, avail / 1.15) * (0.72 + rnd() * 0.55);
       uwVegScatter.add(pick(vProtos[sp]), cx, cb - 0.03, cz, rnd() * 6.2832, sc, tintVar(0.95, 1.02, 0.96), 0.82 + rnd() * 0.42, sp === 1 ? 0.5 : 0.62 + rnd() * 0.25, rnd());
+    }
+  }
+
+  // D) Full heightfield floor cover. Existing reef / kelp / fern groves stay.
+  // A jittered grid fills the rest of the submerged bed so a dive off the coral
+  // garden is planted, with habitat weights that fade rather than hard-cut.
+  const coverRnd = seeded(7721);
+  const coverK = Math.min(((q.seagrass || 760) / 1720), 1.35);
+  const step = coverK < 0.48 ? 12.4 : coverK < 0.92 ? 9.6 : 8.2;
+  const extent = 528;
+  const sat01 = (t) => (t < 0 ? 0 : t > 1 ? 1 : t);
+  for (let gz = -extent; gz <= extent; gz += step) {
+    for (let gx = -extent; gx <= extent; gx += step) {
+      const x = gx + (coverRnd() - 0.5) * step * 0.88;
+      const z = gz + (coverRnd() - 0.5) * step * 0.88;
+      if (Math.hypot(x, z) > 534) continue;
+      if (!uwClearOfWrecks(x, z)) continue;
+      const b = bedAt(x, z);
+      if (b > -0.52 || b < -22.5) continue;
+      if (x < -112 && b > -1.8) continue;
+      const sl = slopeAt(x, z);
+      if (sl > 0.74) continue;
+      const sandMeadow = sat01((-b - 0.52) / 1.35) * sat01((8.4 + b) / 3.1) * sat01(0.58 - sl);
+      const kelpShelf = sat01((-b - 1.7) / 2.1) * sat01((13.8 + b) / 4.1) * sat01(0.12 + sl * 1.5);
+      const fernShelf = sat01((-b - 1.35) / 1.9) * sat01((15.0 + b) / 4.6);
+      const deepTurf = sat01((-b - 7.6) / 4.2) * sat01((22.4 + b) / 6.2);
+      const patch = patchN(x, z, 0.041);
+      const density = sat01(0.32 + 0.58 * sandMeadow + 0.68 * fernShelf + 0.42 * kelpShelf + 0.30 * deepTurf) * (0.62 + 0.38 * patch);
+      if (coverRnd() > density * Math.min(coverK + 0.22, 1.28)) continue;
+      const nHere = 2 + ((coverRnd() * (2.2 + 3.4 * Math.max(sandMeadow, fernShelf))) | 0);
+      for (let k = 0; k < nHere; k++) {
+        const px = x + (coverRnd() - 0.5) * step * 0.72;
+        const pz = z + (coverRnd() - 0.5) * step * 0.72;
+        if (!uwClearOfWrecks(px, pz)) continue;
+        const pb = bedAt(px, pz);
+        if (pb > -0.5 || pb < -22.5) continue;
+        const avail = Math.max(0.38, -pb - 0.28);
+        let sp = 4;
+        if (fernShelf > 0.22 && coverRnd() < 0.48 + 0.36 * fernShelf) sp = 6;
+        else if (kelpShelf > 0.22 && coverRnd() < 0.42) sp = 0;
+        else if (deepTurf > 0.3 && coverRnd() < 0.5) sp = coverRnd() < 0.62 ? 6 : 5;
+        else if (sandMeadow > 0.25) sp = coverRnd() < 0.74 ? 4 : coverRnd() < 0.88 ? 1 : 5;
+        else sp = coverRnd() < 0.4 ? 3 : coverRnd() < 0.7 ? 2 : 5;
+        const sc = (sp === 0 || sp === 6)
+          ? Math.min(sp === 6 ? 1.32 : 1.14, avail / (sp === 6 ? 3.2 : 3.5)) * (0.8 + coverRnd() * 0.42)
+          : Math.min(1.32, avail / 1.08) * (0.72 + coverRnd() * 0.5);
+        const stiff = sp === 0 ? 0.74 : sp === 6 ? 0.5 : sp === 4 ? 0.58 : 0.7;
+        uwVegScatter.add(pick(vProtos[sp]), px, pb - 0.025, pz, coverRnd() * 6.2832, sc, tintVar(0.98, 1.02, 0.98), 0.86 + coverRnd() * 0.36, stiff, coverRnd());
+        // Companion ferns at the feet so shelf stands read as groves, not isolated stalks.
+        if (sp === 6 && coverRnd() < 0.62) {
+          const fx = px + (coverRnd() - 0.5) * 1.35, fz = pz + (coverRnd() - 0.5) * 1.35;
+          const fb = bedAt(fx, fz);
+          if (fb < -0.55 && fb > -16 && uwClearOfWrecks(fx, fz)) {
+            uwVegScatter.add(pick(vProtos[6]), fx, fb - 0.02, fz, coverRnd() * 6.2832, sc * (0.52 + coverRnd() * 0.38), tintVar(1.0, 1.02, 1.0), 0.84 + coverRnd() * 0.28, 0.48, coverRnd());
+          }
+        }
+      }
+      if (coverRnd() < 0.08 + 0.12 * kelpShelf) {
+        const st = sl > 0.16 ? 1 : coverRnd() < 0.55 ? 0 : 3;
+        const scB = 0.55 + coverRnd() * 0.95;
+        scatter.add(pick(bProtos[st]), x, b - 0.1 * scB, z, coverRnd() * 6.2832, scB, tintVar(0.92, 0.94, 0.92), 0.62 + coverRnd() * 0.4, 1, coverRnd());
+        if (coverRnd() < 0.35) extraAnchors.push([x, b, z, scB, 2]);
+      }
+      if (b < -1.05 && b > -11.5 && coverRnd() < 0.045 + 0.06 * fernShelf) {
+        dressReefCluster(x + (coverRnd() - 0.5) * 2.2, z + (coverRnd() - 0.5) * 2.2, false);
+      }
     }
   }
 

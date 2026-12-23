@@ -4526,12 +4526,12 @@ async function main() {
       cpuCullMs = performance.now() - tCull0;
       // Fish & swaying semi-transparent underwater vegetation: seen under water up to 58 m, from air close by.
       if (camY < waveHere + 55) {
-        fishDraws = fishLife.collect(fishArr, uf, camX, camY, camZ, under ? 58 : 30, fishPack.ranges);
+        fishDraws = fishLife.collect(fishArr, uf, camX, camY, camZ, under ? 68 : 34, fishPack.ranges);
         if (fishDraws.end) device.queue.writeBuffer(fishInstB, 0, fishArr, 0, fishDraws.end * ISTRIDE);
         if (uwVegScatter.n) {
           uwVegScatter.pxw = uf[63] * 2 / viewH;
           uwVegScatter.fade = false;
-          uwVegDraws = uwVegScatter.collect(uwVegArr, 0, uf, camX, camY, camZ, under ? 56 : 36, 0);
+          uwVegDraws = uwVegScatter.collect(uwVegArr, 0, uf, camX, camY, camZ, under ? 72 : 40, 0);
           if (uwVegDraws.end) device.queue.writeBuffer(uwVegInstB, 0, uwVegArr.subarray(0, Math.min(uwVegDraws.end, uwVegCap) * ISTRIDE));
         }
       } else {

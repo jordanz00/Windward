@@ -581,6 +581,12 @@ fn shadeFarBed(wp: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
   var alb = mix(vec3<f32>(0.72, 0.66, 0.52), vec3<f32>(0.22, 0.28, 0.30), deep);
   alb = mix(alb, vec3<f32>(0.55, 0.50, 0.40), grain * 0.4 * (1.0 - deep));
   alb *= mix(vec3<f32>(0.7, 0.74, 0.72), vec3<f32>(1.0), sat(deep * 1.2));
+  // Far-bed living carpet so the open-ocean floor is not a blank sand plate.
+  let meadow = smoothstep(0.28, 0.64, n2(grainQ * 0.55 + vec2<f32>(6.2, 1.4))) * (1.0 - deep * 0.55);
+  let fernFar = smoothstep(0.34, 0.70, n2(grainQ * 0.72 + vec2<f32>(2.1, 8.8))) * smoothstep(0.15, 0.55, deep);
+  let swayF = 0.5 + 0.5 * sin(dot(wp.xz, vec2<f32>(0.82, 0.57)) * 5.4 + F.time * 1.15);
+  alb = mix(alb, mix(vec3<f32>(0.08, 0.26, 0.10), vec3<f32>(0.18, 0.44, 0.16), swayF), meadow * 0.62);
+  alb = mix(alb, mix(vec3<f32>(0.06, 0.20, 0.18), vec3<f32>(0.15, 0.38, 0.32), swayF), fernFar * 0.55);
   let sun = sunEUnder(wp.y);
   var light = sun * (0.35 + 0.65 * nl) + waterAmbAG(wp, n) * 1.15 + waterSideAG(wp, n);
   let foot = length(wp - F.camPos) * 2.0 * F.tanHalf / max(F.res.y, 1.0);
@@ -958,7 +964,8 @@ fn shadeWet(world: vec3<f32>, nrm: vec3<f32>, albedo: vec3<f32>, leaf: f32, glos
       let footU = length(toCam) * 2.0 * F.tanHalf / max(F.res.y, 1.0) / max(abs(V.y), 0.12);
       // P0-C: AG caustic peak ~1.65 (was 2.15) — coherent with present() UW lift 0.11 and Fresnel window.
       let agCaus = agSun * caustic(world, footU) * mix(1.65, 0.55, sat(d / 12.0));
-      var agLight = agSun * 0.94 + agAmb + agCaus + fill * (0.58 + 0.42 * (n.y * 0.5 + 0.5));
+      // Slightly richer underwater fill so the planted floor and water column read lit.
+      var agLight = agSun * 1.02 + agAmb * 1.08 + agCaus + fill * (0.66 + 0.42 * (n.y * 0.5 + 0.5));
       let agW = uk * mix(0.5, 0.95, sat(d / 1.8 + underK() * 0.35));
       light = mix(light, agLight, agW);
       let deepK = smoothstep(7.5, 14.0, d) * uk;

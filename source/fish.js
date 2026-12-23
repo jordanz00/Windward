@@ -1261,6 +1261,83 @@ function FishLife(world, reef, q, stacks) {
     else school(4, 2, home, 0.9, [home, [x, home[1], z - r * 1.6], [x - r * 1.5, home[1], z]].filter((p) => bedAt(p[0], p[2]) < -1.4), 10);
   }
 
+  // Open-ocean floor and water column beyond the east coral garden.
+  {
+    const lifeRnd = seeded(3381);
+    const trop = [];
+    for (const id of [0, 2, 3, 4, 7, 12, 13, 21, 22, 23, 26, 29]) {
+      if (FISH_SPECIES[id]) trop.push(id);
+    }
+    const nSchools = Math.round(22 + 16 * f);
+    for (let i = 0; i < nSchools; i++) {
+      const a = lifeRnd() * 6.2832;
+      const rad = 145 + lifeRnd() * 290;
+      const x = Math.cos(a) * rad, z = Math.sin(a) * rad;
+      const b = bedAt(x, z);
+      if (b > -1.45 || b < -24) continue;
+      const sp = trop[(lifeRnd() * trop.length) | 0];
+      if (sp == null) continue;
+      const pts = [];
+      for (let j = 0; j < 6; j++) {
+        const aa = a + j * 0.38;
+        const rr = rad + (lifeRnd() - 0.5) * 26;
+        const px = Math.cos(aa) * rr, pz = Math.sin(aa) * rr, pb = bedAt(px, pz);
+        if (pb > -1.35) continue;
+        pts.push([px, Math.min(-0.7, pb + 0.95 + lifeRnd() * 1.7), pz]);
+      }
+      const schoolish = sp === 0 || sp === 7 || sp === 13 || sp === 21 || sp === 23 || sp === 29;
+      const n = (schoolish ? 14 + lifeRnd() * 20 : 2 + lifeRnd() * 4) * Math.min(f + 0.12, 1.28);
+      if (pts.length > 2) school(sp, n, pts[0], 2.1, pts, 0);
+      else school(sp, Math.max(2, n * 0.55), [x, Math.min(-0.7, b + 1.1), z], 1.5, null, 0);
+    }
+    const crabSp = (typeof UW_SP0 === 'number' && UW_SP0 >= 0) ? UW_SP0 + 2 : -1;
+    const starSp = crabSp >= 0 ? crabSp + 1 : -1;
+    const urchSp = crabSp >= 0 ? crabSp + 2 : -1;
+    for (let i = 0; i < Math.round(40 + 22 * f); i++) {
+      const a = lifeRnd() * 6.2832;
+      const rad = 120 + lifeRnd() * 300;
+      const x = Math.cos(a) * rad, z = Math.sin(a) * rad;
+      const b = bedAt(x, z);
+      if (b > -0.42 || b < -16) continue;
+      if (crabSp >= 0 && lifeRnd() < 0.7) school(crabSp, 2 + ((lifeRnd() * 3) | 0), [x, b + 0.02, z], 2.0, null, 0);
+      if (starSp >= 0 && lifeRnd() < 0.62) school(starSp, 2 + ((lifeRnd() * 3) | 0), [x + 1.2, b + 0.01, z - 0.8], 2.1, null, 0);
+      if (urchSp >= 0 && lifeRnd() < 0.55) school(urchSp, 2 + ((lifeRnd() * 4) | 0), [x - 0.9, b + 0.01, z + 0.7], 1.5, null, 0);
+    }
+    // Shore / wet-sand crabs — existing benthic mesh, not a new land-animal system.
+    if (crabSp >= 0) {
+      for (let i = 0; i < Math.round(10 + 8 * f); i++) {
+        const a = lifeRnd() * 6.2832;
+        const rad = 95 + lifeRnd() * 55;
+        const x = Math.cos(a) * rad, z = Math.sin(a) * rad;
+        const b = bedAt(x, z);
+        if (b > 0.32 || b < -0.55) continue;
+        school(crabSp, 1 + ((lifeRnd() * 2) | 0), [x, Math.max(b + 0.02, 0.01), z], 1.6, null, 0);
+      }
+    }
+    // Extra blacktip patrols on the west and south shelves.
+    for (let i = 0; i < Math.round(1 + f); i++) {
+      const pts = ring(250 + i * 28, 8, 4.2, -2.6);
+      if (pts.length > 2) school(10, 1, pts[0], 2.4, pts, 0);
+    }
+    if (this.dolphinSp >= 0) {
+      const pts = ring(275, 9, 5.2, -1.4);
+      const deep = pts.filter((p) => bedAt(p[0], p[2]) < -4.2);
+      if (deep.length > 3) school(this.dolphinSp, 3 + ((lifeRnd() * 3) | 0), deep[0], 3.6, deep, 5.5);
+    }
+    if (FISH_SPECIES[8]) {
+      for (let i = 0; i < Math.round(1 + 0.8 * f); i++) {
+        const a = lifeRnd() * 6.2832, rad = 160 + lifeRnd() * 90;
+        const x = Math.cos(a) * rad, z = Math.sin(a) * rad, b = bedAt(x, z);
+        if (b > -1.1) continue;
+        school(8, 1, [x, Math.min(b + 0.7, -0.8), z], 2.4, null, 0);
+      }
+    }
+    if (FISH_SPECIES[9]) {
+      const pts = ring(230, 8, 3.4, -2.1);
+      if (pts.length > 2) school(9, 2, pts[0], 2.6, pts, 0);
+    }
+  }
+
   let N = 0;
   for (const s of S) { s.first = N; N += s.n; }
   this.n = N;
@@ -1806,7 +1883,8 @@ FishLife.prototype.stepBottom = function (i, s, sp, dt, time, ex, ey, ez) {
   const drag = Math.exp(-dt * 5);
   ux *= drag; uz *= drag;
   const nx = x + ux * dt, nz = z + uz * dt, nb = fieldSample(world, nx, nz);
-  if (nb < -0.3 && nb > (sp.benthic ? -14 : -4)) { x = nx; z = nz; } else { ux = 0; uz = 0; }
+  const maxBed = sp.benthic ? 0.42 : -0.3;
+  if (nb < maxBed && nb > (sp.benthic ? -14 : -4)) { x = nx; z = nz; } else { ux = 0; uz = 0; }
   const bed = fieldSample(world, x, z);
   this.px[i] = x; this.pz[i] = z; this.py[i] = bed + (sp.benthic ? 0.008 : L * 0.075);
   this.vx[i] = ux; this.vz[i] = uz;
