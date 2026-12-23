@@ -710,11 +710,14 @@ fn microSpec(N: vec3<f32>, V: vec3<f32>, L: vec3<f32>, rough: f32, F0: vec3<f32>
   let ndl = max(dot(N, L), 0.0);
   let d = ndh * ndh * (a2 - 1.0) + 1.0;
   let D = a2 / max(PI * d * d, 1e-6);
-  let k = (rough + 1.0) * (rough + 1.0) * 0.125;
-  let G = (ndv / (ndv * (1.0 - k) + k)) * (ndl / (ndl * (1.0 - k) + k));
+  // Heitz 2014 height-correlated Smith visibility (Filament / wgpu PBR).
+  // Same ALU class as the old Schlick-GGX G; grazing solids keep energy.
+  let lambdaV = ndl * sqrt(ndv * ndv * (1.0 - a2) + a2);
+  let lambdaL = ndv * sqrt(ndl * ndl * (1.0 - a2) + a2);
+  let vis = 0.5 / max(lambdaV + lambdaL, 1e-5);
   let hv = max(dot(H, V), 0.0);
   let Fr = F0 + (1.0 - F0) * pow5(1.0 - hv);
-  return Fr * (D * G * ndl) / max(4.0 * ndv, 1e-4);
+  return Fr * (D * vis * ndl);
 }
 
 // Shared dielectric BRDF params (P0-A). Leaves stay matte; wet solids use water F0 ~0.02.
@@ -3485,63 +3488,94 @@ fn depthNormal(px: vec2<i32>, dep: f32) -> vec3<f32> {
   return normalize(cross(r - o, u - o));
 }
 
-// Jimenez GTAO + screen-space bounce (SSGI). Temporal slice rotation. rgb = bounce, a = AO.
+fn clipPx(clip: vec4<f32>) -> vec2<f32> {
+  let ndc = clip.xy / max(clip.w, 1e-4);
+  return vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * F.res;
+}
+
+// Jimenez GTAO + screen-space bounce (SSGI). Horizon cosine on both sides of
+// each slice (XeGTAO scalar, no spatial denoise — denoise would soften High).
 fn giGather(px: vec2<i32>, dep: f32) -> vec4<f32> {
   if (dep >= 0.9995) { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
   let origin = worldAt(vec2<f32>(px) + 0.5, dep);
   let n = depthNormal(px, dep);
+  let viewV = normalize(F.camPos - origin);
   let lim = vec2<i32>(F.res) - vec2<i32>(1);
-  // Two spun rays × three taps (was 3×4). Wider spacing keeps similar AO radius at half the loads.
+  // Two spun rays. Both slice sides, three taps: GTAO visibility, same AO radius.
   let spin = fract(F.time * 0.37) * 3.1416;
   var occ = 0.0;
   var bounce = vec3<f32>(0.0);
   for (var s = 0; s < 2; s++) {
     let a = f32(s) * 1.5708 + 0.31 + spin;
     let dir = vec2<f32>(cos(a), sin(a));
-    var h = 0.0;
+    var hPos = -1.0;
+    var hNeg = -1.0;
     var b = vec3<f32>(0.0);
     for (var k = 1; k <= 3; k++) {
-      let sp = clamp(vec2<i32>(vec2<f32>(px) + dir * f32(k) * 5.5), vec2<i32>(0), lim);
-      let sd = textureLoad(sceneDepth, sp, 0);
-      if (sd >= 0.9995) { continue; }
-      let sw = worldAt(vec2<f32>(sp) + 0.5, sd);
-      let v = sw - origin;
-      let dist = length(v);
-      let w = sat(dot(n, v / max(dist, 1e-3))) * exp(-dist * 0.07);
-      h = max(h, w);
-      b += textureLoad(sceneTex, sp, 0).rgb * w;
+      let stepPx = dir * f32(k) * 5.5;
+      let spP = clamp(vec2<i32>(vec2<f32>(px) + stepPx), vec2<i32>(0), lim);
+      let sdP = textureLoad(sceneDepth, spP, 0);
+      if (sdP < 0.9995) {
+        let swP = worldAt(vec2<f32>(spP) + 0.5, sdP);
+        let vP = swP - origin;
+        let distP = length(vP);
+        let dirP = vP / max(distP, 1e-3);
+        hPos = max(hPos, dot(dirP, viewV));
+        let wP = sat(dot(n, dirP)) * exp(-distP * 0.07);
+        b += textureLoad(sceneTex, spP, 0).rgb * wP;
+      }
+      let spN = clamp(vec2<i32>(vec2<f32>(px) - stepPx), vec2<i32>(0), lim);
+      let sdN = textureLoad(sceneDepth, spN, 0);
+      if (sdN < 0.9995) {
+        let swN = worldAt(vec2<f32>(spN) + 0.5, sdN);
+        let vN = swN - origin;
+        let distN = length(vN);
+        let dirN = vN / max(distN, 1e-3);
+        hNeg = max(hNeg, dot(dirN, viewV));
+        let wN = sat(dot(n, dirN)) * exp(-distN * 0.07);
+        b += textureLoad(sceneTex, spN, 0).rgb * wN;
+      }
     }
-    occ += h;
+    // Cosine-weighted horizon: 0 = open, 1 = fully blocked. No half-res blur.
+    let vis = 1.0 - sat((max(hPos, 0.0) + max(hNeg, 0.0)) * 0.5);
+    occ += 1.0 - vis;
     bounce += b;
   }
   let ao = mix(1.0, 1.0 - occ * 0.34, 0.82);
-  return vec4<f32>(bounce * 0.26, ao);
+  return vec4<f32>(bounce * 0.18, ao);
 }
 fn gtao(px: vec2<i32>, dep: f32) -> f32 {
   return giGather(px, dep).a;
 }
 
-// Screen-space contact shadows along the sun (depth march). Complements the shadow maps.
+// Screen-space contact shadows along the sun. Pixel DDA (McGuire/Mara) so thin
+// leaflets stay on the projected ray. Same four-step budget as the world march.
 fn ssShadow(px: vec2<i32>, dep: f32) -> f32 {
   if (dep >= 0.9995 || F.sunDir.y < 0.02) { return 1.0; }
   let origin = worldAt(vec2<f32>(px) + 0.5, dep);
   let lim = vec2<i32>(F.res) - vec2<i32>(1);
-  var p = origin + F.sunDir * 0.07;
+  let start = origin + F.sunDir * 0.07;
+  let finish = start + F.sunDir * 1.12;
+  let clipA = F.viewProj * vec4<f32>(start, 1.0);
+  let clipB = F.viewProj * vec4<f32>(finish, 1.0);
+  if (clipA.w <= 1e-4 || clipB.w <= 1e-4) { return 1.0; }
+  let pxA = clipPx(clipA);
+  let pxB = clipPx(clipB);
   var occ = 0.0;
-  // Four longer strides cover ~same march length as the prior six short steps.
   for (var i = 0; i < 4; i++) {
-    p += F.sunDir * (0.16 + f32(i) * 0.11);
-    let clip = F.viewProj * vec4<f32>(p, 1.0);
-    if (clip.w <= 1e-4) { break; }
-    let ndc = clip.xy / clip.w;
-    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    let t = (f32(i) + 1.0) / 4.0;
+    let pix = mix(pxA, pxB, t);
+    let uv = pix / F.res;
     if (min(uv.x, uv.y) < 0.002 || max(uv.x, uv.y) > 0.998) { break; }
-    let sp = clamp(vec2<i32>(uv * F.res), vec2<i32>(0), lim);
+    let sp = clamp(vec2<i32>(pix), vec2<i32>(0), lim);
     let sd = textureLoad(sceneDepth, sp, 0);
     if (sd >= 0.9995) { continue; }
+    let rayP = mix(start, finish, t);
     let sw = worldAt(vec2<f32>(sp) + 0.5, sd);
     let along = dot(sw - origin, F.sunDir);
-    if (along > 0.04 && length(sw - p) < 0.42 + f32(i) * 0.08) {
+    let rayZ = length(rayP - F.camPos);
+    let scnZ = length(sw - F.camPos);
+    if (along > 0.04 && scnZ + 0.02 < rayZ && rayZ - scnZ < 0.48 + f32(i) * 0.08) {
       occ = max(occ, exp(-along * 0.35));
     }
   }
@@ -3555,41 +3589,75 @@ fn taaResolve(px: vec2<i32>, col: vec3<f32>, dep: f32) -> vec3<f32> {
   return col;
 }
 
-// Stochastic-style SSR against scene depth (pmndrs reflections / FFX SSSR idea, no Hi-Z).
+// Screen-space DDA SSR (McGuire/Mara, Babylon linear SSR without glossy blur).
+// Binary refine on hit (Three.js SSRNode binaryRefine). No Hi-Z pyramid, no
+// temporal denoise — those either cost more at native High pixels or ghost.
 // rgb = hit color, a = confidence. Miss → 0 so caller keeps sky/planar.
 fn ssrHit(origin: vec3<f32>, R: vec3<f32>, rough: f32) -> vec4<f32> {
   // Roughness cone: GGX-style jitter of the reflection ray (stochastic SSR).
+  // Pixel-locked hash. Time jitter boiled wet reflections and read as shimmer.
   // M1 ≥30: fewer depth marches under dyn pace; miss still falls back to sky/planar.
   if (F.dynPace >= 2.5) { return vec4<f32>(0.0); }
-  let jx = n2(origin.xz * 0.31 + vec2<f32>(F.time * 0.7, 3.1)) - 0.5;
-  let jy = n2(origin.xz * 0.27 + vec2<f32>(F.time * 0.51, 8.2)) - 0.5;
+  if (rough > 0.34) { return vec4<f32>(0.0); }
+  let jx = n2(origin.xz * 0.31 + vec2<f32>(3.1, 1.7)) - 0.5;
+  let jy = n2(origin.xz * 0.27 + vec2<f32>(8.2, 4.4)) - 0.5;
   var Rd = normalize(R + vec3<f32>(jx, 0.0, jy) * rough * 0.55);
-  var p = origin + Rd * 0.18;
+  let start = origin + Rd * 0.18;
+  let finish = origin + Rd * 6.4;
+  let clipA = F.viewProj * vec4<f32>(start, 1.0);
+  let clipB = F.viewProj * vec4<f32>(finish, 1.0);
+  if (clipA.w <= 1e-4 || clipB.w <= 1e-4) { return vec4<f32>(0.0); }
+  let pxA = clipPx(clipA);
+  let pxB = clipPx(clipB);
   let lim = vec2<i32>(F.res) - vec2<i32>(1);
   let ssrSteps = select(7, select(5, 3, F.dynPace >= 2.0), F.dynPace >= 1.0);
+  var prevT = 0.0;
+  var hitT = -1.0;
+  var hitSp = vec2<i32>(0);
   // Seven longer steps ≈ prior ten-step reach at pace 0; shorter under load.
   for (var i = 0; i < 7; i++) {
     if (i >= ssrSteps) { break; }
-    p += Rd * (0.36 + f32(i) * 0.18);
-    let clip = F.viewProj * vec4<f32>(p, 1.0);
-    if (clip.w <= 1e-4) { break; }
-    let ndc = clip.xy / clip.w;
-    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    let t = (f32(i) + 1.0) / f32(ssrSteps);
+    let pix = mix(pxA, pxB, t);
+    let uv = pix / F.res;
     if (min(uv.x, uv.y) < 0.004 || max(uv.x, uv.y) > 0.996) { break; }
-    let sp = clamp(vec2<i32>(uv * F.res), vec2<i32>(0), lim);
+    let sp = clamp(vec2<i32>(pix), vec2<i32>(0), lim);
     let sd = textureLoad(sceneDepth, sp, 0);
-    if (sd >= 0.9995) { continue; }
+    if (sd >= 0.9995) { prevT = t; continue; }
+    let rayP = mix(start, finish, t);
     let sw = worldAt(vec2<f32>(sp) + 0.5, sd);
     let along = dot(sw - origin, Rd);
-    if (along < 0.08) { continue; }
-    let err = length(sw - p);
-    if (err < 0.58 + f32(i) * 0.12) {
-      let edge = 1.0 - smoothstep(0.92, 0.998, max(abs(uv.x - 0.5), abs(uv.y - 0.5)) * 2.0);
-      let conf = sat(1.0 - rough * 2.4) * sat(1.0 - f32(i) / 7.0) * edge;
-      return vec4<f32>(textureLoad(sceneTex, sp, 0).rgb, conf);
+    if (along < 0.08) { prevT = t; continue; }
+    let rayZ = length(rayP - F.camPos);
+    let scnZ = length(sw - F.camPos);
+    let thick = 0.55 + t * 1.15;
+    if (scnZ + 0.04 < rayZ && (rayZ - scnZ) < thick && length(sw - rayP) < thick) {
+      hitT = t;
+      hitSp = sp;
+      break;
     }
+    prevT = t;
   }
-  return vec4<f32>(0.0);
+  if (hitT < 0.0) { return vec4<f32>(0.0); }
+  var lo = prevT;
+  var hi = hitT;
+  for (var r = 0; r < 3; r++) {
+    let mid = 0.5 * (lo + hi);
+    let pix = mix(pxA, pxB, mid);
+    let sp = clamp(vec2<i32>(pix), vec2<i32>(0), lim);
+    let sd = textureLoad(sceneDepth, sp, 0);
+    if (sd >= 0.9995) { lo = mid; continue; }
+    let rayP = mix(start, finish, mid);
+    let sw = worldAt(vec2<f32>(sp) + 0.5, sd);
+    let rayZ = length(rayP - F.camPos);
+    let scnZ = length(sw - F.camPos);
+    if (scnZ <= rayZ + 0.05) { hi = mid; hitSp = sp; }
+    else { lo = mid; }
+  }
+  let uv = (vec2<f32>(hitSp) + vec2<f32>(0.5)) / F.res;
+  let edge = 1.0 - smoothstep(0.92, 0.998, max(abs(uv.x - 0.5), abs(uv.y - 0.5)) * 2.0);
+  let conf = sat(1.0 - rough * 2.4) * sat(1.0 - hi) * edge;
+  return vec4<f32>(textureLoad(sceneTex, hitSp, 0).rgb, conf);
 }
 
 // Reflection resolve shared by wet film / water / SSFR (sky → planar → SSR).

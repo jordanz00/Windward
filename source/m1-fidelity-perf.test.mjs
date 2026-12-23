@@ -113,4 +113,5 @@ test('High boots sharp: full pixels, no silhouette ghost mix', () => {
   assert.match(shaders, /textureLoad\(airTex, p, 0\)/);
   assert.equal(shaders.includes('(acc + tapAcc) * (0.08 / 9.0)'), false);
   assert.match(shaders, /Spatial bloom is off/);
+  assert.match(app, /maxAnisotropy: 4/);
 });

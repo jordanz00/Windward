@@ -3375,7 +3375,8 @@ async function main() {
     const bgUBN = groupOf(device, ubLayout, [nbuf]);
     const nearRows = [0, 0];
     const sky = createSky(device, { dim: q.sky, format: sceneFmt, layouts: skyLayouts });
-    const skySamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'clamp-to-edge' });
+    // Anisotropic sky (WebGPU samplerParameters). Grazing panorama stays sharp; no mip blur.
+    const skySamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: 4, addressModeU: 'repeat', addressModeV: 'clamp-to-edge' });
     const starBuf = astroStarBuffer(device);
     const noiseView = sky.noise.createView();
     let skyFor = null, skyPace = 1, cloudOwn = false, cloudOwnBake = false;
