@@ -25,6 +25,7 @@ check('underwater.js stays in the critical list', underAt > 0 && underAt < world
 check('app.js no longer owns the mesh or audio constructors', !app.includes('function Mesh(') && !app.includes('function makePalm(') && !app.includes('function makeAudio(') && !app.includes('function smooth01('));
 check('placement and the sea height stay in app.js', app.includes('new Scatter(') && app.includes('function waveY(') && app.includes('makePalm('));
 check('vsShore and vsBreaker are still not compiled', app.includes('vsShore / vsBreaker stay in the shader') && !app.includes("entryPoint: 'vsShore'") && !app.includes("entryPoint: 'vsBreaker'"));
+check('plant compact holds 512 draws and scatters with an atomic slot', app.includes('PLANT_DRAW_CAP = 512') && app.includes('atomicAdd(&slots[d], 1u)'));
 
 function mix(h, n) {
   const prime = 0x100000001b3n;
@@ -254,8 +255,33 @@ for (let i = 0; i < sc.packed.idx.length; i++) {
 }
 check('packed palm bytes match', ph.toString(16).padStart(16, '0') === '13ccb3f00415893e', ph.toString(16));
 
+{
+  const near = ctx.makeTree(31, 0);
+  const card = ctx.makeTreeCard(31, 8.2, 5.4, [0.3, 0.22, 0.15], [0.09, 0.33, 0.07], near);
+  const verts = card.pos.length / 3;
+  let minY = Infinity, maxY = -Infinity, minX = Infinity, maxX = -Infinity;
+  for (let i = 0; i < verts; i++) {
+    minY = Math.min(minY, card.pos[i * 3 + 1]);
+    maxY = Math.max(maxY, card.pos[i * 3 + 1]);
+    minX = Math.min(minX, card.pos[i * 3]);
+    maxX = Math.max(maxX, card.pos[i * 3]);
+  }
+  check('far tree card is a baked silhouette, not two solid quads', verts > 80 && card.idx.length > 120, 'verts ' + verts);
+  let nearMinY = Infinity, nearMaxY = -Infinity, nearMinX = Infinity, nearMaxX = -Infinity;
+  for (let i = 0; i < near.pos.length / 3; i++) {
+    nearMinY = Math.min(nearMinY, near.pos[i * 3 + 1]);
+    nearMaxY = Math.max(nearMaxY, near.pos[i * 3 + 1]);
+    nearMinX = Math.min(nearMinX, near.pos[i * 3]);
+    nearMaxX = Math.max(nearMaxX, near.pos[i * 3]);
+  }
+  const cardH = maxY - minY, nearH = nearMaxY - nearMinY;
+  const cardW = maxX - minX, nearW = nearMaxX - nearMinX;
+  check('far tree card keeps the near tree bounds', Math.abs(cardH - nearH) < nearH * 0.2 && Math.abs(cardW - nearW) < nearW * 0.35,
+    `card ${cardW.toFixed(2)} x ${cardH.toFixed(2)} near ${nearW.toFixed(2)} x ${nearH.toFixed(2)}`);
+}
+
 if (failed) {
   console.error('world-gen-check FAIL (' + failed + ')');
   process.exit(1);
 }
-console.log('world-gen-check passed (' + (expected.length + 7) + ' locks)');
+console.log('world-gen-check passed (' + (expected.length + 8) + ' locks)');

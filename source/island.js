@@ -444,8 +444,14 @@ function erodeLand(data, res, span) {
         for (let t = 0; t < 8; t++) mean += h[k + nbOff[t]];
         mean *= 0.125;
         // Valley concavity stands in for moisture: wet talus slumps sooner.
-        const wet = Math.min(1, Math.max(0, (mean - h[k]) * 0.22));
-        const talus = step * (0.78 - 0.22 * wet);
+        // Inland damp is the coastal channel and is usually dry here; hydraulic water adds the rest later.
+        const damp = Math.min(1, Math.max(0, data[k * 4 + 1]));
+        const wet = Math.min(1, Math.max(0, (mean - h[k]) * 0.22) + damp * 0.35);
+        // Root cohesion: gentle inland slopes hold a higher talus angle. Steep faces still shed.
+        let slope = 0;
+        for (let t = 0; t < 8; t++) slope = Math.max(slope, Math.abs(h[k] - h[k + nbOff[t]]) / nbDist[t]);
+        const roots = (h[k] > 3.2 && slope < 0.62) ? 0.16 * (1 - slope / 0.62) * (0.55 + 0.45 * damp) : 0;
+        const talus = step * (0.78 - 0.22 * wet + roots);
         let drop = 0;
         for (let t = 0; t < 8; t++) {
           const d = h[k] - h[k + nbOff[t]];
@@ -465,11 +471,25 @@ function erodeLand(data, res, span) {
   }
   const water = new Float32Array(n);
   const sed = new Float32Array(n);
+  const moist = new Float32Array(n);
+  for (let k = 0; k < n; k++) moist[k] = Math.min(1, Math.max(0, data[k * 4 + 1]));
+  // Orographic rain. Trade wind arrives from the west, the windward cliffs.
+  // A cell above its upwind neighbour gains moisture; the lee dries. Beach stays frozen.
+  for (let j = 1; j < res - 1; j++) {
+    for (let i = 1; i < res - 1; i++) {
+      const k = j * res + i;
+      if (h[k] <= 2.2) continue;
+      const rise = h[k] - h[k - 1];
+      const oro = Math.max(-0.35, Math.min(1, rise / (step * 0.28)));
+      moist[k] = Math.min(1, Math.max(0, moist[k] + 0.22 * oro));
+    }
+  }
   for (let iter = 0; iter < 6; iter++) {
-    for (let k = 0; k < n; k++) if (h[k] > 2.2) water[k] += 0.010;
+    for (let k = 0; k < n; k++) if (h[k] > 2.2) water[k] += 0.010 * (0.72 + 0.28 * moist[k]);
     const nextH = h.slice();
     const nextW = water.slice();
     const nextS = sed.slice();
+    const nextM = moist.slice();
     for (let j = 1; j < res - 1; j++) {
       for (let i = 1; i < res - 1; i++) {
         const k = j * res + i;
@@ -477,25 +497,39 @@ function erodeLand(data, res, span) {
         const surf = h[k] + water[k];
         let wsum = 0;
         const drop = [0, 0, 0, 0, 0, 0, 0, 0];
+        const head = [0, 0, 0, 0, 0, 0, 0, 0];
         for (let t = 0; t < 8; t++) {
           const nk = k + nbOff[t];
-          const d = (surf - (h[nk] + water[nk])) / nbDist[t];
-          if (d > 0) { drop[t] = d * d; wsum += drop[t]; }
+          const dh = surf - (h[nk] + water[nk]);
+          const d = dh / nbDist[t];
+          if (d > 0) { drop[t] = d * d; head[t] = dh; wsum += drop[t]; }
         }
         if (wsum < 1e-8) continue;
-        const outflow = Math.min(water[k] * 0.55, 0.04);
-        let slopeAcc = 0;
+        // FD8 flow. Virtual-pipe flux: each edge takes a share, and the cell cannot pay out more water than it holds.
+        let fluxSum = 0;
+        const flux = [0, 0, 0, 0, 0, 0, 0, 0];
         for (let t = 0; t < 8; t++) {
           if (drop[t] <= 0) continue;
+          flux[t] = Math.min(water[k], head[t] * step * 0.22) * (drop[t] / wsum);
+          fluxSum += flux[t];
+        }
+        const outflow = Math.min(water[k] * 0.55, 0.04, fluxSum);
+        const scale = fluxSum > 1e-8 ? outflow / fluxSum : 0;
+        let slopeAcc = 0;
+        for (let t = 0; t < 8; t++) {
+          if (flux[t] <= 0) continue;
           const nk = k + nbOff[t];
-          const share = outflow * (drop[t] / wsum);
+          const share = flux[t] * scale;
           nextW[k] -= share;
           nextW[nk] += share;
-          slopeAcc += drop[t] / wsum * ((surf - (h[nk] + water[nk])) / nbDist[t]);
+          slopeAcc += (drop[t] / wsum) * (head[t] / nbDist[t]);
         }
+        nextM[k] = Math.min(1, moist[k] * 0.92 + water[k] * 4.0);
         const cap = 0.06 * Math.max(0, slopeAcc) * outflow;
+        // Shear gate: pickup only after the slope clears a small threshold, scaled by moisture.
+        const shear = Math.max(0, slopeAcc - 0.018);
         if (sed[k] < cap) {
-          const take = Math.min(cap - sed[k], Math.max(0, h[k] - 2.25) * 0.03);
+          const take = Math.min(cap - sed[k], Math.max(0, h[k] - 2.25) * 0.03 * shear / Math.max(slopeAcc, 0.018) * (0.65 + 0.35 * moist[k]));
           nextH[k] -= take;
           nextS[k] += take;
         } else {
@@ -505,7 +539,7 @@ function erodeLand(data, res, span) {
         }
       }
     }
-    h.set(nextH); water.set(nextW); sed.set(nextS);
+    h.set(nextH); water.set(nextW); sed.set(nextS); moist.set(nextM);
   }
   for (let k = 0; k < n; k++) {
     if (orig[k] > 2.2) {

@@ -23,6 +23,8 @@ const src = readFileSync(join(root, 'source/island.js'), 'utf8');
 assert(src.includes('function erodeLand'), 'erodeLand exists');
 assert(src.includes('if (pass === 1 && j1 === res) erodeLand(data, res, span);'), 'erosion runs after the height and damp fills');
 assert(src.includes('FD8 flow'), 'hydraulic step uses 8-neighbour flow');
+assert(src.includes('Orographic rain'), 'inland rain follows the windward rise');
+assert(src.includes('Root cohesion'), 'gentle inland slopes keep a higher talus angle');
 
 const res = 96;
 const span = 420;

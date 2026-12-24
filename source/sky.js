@@ -67,6 +67,227 @@ fn fit(x: f32, mid: f32, half: f32) -> f32 { return clamp(0.5 + (x - mid) / (2.0
 // Measured middle and half-range of each raw channel (2nd to 98th percentile).
 const SKY_NOISE_NORM = { NORM_R: '0.704, 0.245', NORM_G: '0.484, 0.253', NORM_B: '0.483, 0.259', NORM_A: '0.0, 0.5' };
 
+// Hillaire LUTs. Transmittance keeps the same chapScale Rayleigh fit as sunDepth.
+const SKY_LUT_WGSL = `
+struct LutU {
+  sunX: f32,
+  sunY: f32,
+  sunZ: f32,
+  camH: f32,
+  slice: f32,
+  pad0: f32,
+  pad1: f32,
+  pad2: f32,
+}
+@group(0) @binding(0) var<uniform> L: LutU;
+@group(0) @binding(1) var transOut: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(2) var transTex: texture_2d<f32>;
+@group(0) @binding(3) var lutSamp: sampler;
+@group(0) @binding(4) var multiOut: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(5) var multiTex: texture_2d<f32>;
+@group(0) @binding(6) var skyOut: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(7) var aerialOut: texture_storage_2d_array<rgba16float, write>;
+
+const RE: f32 = 6360.0;
+const BR = vec3<f32>(5.8e-3, 13.5e-3, 33.1e-3);
+const BO = vec3<f32>(1.3e-3, 3.8e-3, 0.2e-3);
+fn mieB() -> f32 { return 16.2e-3; }
+fn chap(X: f32, h: f32, c: f32) -> f32 {
+  let q = sqrt(X + h);
+  if (c >= 0.0) { return q / (q * c + 1.0) * exp(-h); }
+  let x0 = sqrt(1.0 - c * c) * (X + h);
+  return 2.0 * sqrt(x0) * exp(min(X - x0, 60.0)) - q / (1.0 - q * c) * exp(-h);
+}
+fn chapScale(c: f32) -> f32 {
+  let u = clamp(1.0 - c, 0.0, 1.0);
+  let s = 1.0 + u * u * (0.16 + 0.13 * u);
+  let w = smoothstep(-0.015, 0.02, c);
+  return mix(1.0, s, w);
+}
+fn sunDepth(h: f32, c: f32) -> vec3<f32> {
+  return (BR + BO) * (8.0 * chap(795.0, h / 8.0, c) * chapScale(c)) + vec3<f32>(mieB() * 1.2 * chap(5300.0, h / 1.2, c));
+}
+fn airHit(p: vec3<f32>, d: vec3<f32>) -> f32 {
+  let b = dot(p, d);
+  return -b + sqrt(max(b * b - dot(p, p) + 6420.0 * 6420.0, 0.0));
+}
+fn transUV(h: f32, c: f32) -> vec2<f32> {
+  return vec2<f32>(clamp(c * 0.5 + 0.5, 0.0, 1.0), clamp(h / 100.0, 0.0, 1.0));
+}
+fn ozone(h: f32) -> f32 { return max(0.0, 1.0 - abs(h - 25.0) / 15.0); }
+fn hitsGround(h: f32, c: f32) -> bool {
+  let oy = RE + h;
+  let b = oy * c;
+  let disc = b * b - oy * oy + RE * RE;
+  if (disc < 0.0) { return false; }
+  return (-b - sqrt(disc)) > 0.001;
+}
+// Marched optical depth. chapScale stays on the fallback Chapman column.
+fn marchOD(h: f32, c: f32) -> vec3<f32> {
+  if (hitsGround(h, c)) { return vec3<f32>(80.0); }
+  let horiz = sqrt(max(1.0 - c * c, 0.0));
+  let o = vec3<f32>(0.0, RE + h, 0.0);
+  let dir = vec3<f32>(horiz, c, 0.0);
+  let span = airHit(o, dir);
+  var od = vec3<f32>(0.0);
+  for (var i = 0; i < 32; i++) {
+    let t = span * (f32(i) + 0.5) / 32.0;
+    let p = o + dir * t;
+    let hh = max(length(p) - RE, 0.0);
+    let ds = span / 32.0;
+    od += (BR * exp(-hh / 8.0) + BO * ozone(hh) + vec3<f32>(mieB() * 1.2 * exp(-hh / 1.2))) * ds;
+  }
+  return od;
+}
+fn sunTrans(h: f32, c: f32) -> vec3<f32> {
+  return textureSampleLevel(transTex, lutSamp, transUV(h, c), 0.0).rgb;
+}
+fn phaseR(mu: f32) -> f32 { return 0.0597 * (1.0 + mu * mu); }
+fn phaseM(mu: f32) -> f32 {
+  let g = 0.8;
+  return 0.1194 * ((1.0 - g * g) * (1.0 + mu * mu)) / ((2.0 + g * g) * pow(1.0 + g * g - 2.0 * g * mu, 1.5));
+}
+
+@compute @workgroup_size(8, 8)
+fn bakeTrans(@builtin(global_invocation_id) id: vec3<u32>) {
+  if (id.x >= 256u || id.y >= 64u) { return; }
+  let keepU = L.pad0 * 0.0;
+  let c = (f32(id.x) + 0.5) / 256.0 * 2.0 - 1.0 + keepU;
+  let h = (f32(id.y) + 0.5) / 64.0 * 100.0;
+  let tr = exp(-min(marchOD(h, c), vec3<f32>(60.0)));
+  textureStore(transOut, vec2<i32>(i32(id.x), i32(id.y)), vec4<f32>(tr, 1.0));
+}
+
+@compute @workgroup_size(8, 8)
+fn bakeMulti(@builtin(global_invocation_id) id: vec3<u32>) {
+  if (id.x >= 32u || id.y >= 32u) { return; }
+  let c = (f32(id.x) + 0.5) / 32.0 * 2.0 - 1.0 + L.pad0 * 0.0;
+  let h = (f32(id.y) + 0.5) / 32.0 * 100.0;
+  let sun = vec3<f32>(sqrt(max(1.0 - c * c, 0.0)), c, 0.0);
+  var second = vec3<f32>(0.0);
+  var feed = vec3<f32>(0.0);
+  // Hillaire multi-scatter: isotropic second bounce, then the infinite series.
+  for (var iy = 0; iy < 6; iy++) {
+    for (var ix = 0; ix < 6; ix++) {
+      let u = (f32(ix) + 0.5) / 6.0;
+      let v = (f32(iy) + 0.5) / 6.0;
+      let z = 1.0 - 2.0 * u;
+      let rxy = sqrt(max(1.0 - z * z, 0.0));
+      let phi = v * 6.2831853;
+      let dir = vec3<f32>(rxy * cos(phi), z, rxy * sin(phi));
+      let o = vec3<f32>(0.0, RE + h, 0.0);
+      var span = airHit(o, dir);
+      if (hitsGround(h, dir.y)) {
+        let oy = RE + h;
+        let b = oy * dir.y;
+        span = max(-b - sqrt(max(b * b - oy * oy + RE * RE, 0.0)), 0.0);
+      }
+      var thr = vec3<f32>(1.0);
+      var gathered = vec3<f32>(0.0);
+      for (var s = 0; s < 8; s++) {
+        let t = span * (f32(s) + 0.5) / 8.0;
+        let p = o + dir * t;
+        let r = length(p);
+        let hh = max(r - RE, 0.0);
+        let ds = span / 8.0;
+        let dnR = exp(-hh / 8.0) * ds;
+        let dnM = exp(-hh / 1.2) * ds;
+        let ts = sunTrans(hh, dot(p, sun) / r);
+        let scatter = BR * dnR + vec3<f32>(mieB() * dnM);
+        gathered += thr * ts * scatter * 0.0796;
+        feed += thr * scatter * 0.0796;
+        let ext = (BR + BO) * dnR + vec3<f32>(mieB() * dnM);
+        thr *= exp(-min(ext, vec3<f32>(20.0)));
+      }
+      second += gathered;
+    }
+  }
+  second /= 36.0;
+  feed /= 36.0;
+  let ms = second / max(vec3<f32>(1.0) - feed, vec3<f32>(0.05));
+  textureStore(multiOut, vec2<i32>(i32(id.x), i32(id.y)), vec4<f32>(ms, 1.0));
+}
+
+fn skyRadiance(rd: vec3<f32>, h0: f32) -> vec4<f32> {
+  let sun = normalize(vec3<f32>(L.sunX, L.sunY, L.sunZ));
+  let d = normalize(rd);
+  let o = vec3<f32>(0.0, RE + h0, 0.0);
+  let tmax = airHit(o, d);
+  let mu = dot(d, sun);
+  var od = vec2<f32>(0.0);
+  var sum = vec3<f32>(0.0);
+  var thr = vec3<f32>(1.0);
+  for (var i = 0; i < 16; i++) {
+    let f0 = pow(f32(i) / 16.0, 2.0);
+    let f1 = pow(f32(i + 1) / 16.0, 2.0);
+    let p = o + d * tmax * (f0 + f1) * 0.5;
+    let r = length(p);
+    let h = max(r - RE, 0.0);
+    let dn = vec2<f32>(exp(-h / 8.0), exp(-h / 1.2)) * tmax * (f1 - f0);
+    od += dn;
+    let c = dot(p, sun) / r;
+    let ts = sunTrans(h, c);
+    let ms = textureSampleLevel(multiTex, lutSamp, vec2<f32>(c * 0.5 + 0.5, clamp(h / 100.0, 0.0, 1.0)), 0.0).rgb;
+    let scatter = BR * dn.x * phaseR(mu) + vec3<f32>(mieB() * dn.y * phaseM(mu));
+    sum += thr * ts * scatter;
+    sum += thr * ms * (BR * dn.x + vec3<f32>(mieB() * dn.y)) * 0.0796;
+    let view = (BR + BO) * dn.x + mieB() * dn.y;
+    thr *= exp(-min(view, vec3<f32>(20.0)));
+  }
+  let trans = exp(-min((BR + BO) * od.x + mieB() * od.y, vec3<f32>(20.0)));
+  let tMean = max((trans.x + trans.y + trans.z) * 0.333, 0.02);
+  // Solar scale puts the phased march in the same numeric band as the previous sky sample.
+  return vec4<f32>(sum * 72.0, tMean);
+}
+
+@compute @workgroup_size(8, 8)
+fn bakeSkyView(@builtin(global_invocation_id) id: vec3<u32>) {
+  if (id.x >= 192u || id.y >= 108u) { return; }
+  let u = (f32(id.x) + 0.5) / 192.0;
+  let v = (f32(id.y) + 0.5) / 108.0;
+  let az = (u - 0.5) * 6.2831853;
+  let el = v * v * (1.5708 + 0.05) - 0.05;
+  let rd = vec3<f32>(cos(el) * cos(az), sin(el), cos(el) * sin(az));
+  textureStore(skyOut, vec2<i32>(i32(id.x), i32(id.y)), skyRadiance(rd, L.camH));
+}
+
+@compute @workgroup_size(8, 8)
+fn bakeAerial(@builtin(global_invocation_id) id: vec3<u32>) {
+  let dim = textureDimensions(aerialOut);
+  if (id.x >= dim.x || id.y >= dim.y || id.z >= 4u) { return; }
+  let u = (f32(id.x) + 0.5) / f32(dim.x);
+  let v = (f32(id.y) + 0.5) / f32(dim.y);
+  let az = (u - 0.5) * 6.2831853;
+  let el = v * v * (1.5708 + 0.05) - 0.05;
+  let rd = vec3<f32>(cos(el) * cos(az), sin(el), cos(el) * sin(az));
+  // Slice z is z*6 km, matching airMix's dist/6000 m sample.
+  let dist = f32(id.z) * 6.0;
+  let sun = normalize(vec3<f32>(L.sunX, L.sunY, L.sunZ));
+  let d = normalize(rd);
+  let o = vec3<f32>(0.0, RE + L.camH, 0.0);
+  let span = min(dist, airHit(o, d));
+  let mu = dot(d, sun);
+  var sum = vec3<f32>(0.0);
+  var thr = vec3<f32>(1.0);
+  for (var i = 0; i < 8; i++) {
+    let t = span * (f32(i) + 0.5) / 8.0;
+    let p = o + d * t;
+    let r = length(p);
+    let h = max(r - RE, 0.0);
+    let ds = span / 8.0;
+    let dnR = exp(-h / 8.0) * ds;
+    let dnM = exp(-h / 1.2) * ds;
+    let ts = sunTrans(h, dot(p, sun) / r);
+    let ms = textureSampleLevel(multiTex, lutSamp, vec2<f32>(dot(p, sun) / r * 0.5 + 0.5, clamp(h / 100.0, 0.0, 1.0)), 0.0).rgb;
+    sum += thr * ts * (BR * dnR * phaseR(mu) + vec3<f32>(mieB() * dnM * phaseM(mu)));
+    sum += thr * ms * (BR * dnR + vec3<f32>(mieB() * dnM)) * 0.0796;
+    thr *= exp(-min((BR + BO) * dnR + vec3<f32>(mieB() * dnM), vec3<f32>(20.0)));
+  }
+  let tMean = max((thr.x + thr.y + thr.z) * 0.333, 0.02);
+  textureStore(aerialOut, vec2<i32>(i32(id.x), i32(id.y)), i32(id.z), vec4<f32>(sum * 72.0, tMean));
+}
+`;
+
 function createSky(device, o) {
   const N = SKY_NOISE_N, W = o.dim[0], H = o.dim[1], NS = o.dim[2], CSN = o.dim[3], WXN = 512;
   const T = GPUTextureUsage;
@@ -88,16 +309,69 @@ function createSky(device, o) {
   const layer = (i, mip) => pano.createView({ dimension: '2d', baseArrayLayer: i, arrayLayerCount: 1, baseMipLevel: mip, mipLevelCount: 1 });
   const wx = targetOf(device, WXN, WXN, o.format).createView(), shade = targetOf(device, CSN, CSN, o.format).createView();
   const samp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
+  const lutSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
+  const transTex = device.createTexture({ size: [256, 64], format: 'rgba16float', usage: T.STORAGE_BINDING | T.TEXTURE_BINDING });
+  const multiTex = device.createTexture({ size: [32, 32], format: 'rgba16float', usage: T.STORAGE_BINDING | T.TEXTURE_BINDING });
+  const skyViewTex = device.createTexture({ size: [192, 108], format: 'rgba16float', usage: T.STORAGE_BINDING | T.TEXTURE_BINDING });
+  let aerialTex = null;
+  const transView = transTex.createView();
+  const multiView = multiTex.createView();
+  const skyViewView = skyViewTex.createView();
+  const lutU = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const lutF = new Float32Array(8);
+  const lutMod = device.createShaderModule({ code: SKY_LUT_WGSL });
+  const lutPipe = (entry) => device.createComputePipeline({ layout: 'auto', compute: { module: lutMod, entryPoint: entry } });
+  const transPipe = lutPipe('bakeTrans');
+  const multiPipe = lutPipe('bakeMulti');
+  const skyViewPipe = lutPipe('bakeSkyView');
+  const aerialPipe = lutPipe('bakeAerial');
+  const transBG = device.createBindGroup({ layout: transPipe.getBindGroupLayout(0), entries: [
+    { binding: 0, resource: { buffer: lutU } }, { binding: 1, resource: transTex.createView() }
+  ] });
+  const multiBG = device.createBindGroup({ layout: multiPipe.getBindGroupLayout(0), entries: [
+    { binding: 0, resource: { buffer: lutU } }, { binding: 2, resource: transView }, { binding: 3, resource: lutSamp }, { binding: 4, resource: multiTex.createView() }
+  ] });
+  const skyViewBG = device.createBindGroup({ layout: skyViewPipe.getBindGroupLayout(0), entries: [
+    { binding: 0, resource: { buffer: lutU } }, { binding: 2, resource: transView }, { binding: 3, resource: lutSamp },
+    { binding: 5, resource: multiView }, { binding: 6, resource: skyViewTex.createView() }
+  ] });
+  let aerialBG = null;
+  const bakeLuts = (sunX, sunY, sunZ, camY) => {
+    lutF[0] = sunX; lutF[1] = sunY; lutF[2] = sunZ; lutF[3] = Math.max(camY, 2) * 0.001;
+    device.queue.writeBuffer(lutU, 0, lutF);
+    const enc = device.createCommandEncoder();
+    const run = (pipe, bg, x, y, z) => {
+      const cp = enc.beginComputePass();
+      cp.setPipeline(pipe); cp.setBindGroup(0, bg); cp.dispatchWorkgroups(x, y, z || 1);
+      cp.end();
+    };
+    run(transPipe, transBG, 32, 8);
+    run(multiPipe, multiBG, 4, 4);
+    run(skyViewPipe, skyViewBG, 24, 14);
+    if (aerialBG) run(aerialPipe, aerialBG, 16, 16, 4);
+    device.queue.submit([enc.finish()]);
+  };
+  bakeLuts(0.25, 0.72, 0.35, 8);
+  let lutSun = [0.25, 0.72, 0.35, 8];
   const nv = noise.createView();
   const L = o.layouts;
-  const groups = [groupOf(device, L[0], [nv, samp], 8), groupOf(device, L[1], [nv, samp, wx], 8), groupOf(device, L[2], [nv, samp, wx, shade], 8),
+  const groups = [groupOf(device, L[0], [nv, samp], 8), groupOf(device, L[1], [nv, samp, wx], 8),
+    groupOf(device, L[2], [nv, samp, wx, shade, null, null, null, null, null, transView, multiView, skyViewView], 8),
     groupOf(device, L[3], [null, samp, null, null, pano.createView({ dimension: '2d-array', mipLevelCount: 1 })], 8)];
   // The gathered sky again, as a source: only the small mip, so the mip beside it can be drawn into.
   const irrGroup = groupOf(device, L[3], [null, samp, null, null, pano.createView({ dimension: '2d-array', baseMipLevel: 4, mipLevelCount: 1 })], 8);
   const wxPass = passOf(wx), shadePass = passOf(shade), panoPass = [passOf(layer(0, 0)), passOf(layer(1, 0))], dimPass = passOf(layer(0, 4)), irrPass = passOf(layer(0, 3));
   let count = -1, todo = 0, tick = 0;
   return {
-    view: pano.createView({ dimension: '2d-array' }), shade: shade, wx: wx, noise: noise, samp: samp, nSamp: samp, pano: pano,
+    view: pano.createView({ dimension: '2d-array' }), shade: shade, wx: wx, noise: noise, samp: samp, nSamp: samp, pano: pano, trans: transView,
+    bindAerial(tex) {
+      aerialTex = tex;
+      aerialBG = device.createBindGroup({ layout: aerialPipe.getBindGroupLayout(0), entries: [
+        { binding: 0, resource: { buffer: lutU } }, { binding: 2, resource: transView }, { binding: 3, resource: lutSamp },
+        { binding: 5, resource: multiView }, { binding: 7, resource: tex.createView({ dimension: '2d-array', baseArrayLayer: 13, arrayLayerCount: 4, baseMipLevel: 0, mipLevelCount: 1 }) }
+      ] });
+      bakeLuts(lutSun[0], lutSun[1], lutSun[2], lutSun[3]);
+    },
     // Bake everything again, at once: the weather was set, not drifted into.
     reset() { count = -1; },
     // Decide how many strips this frame bakes and tell the shaders where the blend stands.
@@ -108,8 +382,14 @@ function createSky(device, o) {
       arr[234] = (Math.max(1, Math.min(NS >> 2, pace)) + 2.5) / NS;
       arr[236] = W; arr[237] = H;
     },
-    encode(enc, pipes, ub) {
+    encode(enc, pipes, ub, sunX, sunY, sunZ, camY) {
       if (!pipes.skyBake || !pipes.weather || !pipes.cloudShadow || !pipes.skyDim) return;
+      const sx = sunX == null ? lutSun[0] : sunX, sy = sunY == null ? lutSun[1] : sunY, sz = sunZ == null ? lutSun[2] : sunZ;
+      const cy = camY == null ? lutSun[3] : camY;
+      if (Math.abs(sx - lutSun[0]) + Math.abs(sy - lutSun[1]) + Math.abs(sz - lutSun[2]) > 0.004 || Math.abs(cy - lutSun[3]) > 40) {
+        lutSun = [sx, sy, sz, cy];
+        bakeLuts(sx, sy, sz, cy);
+      }
       const one = (pass, pipe, group, k) => {
         const p = enc.beginRenderPass(pass);
         p.setPipeline(pipe); p.setBindGroup(0, ub); p.setBindGroup(1, group);
@@ -153,6 +433,9 @@ function skyWGSL() {
 // baked alternately a strip at a time, and what is read is a blend of the two.
 const SKY_E0: f32 = 0.05;
 const RE: f32 = 6360.0;
+@group(1) @binding(17) var transLut: texture_2d<f32>;
+@group(1) @binding(18) var multiLut: texture_2d<f32>;
+@group(1) @binding(19) var skyViewLut: texture_2d<f32>;
 // How far from the island the weather map and the cloud-shadow map have half their texels.
 const WX_K: f32 = 30.0;
 const CS_K: f32 = 5.0;
@@ -206,6 +489,16 @@ fn sunDepth(h: f32, c: f32) -> vec3<f32> {
 // What is left of sunlight at height h. It reddens and fails as the sun goes down, and the
 // ground loses it before the cloud tops do.
 fn sunT(h: f32, c: f32) -> vec3<f32> { return exp(-min(sunDepth(max(h, 0.0), c), vec3<f32>(60.0))); }
+// Same UV as the LUT bake. The bake module is separate, so this shader carries its own copy.
+fn transUV(h: f32, c: f32) -> vec2<f32> {
+  return vec2<f32>(clamp(c * 0.5 + 0.5, 0.0, 1.0), clamp(h / 100.0, 0.0, 1.0));
+}
+// Cloud sun colour reads the marched transmittance LUT once the bake has landed.
+// Alpha 0 means the bake is not ready, and the Chapman sunT column stays the fallback.
+fn sunTLut(h: f32, c: f32) -> vec3<f32> {
+  let lut = textureSampleLevel(transLut, nSamp, transUV(max(h, 0.0), c), 0.0);
+  return select(sunT(h, c), lut.rgb, lut.a > 0.5);
+}
 fn airHit(p: vec3<f32>, d: vec3<f32>) -> f32 {
   let b = dot(p, d);
   return -b + sqrt(max(b * b - dot(p, p) + 6420.0 * 6420.0, 0.0));
@@ -218,6 +511,9 @@ struct Air { c: vec3<f32>, t: vec3<f32> }
 fn atmosphere(rd: vec3<f32>, h0: f32) -> Air {
   let bM = mieB();
   let d = normalize(vec3<f32>(rd.x, max(rd.y, 0.0), rd.z));
+  // Sky-view LUT. Alpha is the view transmittance written by the bake. Zero means the
+  // bake has not landed, and the 16-step march below stays the fallback.
+  let skyLut = textureSampleLevel(skyViewLut, nSamp, skyUV(d), 0.0);
   let o = vec3<f32>(0.0, RE + h0, 0.0);
   let tmax = airHit(o, d);
   var od = vec2<f32>(0.0);
@@ -263,6 +559,7 @@ fn atmosphere(rd: vec3<f32>, h0: f32) -> Air {
   let tMean = (tSun.x + tSun.y + tSun.z) * 0.333;
   let ms = mix(0.02, 0.028, sat(F.day.w)) * (1.0 + 0.45 * (1.0 - sat(tMean)));
   a.c = F.disc.rgb * 5.6 * (sR * BR * pR + sM * bM * pM * 0.44 + sS * ms);
+  if (skyLut.a > 0.001) { a.c = skyLut.rgb; }
   // Once the sun leaves the high sky the long path is the horizon, not the dome.
   // Overhead stays blue; the glow sits on the sun; the opposite horizon takes the
   // earth's shadow and the pink arch above it. Above ~24 deg this factor is zero,
@@ -293,6 +590,7 @@ fn atmosphere(rd: vec3<f32>, h0: f32) -> Air {
   let groundAlb = vec3<f32>(0.42, 0.40, 0.32);
   a.c += sunHere * groundAlb * hAir * 0.055 * (1.0 - sat(F.mood.y) * 0.5);
   a.t = exp(-((BR + BO) * od.x + bM * od.y));
+  if (skyLut.a > 0.001) { a.t = vec3<f32>(skyLut.a); }
   return a;
 }
 // The mean density of air between two heights, as a share of its density at the sea.
@@ -716,7 +1014,7 @@ struct SkyBake { @location(0) c: vec4<f32> }
       let bellyK = smoothstep(0.4, 0.02, hRel);
       let grade = topLit * belly * mix(1.0, mix(0.86, 1.18, anvilK) * mix(1.0, 0.8, bellyK), stormK);
       let fluff = mix(vec3<f32>(1.02, 1.0, 0.97), vec3<f32>(0.86, 0.90, 0.96), stormK);
-      let direct = lightC * select(sunT(p.y, sy), vec3<f32>(1.0), byMoon) * E * 0.78 * fluff;
+      let direct = lightC * select(sunTLut(p.y, sy), vec3<f32>(1.0), byMoon) * E * 0.78 * fluff;
       let ambFair = F.amb.rgb * (0.14 + 0.48 * hr);
       let ambStorm = vec3<f32>(0.18, 0.21, 0.28) * (0.28 + 0.5 * hr);
       let L = (direct + mix(ambFair, ambStorm, stormK)) * grade;
@@ -746,7 +1044,7 @@ struct SkyBake { @location(0) c: vec4<f32> }
             if (fA > 0.04) {
               let dm = fA * 0.42;
               let Em = cloudEnergy(mu, dm * 1.4, dm, stormK);
-              let Lm = lightC * select(sunT(pm.y, sy), vec3<f32>(1.0), byMoon) * Em * 0.4 + F.amb.rgb * 0.12;
+              let Lm = lightC * select(sunTLut(pm.y, sy), vec3<f32>(1.0), byMoon) * Em * 0.4 + F.amb.rgb * 0.12;
               let am = 1.0 - exp(-dm * 3.0);
               C += T * am * Lm * pathKeep(tm, h0, pm.y);
               T *= 1.0 - am;
@@ -774,7 +1072,7 @@ struct SkyBake { @location(0) c: vec4<f32> }
     let cov = sat((field - 0.76 + F.cldB.x * 0.85) * 2.2);
     let dc = sat((tuft.a * 0.6 + tuft.r * 0.4 - 0.4) * 2.4) * (0.25 + 0.75 * fb * fb) * cov;
     let aC = 1.0 - exp(-0.42 * dc / max((b + tc) / (Rc + C_HIGH - h0), 0.15));
-    let Lc = lightC * select(sunT(C_HIGH, sy), vec3<f32>(1.0), byMoon) * (0.22 + 0.26 * hg(mu, 0.6)) + F.amb.rgb * 0.28;
+    let Lc = lightC * select(sunTLut(C_HIGH, sy), vec3<f32>(1.0), byMoon) * (0.22 + 0.26 * hg(mu, 0.6)) + F.amb.rgb * 0.28;
     let keep = pathKeep(tc, h0, C_HIGH);
     back = air * (1.0 - aC * (1.0 - sat3((1.0 - keep) * span))) + aC * Lc * keep;
     open = 1.0 - aC;

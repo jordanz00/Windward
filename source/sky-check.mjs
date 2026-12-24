@@ -76,6 +76,10 @@ function columnKm(hKm, sy, H) {
 function tBlue(odKm) { return Math.exp(-Math.min(BRB * odKm, 60)); }
 
 assert(skySrc.includes('u * u * (0.16 + 0.13 * u)'), 'sky chapScale keeps the fitted polynomial');
+assert(skySrc.includes('fn marchOD(h: f32, c: f32)'), 'transmittance LUT marches optical depth');
+assert(!skySrc.includes('(vec3<f32>(1.0) - t) * 0.18'), 'multi-scatter LUT is no longer the (1-t)*0.18 stand-in');
+assert(skySrc.includes('let dist = f32(id.z) * 6.0;'), 'aerial slices sit at z*6 km, matching the 6000 m sample');
+assert(skySrc.includes('sum * 72.0'), 'phased sky march keeps the solar scale');
 assert(skySrc.includes('smoothstep(-0.015, 0.02, c)'), 'sky chapScale fades out under the horizon');
 assert(skySrc.includes('chap(795.0, h / 8.0, c) * chapScale(c)'), 'Rayleigh column uses chapScale');
 assert(!/mieB\(\) \* 1\.2 \* chap\(5300\.0, h \/ 1\.2, c\) \* chapScale/.test(skySrc), 'Mie column stays on the bare Chapman');
@@ -158,6 +162,10 @@ assert(shaderSrc.includes('lightColumn(pm, ld, max(nLight, 2))'), 'volume pass k
 assert(shaderSrc.includes('let bakeHemi = skyIrr(vec3<f32>(0.0, 1.0, 0.0));'), 'waterBody hemi uses skyIrr');
 assert(!shaderSrc.includes('crownLeaf * 0.28 * back'), 'crown mesh does not add a second RGB SSS lobe');
 assert(skySrc.includes('lightColumn(p, ld, i32(2.0 + cq))'), 'panorama bake keeps its tap count');
+assert(skySrc.includes('fn sunTLut('), 'cloud sun colour can read the transmittance LUT');
+assert(skySrc.slice(skySrc.indexOf('function skyWGSL')).includes('fn transUV(h: f32, c: f32)'), 'render sky carries the transmittance UV');
+assert(skySrc.includes('sunTLut(p.y, sy)'), 'panorama clouds use the transmittance LUT');
+assert(shaderSrc.includes('sunTLut(pm.y, F.sunTrue.y)'), 'volume clouds use the transmittance LUT');
 assert(skySrc.includes('0.08, 3.2'), 'light march length is clamped');
 
 function slab(y, y0, y1) {

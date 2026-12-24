@@ -287,9 +287,16 @@ assert(oceanSrc.includes('select(w, -w, half) * U.time'), 'evolve uses opposite 
 assert(!oceanSrc.includes('h0n.x, -h0n.y'), 'evolve no longer sums the partner into a standing wave');
 assert(oceanSrc.includes('smoothstep(0.82, 1.25, h)'), 'whitecap fold is the tall crest and does not rewrite η');
 assert(shaderSrc.includes('if (sDist >= 26.0 || sDist <= -1.4)'), 'open sea beyond 26 m is still outside the shore wave');
-assert(shaderSrc.includes('smoothstep(0.15, 0.62, jacFold)'), 'open-sea foam ramp meets the crest fold');
+assert(shaderSrc.includes('smoothstep(0.12, 0.58, jacFold)'), 'open-sea foam ramp meets the crest fold');
+assert(!oceanSrc.includes('round(wind.x * H.dt'), 'foam advection keeps a fractional texel step');
+assert(oceanSrc.includes('foamTap(0, vec2<f32>(ip) - wind * H.dt / 2.0)'), 'near foam advects by the metre step');
+assert(oceanSrc.includes('oceanSpace(nearXZ)'), 'foam injection reads the rotated cascade');
+assert(shaderSrc.includes('in.xz0 / 256.0 + vec2<f32>(0.5)'), 'foam sample is centred on the world origin');
+assert(shoreSrc.includes('let mu = 0.18;') && shoreSrc.includes('let depthThreshold = 0.42;'), 'narrow-range filter follows particle scale');
+assert(shoreSrc.includes('let rad = max(B.rad, 1);'), 'the blur kernel stays at the locked radius');
+assert(!shoreSrc.includes('groundFoam = max(groundFoam, wet0.z)'), 'wet sand does not freeze shore residue');
 {
-  const foamAt = (j) => smooth(0.15, 0.62, j);
+  const foamAt = (j) => smooth(0.12, 0.58, j);
   assert(foamAt(0.05) === 0, 'a mild Jacobian does not foam');
   assert(foamAt(0.34) > 0.2, `a crest fold of 0.34 reads as foam (${foamAt(0.34).toFixed(3)})`);
 }

@@ -129,6 +129,7 @@ ${COAST_GRID_WGSL}
 @group(1) @binding(6) var fluidAttrTex: texture_2d<f32>;
 @group(1) @binding(7) var airTex: texture_2d<f32>;
 @group(1) @binding(8) var histTex: texture_2d<f32>;
+@group(1) @binding(16) var velTex: texture_2d<f32>;
 @group(1) @binding(13) var cloudTex: texture_2d<f32>;
 @group(1) @binding(14) var fluidThickTex: texture_2d<f32>;
 @group(1) @binding(4) var gNrmTex: texture_2d<f32>;
@@ -153,6 +154,7 @@ fn postBit(bit: u32) -> bool {
 struct GBuf {
   @location(0) albedo: vec4<f32>,
   @location(1) nrm: vec4<f32>,
+  @location(2) vel: vec4<f32>,
 }
 fn octEncode(nIn: vec3<f32>) -> vec2<f32> {
   let n = nIn / max(abs(nIn.x) + abs(nIn.y) + abs(nIn.z), 1e-5);
@@ -174,13 +176,32 @@ fn gbufOf(alb: vec3<f32>, n: vec3<f32>, leaf: f32, gloss: f32, wet: f32) -> GBuf
   var o: GBuf;
   o.albedo = vec4<f32>(alb, leaf);
   o.nrm = vec4<f32>(octEncode(normalize(n)), gloss, wet);
+  o.vel = vec4<f32>(0.0);
   return o;
 }
 fn gbufLit(col: vec3<f32>) -> GBuf {
   var o: GBuf;
   o.albedo = vec4<f32>(col, -1.0);
   o.nrm = vec4<f32>(0.5, 0.5, 0.0, 0.0);
+  o.vel = vec4<f32>(0.0);
   return o;
+}
+// Screen-space motion from the previous object position. w = 1 marks a written vector.
+fn screenVel(world: vec3<f32>, prevWorld: vec3<f32>) -> vec4<f32> {
+  let c0 = F.viewProj * vec4<f32>(world, 1.0);
+  let c1 = F.prevVP * vec4<f32>(prevWorld, 1.0);
+  if (c0.w <= 1e-4 || c1.w <= 1e-4) { return vec4<f32>(0.0); }
+  let uv0 = vec2<f32>(c0.x / c0.w * 0.5 + 0.5, 0.5 - c0.y / c0.w * 0.5);
+  let uv1 = vec2<f32>(c1.x / c1.w * 0.5 + 0.5, 0.5 - c1.y / c1.w * 0.5);
+  return vec4<f32>(uv0 - uv1, 0.0, 1.0);
+}
+// Vertex sway reads this clock. Fragments leave it unset and keep F.time.
+var<private> windClock: f32 = -1.0;
+fn windTime() -> f32 {
+  return select(F.time, windClock, windClock >= 0.0);
+}
+fn frameDt() -> f32 {
+  return clamp(F.postPad2, 0.0, 0.05);
 }
 
 fn sat(x: f32) -> f32 { return clamp(x, 0.0, 1.0); }
@@ -294,6 +315,9 @@ fn shoreFetch(xz: vec2<f32>) -> ShoreS {
   o.h = max(s.x, 0.0);
   o.vel = s.yz;
   o.foam = s.w;
+  // Residue left after the sheet retreats. Visible while the sand is still bare.
+  let stranded = w.z * (1.0 - smoothstep(0.0, 0.05, max(s.x, 0.0)));
+  o.foam = max(o.foam, stranded);
   o.wet = max(w.x, w.z * 0.55);
   o.bed = w.y;
   // 0 on the grid rim, 1 a few metres in, so the sheet can ease into the open sea.
@@ -509,7 +533,18 @@ fn airMix(col: vec3<f32>, dir: vec3<f32>, dist: f32) -> vec3<f32> {
   let keep = airKeep(dist, dir.y * dist);
   // Hillaire 2020-style isotropic multiple scatter — restrained for cinema clarity.
   let ms = 1.0 + 0.11 * (1.0 - keep) * max(F.sunDir.y, 0.0);
-  return col * keep + hazeColor(dir) * (1.0 - keep) * ms;
+  let marched = col * keep + hazeColor(dir) * (1.0 - keep) * ms;
+  // Aerial-perspective LUT: four distance slices, same sky direction as the panorama.
+  let slice = clamp(dist / 6000.0, 0.0, 3.0);
+  let s0 = i32(floor(slice));
+  let s1 = min(s0 + 1, 3);
+  // Aerial slices live on ocean-array layers 13..16 so the geo group stays inside 16 sampled textures.
+  let ap0 = textureSampleLevel(oceanArr, skySamp, skyUV(dir), 13 + s0, 0.0);
+  let ap1 = textureSampleLevel(oceanArr, skySamp, skyUV(dir), 13 + s1, 0.0);
+  let ap = mix(ap0, ap1, fract(slice));
+  let lutAir = col * ap.a + ap.rgb;
+  // Keep the authored haze as the base. The LUT adds the distance-dependent inscatter.
+  return mix(marched, lutAir, 0.42 * smoothstep(40.0, 280.0, dist));
 }
 fn underK() -> f32 { return smoothstep(0.04, 0.88, F.under); }
 fn applyFog(col: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
@@ -1495,7 +1530,9 @@ struct GeoV {
     // Bubbles only where the solver still holds foam, as that sheet thins out.
     let leave = sat(sh.foam) * smoothstep(0.055, 0.0, sh.h)
       * (0.28 + 0.72 * n2(in.world.xz * 2.2 + vec2<f32>(F.time * 0.12, 0.0)));
-    washFoam = foamCover(in.world.xz, leave * sat(sh.foam), footT);
+    // Stranded foam stays drawn after the wash sheet is gone.
+    let residue = sat(sh.foam) * smoothstep(0.04, 0.0, sh.h) * smoothstep(0.08, 0.35, sh.wet);
+    washFoam = foamCover(in.world.xz, max(leave, residue * 0.85), footT);
   }
   let coastOwn = coastOwnership(coastT.z, coastT.x);
   if (coastOwn > 0.01 && abs(in.world.y - coastT.x) < 0.36) {
@@ -1680,6 +1717,7 @@ struct MeshV {
   @location(4) @interpolate(perspective, centroid) uv: vec2<f32>,
   @location(5) @interpolate(perspective, centroid) rest: vec3<f32>,
   @location(6) @interpolate(flat) fade: f32,
+  @location(7) @interpolate(perspective, centroid) prevWorld: vec3<f32>,
 }
 struct MeshIn {
   @location(0) p: vec3<f32>,
@@ -1708,7 +1746,7 @@ fn windPhase(xz: vec2<f32>) -> vec2<f32> {
   let dir = F.wind.xy;
   let along = dot(p, dir);
   let across = p.x * -dir.y + p.y * dir.x;
-  let travel = F.time * (0.42 + 0.045 * F.wind.z);
+  let travel = windTime() * (0.42 + 0.045 * F.wind.z);
   return vec2<f32>(along * 0.034 - travel * 0.28 + across * 0.004, along * 0.16 + across * 0.035 - travel);
 }
 // Far crowns keep the swell and drop the short crest, so a distant treeline
@@ -1729,7 +1767,7 @@ fn underSway(at: vec2<f32>, h: f32, soft: f32) -> vec3<f32> {
   let cur = seaCurrent(at);
   let t = max(h, 0.0);
   let along = t * t * (0.55 + 1.15 * soft);
-  let phase = F.time * (0.52 + 0.28 * soft) + at.x * 0.04 + at.y * 0.03 + t * 0.35;
+  let phase = windTime() * (0.52 + 0.28 * soft) + at.x * 0.04 + at.y * 0.03 + t * 0.35;
   let flutter = sin(phase) * 0.38 + sin(phase * 1.7 + 1.1) * 0.2 + sin(phase * 0.37 + 2.2) * 0.12;
   let push = cur * (along * (0.72 + 0.48 * flutter));
   let across = vec2<f32>(-cur.y, cur.x) * (along * 0.24 * sin(phase * 0.85 + 0.4));
@@ -1891,7 +1929,7 @@ fn meshPlace(in: MeshIn) -> vec3<f32> {
       * mix(0.55, 1.1, sat(v / 7.0)) * tipK * gustNear;
     let bodyAmp = (1.0 - sat(leafStiff * 0.55)) * v * 0.012 * tipK * gustNear;
     out.x += tw.x; out.z += tw.y;
-    out.y += bodyAmp * sin(F.time * (1.05 + leafPhase * 0.7) + boughPh)
+    out.y += bodyAmp * sin(windTime() * (1.05 + leafPhase * 0.7) + boughPh)
       - (abs(tw.x) + abs(tw.y)) * 0.1;
   }
   return out;
@@ -1932,6 +1970,13 @@ fn bodyPush(w: vec3<f32>, rad: f32) -> vec3<f32> {
   o.uv = in.uv;
   o.fade = floor(in.i1.z * 0.5);
   o.clip = F.viewProj * vec4<f32>(o.world, 1.0);
+  // Previous plant pose, same lean, one frame earlier. Shadows stay on the current clock.
+  windClock = max(F.time - frameDt(), 0.0);
+  o.prevWorld = meshPlace(in);
+  if (in.n.w > 0.6 && in.c.w > 0.02 && in.i0.y > -0.3 && length(o.prevWorld.xz - F.camPos.xz) < 9.0) {
+    o.prevWorld += bodyPush(o.prevWorld, 0.95) * sat(in.c.w * 6.0);
+  }
+  windClock = -1.0;
   return o;
 }
 struct ShadowV { @builtin(position) clip: vec4<f32> }
@@ -2060,6 +2105,7 @@ fn sampleSet(n: u32) -> u32 {
 struct MeshOut {
   @location(0) col: vec4<f32>,
   ${deferred ? '@location(1) nrm: vec4<f32>,' : ''}
+  ${deferred ? '@location(2) vel: vec4<f32>,' : ''}
   @builtin(sample_mask) mask: u32,
 }
 @fragment fn fsMesh(in: MeshV) -> MeshOut {
@@ -2388,8 +2434,9 @@ struct MeshOut {
     }
   }
   ${deferred ? `{
-    let gb = gbufOf(meshMat.albedo, n, meshMat.leaf, meshMat.gloss, meshMat.wet);
-    return MeshOut(gb.albedo, gb.nrm, mask);
+    var gb = gbufOf(meshMat.albedo, n, meshMat.leaf, meshMat.gloss, meshMat.wet);
+    gb.vel = screenVel(in.world, in.prevWorld);
+    return MeshOut(gb.albedo, gb.nrm, gb.vel, mask);
   }` : ''}
   var col = shadeMaterial(in.world, n, meshMat);
   // kind==3: no grazing rim add — it read as a green haze halo around branch tips.
@@ -2581,7 +2628,7 @@ struct MeshOut {
     let bladeFoot = select(1.0, mix(0.58, 1.0, smoothstep(0.0, 0.48, sat(in.uv.y))), leaf > 0.4);
     col *= mix(1.0, floorK * bladeFoot, select(1.0, 0.9, leaf > 0.4));
   }
-  ${deferred ? 'return MeshOut(vec4<f32>(col, 1.0), vec4<f32>(0.5, 0.5, 0.0, -1.0), mask);' : 'return MeshOut(vec4<f32>(col, 1.0), mask);'}
+  ${deferred ? 'return MeshOut(vec4<f32>(col, 1.0), vec4<f32>(0.5, 0.5, 0.0, -1.0), screenVel(in.world, in.prevWorld), mask);' : 'return MeshOut(vec4<f32>(col, 1.0), mask);'}
 }
 
 struct GrassV {
@@ -2591,6 +2638,7 @@ struct GrassV {
   @location(2) @interpolate(perspective, centroid) uv: vec2<f32>,
   @location(3) @interpolate(perspective, centroid) kind: f32,
   @location(4) tone: f32,
+  @location(5) @interpolate(perspective, centroid) prevWorld: vec3<f32>,
 }
 @vertex fn vsGrass(@location(0) p: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) inst: vec4<f32>) -> GrassV {
   let sc = abs(inst.w);
@@ -2606,6 +2654,7 @@ struct GrassV {
   o.tone = tone;
   if (keepG < 0.02 || (uv.y < 0.0 && weed < 0.5)) {
     o.world = vec3<f32>(inst.x, 0.0, inst.y);
+    o.prevWorld = o.world;
     o.nrm = vec3<f32>(0.0, 1.0, 0.0);
     o.uv = uv;
     o.kind = weed;
@@ -2645,6 +2694,25 @@ struct GrassV {
     w.y -= dot(d, d) * 0.5 / max(lp.y, 0.05);
   }
   o.world = w;
+  // Previous blade pose for the foliage motion vector. Same gust, one frame earlier.
+  windClock = max(F.time - frameDt(), 0.0);
+  var prev = vec3<f32>(inst.x + x, ground + lp.y, inst.y + z);
+  var prevBend = 0.0;
+  var prevDir = dir;
+  if (weed < 0.5) {
+    let gPrev = grassGust(inst.xy, uv.y);
+    prevDir = gPrev.xy;
+    prevBend = gPrev.z * sqrt(max(uv.y, 0.0)) * lp.y;
+    prev.y -= prevBend * prevBend * 0.5 / max(lp.y, 0.02);
+  } else {
+    let idPrev = fract(inst.x * 0.731 + inst.y * 0.417);
+    prev += uwVegSway(inst.xy, ground, lp.y, max(uv.y, 0.0), idPrev, 0.72);
+    prev.y = min(prev.y, -0.12);
+  }
+  prev.x += prevBend * prevDir.x;
+  prev.z += prevBend * prevDir.y;
+  windClock = -1.0;
+  o.prevWorld = prev;
   // Face of the blade, with enough skyward bias that a side-on tuft still reads.
   let face = vec3<f32>(-s, 0.58, c);
   o.nrm = normalize(face + vec3<f32>(dir.x * ph, 0.1, dir.y * ph));
@@ -2696,7 +2764,7 @@ struct GrassV {
   if (leafAlpha < 0.55) { discard; }
   // Phase 1: grass / weed blades share the Material preset path.
   let grassMat = matPresetGrass(col, leafAmt);
-  ${deferred ? 'return gbufOf(grassMat.albedo, in.nrm, grassMat.leaf, grassMat.gloss, grassMat.wet);' : ''}
+  ${deferred ? '{ var gb = gbufOf(grassMat.albedo, in.nrm, grassMat.leaf, grassMat.gloss, grassMat.wet); gb.vel = screenVel(in.world, in.prevWorld); return gb; }' : ''}
   ${deferred ? 'return gbufLit(shadeMaterial(in.world, in.nrm, grassMat));' : 'return vec4<f32>(shadeMaterial(in.world, in.nrm, grassMat), 1.0);'}
 }
 
@@ -3236,6 +3304,30 @@ fn oceanGradArr(layer: i32, xz: vec2<f32>, size: f32) -> vec4<f32> {
   let s = oceanVecWorld(g.xy, F.ctrl.w);
   return vec4<f32>(s.x, s.y, g.z, g.w);
 }
+fn momTapArr(layer: i32, xz: vec2<f32>, size: f32, mip: i32) -> vec4<f32> {
+  let dim = max(128 >> u32(mip), 1);
+  let q = fract(oceanRot(xz) / size) * f32(dim);
+  let i = vec2<i32>(floor(q));
+  let f = fract(q);
+  let mask = i32(dim) - 1;
+  let k = i & vec2<i32>(mask);
+  let j = (i + 1) & vec2<i32>(mask);
+  return mix(
+    mix(textureLoad(oceanArr, k, layer, mip), textureLoad(oceanArr, vec2<i32>(j.x, k.y), layer, mip), f.x),
+    mix(textureLoad(oceanArr, vec2<i32>(k.x, j.y), layer, mip), textureLoad(oceanArr, j, layer, mip), f.x),
+    f.y
+  );
+}
+fn slopeMipVar(layer: i32, xz: vec2<f32>, size: f32, foot: f32) -> f32 {
+  let texel = size / 128.0;
+  let mip = clamp(log2(max(foot / max(texel, 0.001), 1.0)), 0.0, 7.0);
+  let m0 = i32(floor(mip));
+  let m1 = min(m0 + 1, 7);
+  let m = mix(momTapArr(layer, xz, size, m0), momTapArr(layer, xz, size, m1), fract(mip));
+  let vx = max(m.z - m.x * m.x, 0.0);
+  let vz = max(m.w - m.y * m.y, 0.0);
+  return vx + vz;
+}
 
 fn shapeDisp(xz: vec2<f32>) -> vec4<f32> {
   let a = oceanDispArr(0, xz, 180.0);
@@ -3692,6 +3784,63 @@ fn gtao(px: vec2<i32>, dep: f32) -> f32 {
   return giGather(px, dep).a;
 }
 
+// Depth-only bent normal for GTSO. Same two spun slices as giGather, no bounce fetch.
+fn bentFromDepth(px: vec2<i32>, dep: f32) -> vec3<f32> {
+  if (dep >= 0.9995) { return vec3<f32>(0.0, 1.0, 0.0); }
+  let origin = worldAt(vec2<f32>(px) + 0.5, dep);
+  let n = depthNormal(px, dep);
+  let viewV = normalize(F.camPos - origin);
+  let lim = vec2<i32>(F.res) - vec2<i32>(1);
+  let spin = fract(F.time * 0.37) * 3.1416;
+  var bent = vec3<f32>(0.0);
+  for (var s = 0; s < 2; s++) {
+    let a = f32(s) * 1.5708 + 0.31 + spin;
+    let dir = vec2<f32>(cos(a), sin(a));
+    var hPos = -1.0;
+    var hNeg = -1.0;
+    for (var k = 1; k <= 3; k++) {
+      let stepPx = dir * f32(k) * 5.5;
+      let spP = clamp(vec2<i32>(vec2<f32>(px) + stepPx), vec2<i32>(0), lim);
+      let sdP = textureLoad(sceneDepth, spP, 0);
+      if (sdP < 0.9995) {
+        let dirP = normalize(worldAt(vec2<f32>(spP) + 0.5, sdP) - origin);
+        hPos = max(hPos, dot(dirP, viewV));
+        bent += dirP * sat(1.0 - max(hPos, 0.0));
+      }
+      let spN = clamp(vec2<i32>(vec2<f32>(px) - stepPx), vec2<i32>(0), lim);
+      let sdN = textureLoad(sceneDepth, spN, 0);
+      if (sdN < 0.9995) {
+        let dirN = normalize(worldAt(vec2<f32>(spN) + 0.5, sdN) - origin);
+        hNeg = max(hNeg, dot(dirN, viewV));
+        bent += dirN * sat(1.0 - max(hNeg, 0.0));
+      }
+    }
+  }
+  return normalize(bent + n);
+}
+
+// Jimenez GTSO: visibility cone around the bent normal, specular cone around the reflection.
+// Open surfaces keep bent near the normal, so a reflection inside that cone stays lit.
+fn gtsoCone(n: vec3<f32>, bentN: vec3<f32>, V: vec3<f32>, rough: f32, ao: f32) -> f32 {
+  let R = reflect(-V, n);
+  let bent = normalize(bentN);
+  let cosOcc = sat(dot(n, bent));
+  let visA = acos(clamp(mix(cosOcc, 1.0, sat(ao)), 0.0, 1.0));
+  let specA = max(rough * rough, 0.04) * 1.15;
+  let sep = acos(clamp(dot(bent, R), -1.0, 1.0));
+  let overlap = sat((visA + specA - sep) / max(specA, 0.04));
+  // Grazing open ground: bent stays near n and the reflection leaves the cone.
+  // Keep a floor so an unoccluded horizon does not go black.
+  return mix(0.42, 1.0, overlap);
+}
+
+fn gtsoAt(px: vec2<i32>, dep: f32, n: vec3<f32>, V: vec3<f32>, rough: f32) -> f32 {
+  if (dep >= 0.9995 || F.dynPace >= 1.0) { return 1.0; }
+  let bentN = bentFromDepth(px, dep);
+  let ao = sat(dot(bentN, normalize(n)) * 0.5 + 0.5);
+  return gtsoCone(n, bentN, V, rough, ao);
+}
+
 // Screen-space contact shadows along the sun. Pixel DDA (McGuire/Mara) so thin
 // leaflets stay on the projected ray. Same four-step budget as the world march.
 fn ssShadow(px: vec2<i32>, dep: f32) -> f32 {
@@ -3734,7 +3883,23 @@ fn taaResolve(px: vec2<i32>, col: vec3<f32>, dep: f32) -> vec3<f32> {
   let prev = F.prevVP * vec4<f32>(world, 1.0);
   if (prev.w <= 1e-4) { return col; }
   let puv = prev.xy / prev.w;
-  let huv = vec2<f32>(puv.x * 0.5 + 0.5, 0.5 - puv.y * 0.5);
+  var huv = vec2<f32>(puv.x * 0.5 + 0.5, 0.5 - puv.y * 0.5);
+  // Foliage and plant meshes write a motion vector. Terrain leaves w = 0 and keeps camera reprojection.
+  let vel = textureLoad(velTex, px, 0);
+  if (vel.w > 0.5) {
+    huv = (vec2<f32>(px) + 0.5) / F.res - vel.xy;
+  } else if (world.y < -0.04 && F.camPos.y > world.y) {
+    // Seabed caustics slide with the chop. History is the lit floor, not the water surface.
+    let kChop = 6.2831853 / 28.0;
+    let cPhase = sqrt(9.81 / kChop);
+    let dir = normalize(F.wind.xy + vec2<f32>(1e-3, 0.0));
+    let slid = world - vec3<f32>(dir.x, 0.0, dir.y) * cPhase * frameDt();
+    let prevC = F.prevVP * vec4<f32>(slid, 1.0);
+    if (prevC.w > 1e-4) {
+      let puvC = prevC.xy / prevC.w;
+      huv = vec2<f32>(puvC.x * 0.5 + 0.5, 0.5 - puvC.y * 0.5);
+    }
+  }
   if (min(huv.x, huv.y) < 0.002 || max(huv.x, huv.y) > 0.998) { return col; }
   let hist = textureLoad(histTex, vec2<i32>(huv * F.res), 0).rgb;
   let lim = vec2<i32>(F.res) - vec2<i32>(1);
@@ -4337,7 +4502,7 @@ fn volStep(rd: vec3<f32>, t: f32, dt: f32, nLight: i32, ld: vec3<f32>, mu: f32, 
   let belly = mix(1.0, mix(0.92, 0.72, stormK), smoothstep(0.38, 0.04, hRel) * (1.0 - sat(mu) * 0.3));
   let ambC = F.amb.rgb * mix(1.15, 0.5, stormK);
   let fluff = mix(vec3<f32>(1.08, 1.06, 1.04), vec3<f32>(0.9, 0.93, 0.98), stormK);
-  let Ls = (lightC * select(sunT(pm.y, F.sunTrue.y), vec3<f32>(1.0), byMoon) * E * mix(0.48, 0.24, stormK)
+  let Ls = (lightC * select(sunTLut(pm.y, F.sunTrue.y), vec3<f32>(1.0), byMoon) * E * mix(0.48, 0.24, stormK)
     + ambC * (0.1 + 0.28 * hr)) * (topLit * belly) * fluff;
   let al = 1.0 - exp(-d * sigK * max(dt, 0.4) * mix(0.00055, 0.00105, stormK));
   let keep = pathKeep(t * 0.001, hEye, pm.y);
@@ -4577,7 +4742,14 @@ fn fxaaApply(px: vec2<i32>, col: vec3<f32>) -> vec3<f32> {
   let g1 = textureLoad(gNrmTex, px, 0);
   let world = worldAt(vec2<f32>(px) + 0.5, dep);
   let n = octDecode(g1.xy);
-  return vec4<f32>(shadeWet(world, n, g0.rgb, g0.a, g1.z, g1.w), 1.0);
+  var lit = shadeWet(world, n, g0.rgb, g0.a, g1.z, g1.w);
+  // GTSO on the specular share only. Diffuse stays on the existing GTAO path in blit.
+  let V = normalize(F.camPos - world);
+  let rough = clamp(1.0 - g1.z, 0.08, 1.0);
+  let so = gtsoAt(px, dep, n, V, rough);
+  let spec = max(lit - g0.rgb * 0.62, vec3<f32>(0.0));
+  lit = lit - spec * (1.0 - so) * (1.0 - sat(g0.a));
+  return vec4<f32>(lit, 1.0);
 }
 
 @fragment fn fsFsr(in: SkyV) -> @location(0) vec4<f32> {
@@ -4668,6 +4840,18 @@ fn hidden(clip: vec4<f32>) -> bool {
     - cap * ww.w;
 
   let slopeVar = dot(slopeChop + slopeGlint, slopeChop + slopeGlint);
+  // LEAN moments: unresolved neighbour slopes widen roughness without a moment pyramid.
+  let leanStep = max(foot, 0.35);
+  let sL = chopField(in.xz0 - vec2<f32>(leanStep, 0.0), foot).xy + glintField(in.xz0 - vec2<f32>(leanStep, 0.0));
+  let sR = chopField(in.xz0 + vec2<f32>(leanStep, 0.0), foot).xy + glintField(in.xz0 + vec2<f32>(leanStep, 0.0));
+  let sD = chopField(in.xz0 - vec2<f32>(0.0, leanStep), foot).xy + glintField(in.xz0 - vec2<f32>(0.0, leanStep));
+  let sU = chopField(in.xz0 + vec2<f32>(0.0, leanStep), foot).xy + glintField(in.xz0 + vec2<f32>(0.0, leanStep));
+  let sMean = (sL + sR + sD + sU) * 0.25;
+  let leanMom = (dot(sL - sMean, sL - sMean) + dot(sR - sMean, sR - sMean) + dot(sD - sMean, sD - sMean) + dot(sU - sMean, sU - sMean)) * 0.25;
+  // LEAN slope-moment mips sit beside the neighbour moments and the slopeVar line.
+  let leanMip = slopeMipVar(10, in.xz0, 180.0, foot) * 0.35
+    + slopeMipVar(11, in.xz0, 28.0, foot) * 0.55
+    + slopeMipVar(12, in.xz0, 4.5, foot) * 0.85;
   var N = normalize(vec3<f32>(-slopeTot.x, 1.0, -slopeTot.y));
   let simNormal = max(in.live, in.wash * 0.8);
   if (simNormal > 0.02) {
@@ -4695,7 +4879,7 @@ fn hidden(clip: vec4<f32>) -> bool {
   let ndv = max(dot(N, V), 0.02);
   let reflK = sat(F.mat.y);
   // Toksvig micro-slope variance -> silky grazing sheen without distant aliasing
-  let toksvig = sat(slopeVar * 0.16) * smoothstep(20.0, 260.0, distS);
+  let toksvig = sat((slopeVar + leanMom * 1.8 + leanMip * 0.9) * 0.16) * smoothstep(20.0, 260.0, distS);
   let rough = clamp(0.014 + sat(F.mat.x) * 0.055 + 0.012 * scale + band.w * 0.06
     + toksvig * 0.09 + 0.004 * smoothstep(30.0, 500.0, distS), 0.012, 0.18);
   let nF = normalize(mix(N, vec3<f32>(0.0, 1.0, 0.0), mix(0.06, 0.42, smoothstep(18.0, 90.0, distH))));
@@ -4714,6 +4898,17 @@ fn hidden(clip: vec4<f32>) -> bool {
     * (0.42 + 0.58 * streakN) * (1.0 - shoal * 0.48);
   let openFoam = openCap * 0.82 * max(F.mood.w, 0.35) * stormFoam
     * (1.0 - smoothstep(0.65, 3.2, foot) * 0.72) * (1.0 - band.z * 0.65);
+  // Persistent foam: Jacobian whitecaps advect downwind and decay. The crest ramp above stays.
+  let foamWind = normalize(F.wind.xy + vec2<f32>(1e-3, 0.0));
+  let jacA = sat(shapeField(in.xz0 - foamWind * 1.7).z * 0.85 + chopField(in.xz0 - foamWind * 1.7, foot).z * 0.95);
+  let jacB = sat(shapeField(in.xz0 - foamWind * 3.4).z * 0.85 + chopField(in.xz0 - foamWind * 3.4, foot).z * 0.95);
+  let foamAge = max(smoothstep(0.12, 0.58, jacA) * 0.62, smoothstep(0.12, 0.58, jacB) * 0.34);
+  let persistFoam = foamAge * (1.0 - shoal * 0.48) * max(F.mood.w, 0.35) * stormFoam * 0.55;
+  // Stored foam maps. The two-sample lookback above stays as the fallback.
+  // Foam maps are centred on the world origin. Texel (0,0) is the corner, not the island.
+  let foamNear = max(oceanTapArr(oceanArr, 6, in.xz0 / 256.0 + vec2<f32>(0.5)).x, oceanTapArr(oceanArr, 8, in.xz0 / 256.0 + vec2<f32>(0.5)).x);
+  let foamFar = max(oceanTapArr(oceanArr, 7, in.xz0 / 1024.0 + vec2<f32>(0.5)).x, oceanTapArr(oceanArr, 9, in.xz0 / 1024.0 + vec2<f32>(0.5)).x);
+  let storedFoam = max(foamNear, foamFar * 0.82) * (1.0 - shoal * 0.48) * max(F.mood.w, 0.35) * stormFoam * 0.62;
   let brkNoise = 0.55 + 0.45 * n2(in.xz0 * 0.32 + vec2<f32>(F.time * 0.18, -F.time * 0.14));
   // Crest and bore used to be continuous lines of constant shore distance.
   // From above that is zebra stripes. Break them along the coast. The swash
@@ -4732,7 +4927,7 @@ fn hidden(clip: vec4<f32>) -> bool {
     let entrained = sat(flow.w / max(flow.x, 0.025));
     shoreFoam = mix(shoreFoam, max(entrained, shSea.foam * shSea.inside * fOwn), in.live);
   }
-  let foamDens = sat(openFoam + shoreFoam);
+  let foamDens = sat(openFoam + persistFoam + storedFoam + shoreFoam);
   // Lace only. Mixing the raw band back in painted a solid white stripe.
   let foam = foamCover(in.xz0, foamDens, foot);
 
@@ -5024,8 +5219,8 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
     return vec4<f32>(vec3<f32>(nearR, hG, tB) + vec3<f32>(band), 0.92);
   }
 
-  // Silhouette-preserving smooth world normal from 2-pass bilaterally blurred screen-space depth
-  let stepPx = 1.5;
+  // Wider depth taps so particle bumps average into one fluid surface.
+  let stepPx = 2.6;
   let dNdcX = (2.0 * stepPx) / max(dimF.x, 1.0);
   let dNdcY = (2.0 * stepPx) / max(dimF.y, 1.0);
   let zR = fluidSampleZ(fc + vec2<f32>(stepPx, 0.0), dim);
@@ -5085,7 +5280,14 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   // Read volume thickness and particle foam/speed attributes (normalize by thick, not weight)
   let attr = fluidSample4(fluidAttrTex, fc, dim);
   let thickV = fluidSample4(fluidThickTex, fc, dim);
-  let thick = max(thickV.x, 0.0);
+  // Fill pinholes between kernels so the sheet does not break into beads.
+  let thickN = (
+    fluidSample4(fluidThickTex, fc + vec2<f32>(2.0, 0.0), dim).x
+    + fluidSample4(fluidThickTex, fc - vec2<f32>(2.0, 0.0), dim).x
+    + fluidSample4(fluidThickTex, fc + vec2<f32>(0.0, 2.0), dim).x
+    + fluidSample4(fluidThickTex, fc - vec2<f32>(0.0, 2.0), dim).x
+  ) * 0.25;
+  let thick = max(thickV.x, thickN * 0.82);
   let invThick = 1.0 / max(thick, 1e-4);
   let volFoam = clamp(thickV.y * invThick, 0.0, 1.0);
   let edgeFade = clamp(min(attr.z, thickV.z * invThick), 0.0, 1.0);
@@ -5099,7 +5301,9 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
     n2(W.xz * 2.8 + vec2<f32>(4.1, -F.time * 0.6)) - 0.5
   ) * 0.14;
   let detailK = smoothstep(55.0, 6.0, distS) * (1.0 - sat(partFoam) * 0.5);
-  N = normalize(N + vec3<f32>(cap.x * 0.28 + surfN2.x, 0.0, cap.y * 0.28 + surfN2.y) * detailK);
+  N = normalize(N + vec3<f32>(cap.x * 0.16 + surfN2.x * 0.55, 0.0, cap.y * 0.16 + surfN2.y * 0.55) * detailK);
+  // Ease leftover particle curvature toward a continuous sheet normal.
+  N = normalize(mix(N, vec3<f32>(0.0, 1.0, 0.0), 0.16 * sat(N.y)));
 
   let ndv = max(dot(N, V), 0.02);
   let field = sampleField(W.xz);
@@ -5175,7 +5379,7 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   let thinSand = smoothstep(0.32, 0.05, aboveBed) * smoothstep(-0.1, 0.08, bedY);
   let fresShore = mix(fres, 0.02 + (fres - 0.02) * 0.32, max(thinSand, thinSwash) * 0.85);
   // Thin swash tip: kill glass-bead Fresnel harder so FLIP meets wet sand, not chrome.
-  let fresUse = fresShore * mix(1.0, 0.55, sandSheetF) * mix(1.0, 0.11, thinSwash);
+  let fresUse = fresShore * mix(1.0, 0.55, sandSheetF) * mix(1.0, 0.11, thinSwash) * mix(0.72, 1.0, smoothstep(0.08, 0.28, thick));
   var Rdir = reflect(-V, N);
   Rdir.y = abs(Rdir.y) * 0.35 + max(Rdir.y, 0.0) * 0.65;
   Rdir = normalize(Rdir);
@@ -5206,11 +5410,12 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   let edgeOrg = (n2(W.xz * 2.1 + vec2<f32>(F.time * 0.14, -F.time * 0.10)) - 0.5) * 0.11 * onDrySand;
   let thickFloor = mix(0.062, 0.20, onDrySand);
   let thickCeil = mix(0.20, 0.44, onDrySand);
-  let sheetAlpha = smoothstep(thickFloor, thickCeil, thick + edgeOrg + foam * 0.10 * (1.0 - onDrySand * 0.55));
+  let thickSoft = thick + edgeOrg + foam * 0.10 * (1.0 - onDrySand * 0.55);
+  let sheetAlpha = smoothstep(thickFloor, thickCeil, thickSoft);
   let sandFade = smoothstep(0.40, 0.05, bedY);
   let underFade = 1.0 - smoothstep(0.48, 0.85, F.under);
   // Crash body stays nearly opaque once thickness builds — #114 feel, not glass beads.
-  let bodyAlpha = mix(0.82, 1.0, smoothstep(thickFloor, thickCeil + 0.22, thick));
+  let bodyAlpha = mix(0.90, 1.0, smoothstep(thickFloor, thickCeil + 0.22, thick));
   let alpha = sat(sheetAlpha * bodyAlpha * edgeFade * clear * mix(1.0, sandFade, onDrySand) * underFade);
   if (alpha < 0.015) { discard; }
   return vec4<f32>(present(airOver(col, in.clip.xy), in.clip.xy), alpha);

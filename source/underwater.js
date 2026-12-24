@@ -75,10 +75,16 @@ fn uwWaveFocus(xz: vec2<f32>, depth: f32) -> vec4<f32> {
   let gC0 = oceanTapArr(oceanArr, 5, rW * (1.0 / 4.5));
   let gCx = oceanTapArr(oceanArr, 5, (rW + vec2<f32>(eps, 0.0)) * (1.0 / 4.5));
   let gCz = oceanTapArr(oceanArr, 5, (rW + vec2<f32>(0.0, eps)) * (1.0 / 4.5));
+  let gCxz = oceanTapArr(oceanArr, 5, (rW + vec2<f32>(eps, eps)) * (1.0 / 4.5));
   let gCh = oceanTapArr(oceanArr, 3, rW * (1.0 / 28.0));
   let dSx = (gCx.x - gC0.x) / eps;
   let dSz = (gCz.y - gC0.y) / eps;
-  let convCap = sat(0.45 * (-(dSx + dSz) * clamp(depth, 0.25, 4.5) * 0.32 + gC0.w * 1.45 + gC0.z * 0.85));
+  // Jacobian of the refracted map. Focus is 1/|det J|, shared by floor caustics and shafts.
+  let dSxz = (gCxz.x - gCz.x) / eps;
+  let dSzx = (gCxz.y - gCx.y) / eps;
+  let detJ = (1.0 + dSx) * (1.0 + dSz) - dSxz * dSzx;
+  let jacFocus = sat((1.0 / max(abs(detJ), 0.18) - 1.0) * 0.55);
+  let convCap = sat(0.45 * (-(dSx + dSz) * clamp(depth, 0.25, 4.5) * 0.32 + gC0.w * 1.45 + gC0.z * 0.85) + jacFocus * 0.35);
   let convChp = sat(gCh.w * 1.35 + gCh.z * 0.95);
   let convOcn = sat(w.ocnW * 1.1 + w.ocnZ * 0.7);
   let fftMod = 0.62 + 0.95 * convCap + 0.68 * convChp + 0.35 * convOcn;
@@ -161,7 +167,10 @@ fn uwGodRays(rd: vec3<f32>, farIn: f32, jit: f32) -> vec3<f32> {
     // It is not raised to buy back the light the filled cells used to add at depth.
     let lens = uwLensWeb(sxz, deep);
     let shaft = pow(sat(lens.web), 1.75) * lens.fftLens * 0.66;
-    let beam = smoothstep(0.14, 0.92, shaft);
+    // Same focused field as uwCaustic. The locked web curve and 0.66 gain stay.
+    let focus = uwWaveFocus(sxz, deep);
+    let shaftShared = shaft * mix(0.78, 1.16, sat(focus.x));
+    let beam = smoothstep(0.14, 0.92, shaftShared);
     // Terrain/cliff/reef shadow occlusion + clouds (sampled every step — fast single depth compare)
     let sh = sunShadow(p) * cloudShade(sxz, 0.0);
     // Two-way Beer-Lambert spectral absorption: surface-to-point + point-to-eye
@@ -393,7 +402,7 @@ fn uwWaveOrbit(baseXZ: vec2<f32>, depth: f32) -> vec3<f32> {
   // Add gentle persistent swell oscillation in sheltered lagoons so plants never look frozen
   let sl = length(gChp.xy);
   let swellDir = vec2<f32>(cos(F.ctrl.w + 0.35), sin(F.ctrl.w + 0.35));
-  let osc = sin(F.time * 1.15 + dot(baseXZ, swellDir) * 0.28) * 0.24 * exp(-depth * 0.14);
+  let osc = sin(windTime() * 1.15 + dot(baseXZ, swellDir) * 0.28) * 0.24 * exp(-depth * 0.14);
   let surge = chpXZ * 0.65 + ocnXZ * 0.22 + swellDir * osc * (1.0 + sl * 0.8);
   return vec3<f32>(surge.x, heave, surge.y);
 }
@@ -410,7 +419,7 @@ fn uwVegSway(baseXZ: vec2<f32>, baseY: f32, heightM: f32, normH: f32, phaseSeed:
   let cur = seaCurrent(baseXZ) * 0.68;
   // Secondary traveling wave (phase lag up the blade + elastic whip at the tip)
   let kStiff = max(stiff, 0.35);
-  let lagPhase = F.time * (1.28 + 0.35 * fract(phaseSeed * 3.7)) + phaseSeed * 19.3
+  let lagPhase = windTime() * (1.28 + 0.35 * fract(phaseSeed * 3.7)) + phaseSeed * 19.3
                + dot(baseXZ, vec2<f32>(0.22, 0.17)) - t * 3.6;
   let lagWave = sin(lagPhase) * 0.58 + sin(lagPhase * 1.85 + phaseSeed * 7.1) * 0.28;
   // Cross-stream flutter (vortex shedding / blade ribbon undulation)

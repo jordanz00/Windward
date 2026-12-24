@@ -101,6 +101,8 @@ function deviceDescriptor(adapter) {
   // 256 MiB buffers) even when the Apple Silicon adapter exposes higher tiers (WWDC25 / MDN).
   const requiredFeatures = [];
   if (adapter.features.has('timestamp-query')) requiredFeatures.push('timestamp-query');
+  // Plant compact draws pass a nonzero firstInstance. Without this feature those draws are skipped.
+  if (adapter.features.has('indirect-first-instance')) requiredFeatures.push('indirect-first-instance');
   const requiredLimits = {};
   const L = adapter.limits || {};
   for (const name of [
@@ -223,6 +225,84 @@ fn csCull(@builtin(global_invocation_id) gid: vec3<u32>) {
   let m = 1.8 * clip.w;
   let vis = clip.w > 0.02 && abs(clip.x) <= m && abs(clip.y) <= m && clip.z >= -0.08 * clip.w && clip.z <= m;
   cullVis[i] = select(0u, 1u, vis);
+}
+`;
+// Compact visible plant instances and write indirect draw args. CPU collect still
+// chooses LOD. This pass drops frustum misses and packs the survivors.
+const COMPACT_WGSL = `
+struct CompactU { viewProj: mat4x4<f32>, count: u32, draws: u32, pad0: u32, pad1: u32 }
+struct DrawRec { indexCount: u32, firstIndex: u32, baseVertex: i32, firstInst: u32, instCount: u32, outBase: u32, kept: u32, pad: u32 }
+@group(0) @binding(0) var<uniform> CU: CompactU;
+@group(0) @binding(1) var<storage, read> instIn: array<f32>;
+@group(0) @binding(2) var<storage, read_write> draws: array<DrawRec>;
+@group(0) @binding(3) var<storage, read_write> instOut: array<f32>;
+@group(0) @binding(4) var<storage, read_write> indirect: array<u32>;
+@group(0) @binding(5) var<storage, read_write> slots: array<atomic<u32>>;
+
+fn drawOf(i: u32) -> u32 {
+  var lo = 0u;
+  var hi = CU.draws;
+  while (lo < hi) {
+    let mid = (lo + hi) >> 1u;
+    if (draws[mid].firstInst <= i) { lo = mid + 1u; } else { hi = mid; }
+  }
+  return lo - 1u;
+}
+fn seen(i: u32) -> bool {
+  let o = i * 12u;
+  let p = vec3<f32>(instIn[o], instIn[o + 1u], instIn[o + 2u]);
+  let clip = CU.viewProj * vec4<f32>(p, 1.0);
+  let m = 1.8 * clip.w;
+  return clip.w > 0.02 && abs(clip.x) <= m && abs(clip.y) <= m && clip.z >= -0.08 * clip.w && clip.z <= m;
+}
+@compute @workgroup_size(64)
+fn csCount(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  if (i >= CU.count || CU.draws == 0u) { return; }
+  if (!seen(i)) { return; }
+  let d = drawOf(i);
+  // kept is filled by a single thread after this pass. Count into pad via atomics is unavailable
+  // on a plain u32 field, so the scatter pass recounts. This entry only marks visibility in outBase.
+    draws[d].kept = draws[d].kept;
+}
+@compute @workgroup_size(1)
+fn csPrefix(@builtin(global_invocation_id) gid: vec3<u32>) {
+  var run = 0u;
+    for (var d = 0u; d < CU.draws; d++) {
+    var kept = 0u;
+    let a = draws[d].firstInst;
+    let b = min(a + draws[d].instCount, CU.count);
+    for (var i = a; i < b; i++) {
+      if (seen(i)) { kept++; }
+    }
+    draws[d].kept = kept;
+    draws[d].outBase = run;
+    run += kept;
+    atomicStore(&slots[d], 0u);
+  }
+}
+@compute @workgroup_size(64)
+fn csScatter(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  if (i >= CU.count || CU.draws == 0u) { return; }
+  if (!seen(i)) { return; }
+  let d = drawOf(i);
+  // One atomic slot per draw. The old scan recounted every earlier instance.
+  let slot = atomicAdd(&slots[d], 1u);
+  let dst = (draws[d].outBase + slot) * 12u;
+  let src = i * 12u;
+  for (var c = 0u; c < 12u; c++) { instOut[dst + c] = instIn[src + c]; }
+}
+@compute @workgroup_size(64)
+fn csIndirect(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let d = gid.x;
+  if (d >= CU.draws) { return; }
+  let o = d * 5u;
+  indirect[o] = draws[d].indexCount;
+  indirect[o + 1u] = draws[d].kept;
+  indirect[o + 2u] = draws[d].firstIndex;
+  indirect[o + 3u] = bitcast<u32>(draws[d].baseVertex);
+  indirect[o + 4u] = draws[d].outBase;
 }
 `;
 function hizCode(samples) {
@@ -1910,7 +1990,10 @@ async function main() {
     } catch (err) {
       // If elevated limits fail on an odd tier, fall back to features-only (still no silent fallback GPU).
       try {
-        device = await adapter.requestDevice(hasTS ? { requiredFeatures: ['timestamp-query'], label: 'windward' } : { label: 'windward' });
+        const fallbackFeatures = [];
+        if (hasTS) fallbackFeatures.push('timestamp-query');
+        if (adapter.features.has('indirect-first-instance')) fallbackFeatures.push('indirect-first-instance');
+        device = await adapter.requestDevice(fallbackFeatures.length ? { requiredFeatures: fallbackFeatures, label: 'windward' } : { label: 'windward' });
       } catch (err2) {
         fail('WebGPU device request failed.\n' + browserWebGpuHint() + '\n' + String((err2 && err2.message) || err2 || err));
         return;
@@ -2012,13 +2095,13 @@ async function main() {
     const fluidLayout = layoutOf(device, VS | FS, 't' + zLetter + 'fs-ttf-----tt');
     const fluidGeoLayout = layoutOf(device, VS | FS, 'ut-dcuttasdfrarru');
     // Blit-only group: scene, depth, air, history. FS-only so we stay under the 16-texture cap.
-    const blitLayout = layoutOf(device, FS, 't' + zLetter + '-s---ft');
+    const blitLayout = layoutOf(device, FS, 't' + zLetter + '-s---ft-------t');
     const defLitLayout = layoutOf(device, FS, 't' + zLetter + '--t----------t');
     // The air pass reads the scene's depth and nothing else from the second group.
     // Binding 13 is the cloud buffer. The air pass folds it in so water stays under 16 sampled textures.
     const airLayout = layoutOf(device, FS, zLetter + '-----------f', 1);
     // Volume clouds: scene depth, then the noise volume, its sampler, and the weather map.
-    const cloudLayout = layoutOf(device, FS, zLetter + '------vsf', 1);
+    const cloudLayout = layoutOf(device, FS, zLetter + '------vsf------f', 1);
     const geoPL = device.createPipelineLayout({ bindGroupLayouts: [geoLayout] });
     const skyPL = device.createPipelineLayout({ bindGroupLayouts: [ubLayout] });
     // Grass stands on the ground it casts its shadow from, so that one shadow pipeline reads
@@ -2027,7 +2110,7 @@ async function main() {
     const groundPL = device.createPipelineLayout({ bindGroupLayouts: [groundLayout] });
     // The sky's passes each read what the one before made: noise, then weather, then cloud
     // shadow, then the panorama, then the panorama gathered small.
-    const skyLayouts = ['vs', 'vsf', 'vsff', '-s--a'].map((w) => layoutOf(device, FS, w, 8));
+    const skyLayouts = ['vs', 'vsf', 'vsff-----fff', '-s--a'].map((w) => layoutOf(device, FS, w, 8));
     const skyPLs = skyLayouts.map((l) => device.createPipelineLayout({ bindGroupLayouts: [ubLayout, l] }));
     // Depth plus the noise and weather the cloud march reads. Binding numbers match the shader.
     const boltLayout = layoutOf(device, FS, '-' + zLetter + '------vsf');
@@ -2149,7 +2232,7 @@ async function main() {
     pipe('skyDim', skyPLs[3], 'vsSky', 'fsSkyDim', { blend: { color: lerp, alpha: lerp } });
     pipe('skyIrr', skyPLs[3], 'vsSky', 'fsSkyIrr', {});
     pipe('cloud', cloudPL, 'vsSky', 'fsCloudVol', {});
-    const gbufTargets = DEFERRED_ON ? [{ format: sceneFmt }, { format: sceneFmt }] : undefined;
+    const gbufTargets = DEFERRED_ON ? [{ format: sceneFmt }, { format: sceneFmt }, { format: sceneFmt }] : undefined;
     pipe('terrain', geoPL, 'vsTerrain', 'fsTerrain', { buffers: posBuf, cull: 'back', depth: sceneZ, targets: gbufTargets });
     pipe('mesh', geoPL, 'vsMesh', 'fsMesh', { buffers: meshBuffers, depth: sceneZ, targets: gbufTargets });
     if (DEFERRED_ON) {
@@ -2201,6 +2284,11 @@ async function main() {
       layout: 'auto',
       compute: { module: cullMod, entryPoint: 'csCull' }
     }) : null;
+    const compactMod = device.createShaderModule({ code: COMPACT_WGSL });
+    const compactPipe = (entry) => device.createComputePipeline({ layout: 'auto', compute: { module: compactMod, entryPoint: entry } });
+    const compactPrefix = compactPipe('csPrefix');
+    const compactScatter = compactPipe('csScatter');
+    const compactIndirect = compactPipe('csIndirect');
     const oceanLayout = layoutOf(device, GPUShaderStage.COMPUTE, 'rwuoo');
     const oceanPL = device.createPipelineLayout({ bindGroupLayouts: [oceanLayout] });
     const oceanPipes = {};
@@ -2335,16 +2423,16 @@ async function main() {
     // Slightly longer near/mid cuts: continuous screen-space fade owns the handoff.
     // Push mid cuts farther so mid/near dolly keeps fine crowns (hostile collapseSuspect at fwd85→70).
     // Wider palm bank — more coastal silhouette variety for RIT eyes.
-    const palmIds = [3, 8, 21, 34, 47, 55, 12, 29, 61, 73].map((sd) => scatter.proto([makePalm(sd, 0), makePalm(sd, 1), makePalm(sd, 2)], 10.5, [280, 560], [200, 460]));
+    const palmIds = [3, 8, 21, 34, 47, 55, 12, 29, 61, 73].map((sd) => scatter.proto([makePalm(sd, 0), makePalm(sd, 1), makePalm(sd, 2), makeTreeCard(sd, 9.4, 6.4, [0.34, 0.28, 0.22], [0.10, 0.36, 0.09], makePalm(sd, 0))], 10.5, [280, 560, 920], [200, 460, 760]));
     // A palm leans the way the ground falls, toward the open light over the water.
     const leanYaw = (x, z) => {
       const gx = fieldSample(world, x + 3, z) - fieldSample(world, x - 3, z), gz = fieldSample(world, x, z + 3) - fieldSample(world, x, z - 3);
       return Math.atan2(-gz, -gx) + (rnd() - 0.5) * 1.4;
     };
     const shrubIds = protoSet([5, 9, 14, 22, 27], makeShrub, 1.2);
-    const canopyIds = [6, 13, 18, 25].map((sd) => scatter.proto([makeCanopy(sd, 0), makeCanopy(sd, 1)], 2.4, [110]));
+    const canopyIds = [6, 13, 18, 25].map((sd) => scatter.proto([makeCanopy(sd, 0), makeCanopy(sd, 1), makeTreeCard(sd, 1.6, 1.3, [0.28, 0.18, 0.11], [0.08, 0.32, 0.06], makeCanopy(sd, 0))], 2.4, [110, 240]));
     const fernIds = protoSet([7, 12, 19, 24, 30, 33], makeFern, 1.6);
-    const broadIds = [2, 15, 28, 36, 41].map((sd) => scatter.proto([makeBroad(sd, 0), makeBroad(sd, 1)], 2.8, [118]));
+    const broadIds = [2, 15, 28, 36, 41].map((sd) => scatter.proto([makeBroad(sd, 0), makeBroad(sd, 1), makeTreeCard(sd, 2.2, 1.8, [0.3, 0.22, 0.14], [0.09, 0.34, 0.07], makeBroad(sd, 0))], 2.8, [118, 260]));
     let palms = 0, broads = 0, shrubs = 0, rocks = 0, stacks = 0, ferns = 0, canopies = 0;
     const palmSites = [];
     const fernBudget = Math.max(72, (q.broad * 1.85) | 0);
@@ -2476,7 +2564,7 @@ async function main() {
       59, 11, 35, 41, 65, 23
     ];
     // Forest trees: longer mid/far cuts + wider dissolve band so crowns morph, not pop.
-    const treeIds = treeSeeds.map((sd) => scatter.proto([makeTree(sd, 0), makeTree(sd, 1), makeTree(sd, 2)], 7.5, [220, 460], [130, 330]));
+    const treeIds = treeSeeds.map((sd) => scatter.proto([makeTree(sd, 0), makeTree(sd, 1), makeTree(sd, 2), makeTreeCard(sd, 8.2, 5.4, [0.3, 0.22, 0.15], [0.09, 0.33, 0.07], makeTree(sd, 0))], 7.5, [220, 460, 820], [130, 330, 680]));
     let trees = 0;
     const treeSites = [];
     const treeWindIx = [];
@@ -3371,7 +3459,68 @@ async function main() {
     // of detail is listed twice in the view and in the mirror, so five times at the very most.
     const instCap = Math.max(1, scatter.n) * 6;
     const instArr = new Float32Array(instCap * ISTRIDE);
-    const instB = device.createBuffer({ size: instArr.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    const instB = device.createBuffer({ size: instArr.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    const compactInstB = device.createBuffer({ size: instArr.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    const PLANT_DRAW_CAP = 512;
+    const compactDrawB = device.createBuffer({ size: PLANT_DRAW_CAP * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    const compactIndirectB = device.createBuffer({ size: PLANT_DRAW_CAP * 20, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    const compactSlotB = device.createBuffer({ size: PLANT_DRAW_CAP * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    const compactUB = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    let plantDrawN = 0;
+    let plantCompactReady = false;
+    const compactBG = (pipe) => {
+      const layout = pipe.getBindGroupLayout(0);
+      const entries = [
+        { binding: 0, resource: { buffer: compactUB } },
+        { binding: 2, resource: { buffer: compactDrawB } }
+      ];
+      // Auto layout only keeps bindings the entry point reads. Prefix calls seen(), so it reads instIn.
+      const code = pipe === compactScatter ? [1, 3, 5] : pipe === compactIndirect ? [4] : [1, 5];
+      if (code.includes(1)) entries.push({ binding: 1, resource: { buffer: instB } });
+      if (code.includes(3)) entries.push({ binding: 3, resource: { buffer: compactInstB } });
+      if (code.includes(4)) entries.push({ binding: 4, resource: { buffer: compactIndirectB } });
+      if (code.includes(5)) entries.push({ binding: 5, resource: { buffer: compactSlotB } });
+      return device.createBindGroup({ layout, entries });
+    };
+    const compactPrefixBG = compactBG(compactPrefix);
+    const compactScatterBG = compactBG(compactScatter);
+    const compactIndirectBG = compactBG(compactIndirect);
+    function uploadPlantDraws(draws) {
+      const nAll = (draws.length / 5) | 0;
+      // A list past the cap falls back to ordinary draws so later plants are not dropped.
+      const n = nAll > PLANT_DRAW_CAP ? 0 : nAll;
+      plantDrawN = n;
+      plantCompactReady = false;
+      if (!n) return;
+      const rec = new ArrayBuffer(n * 32);
+      const u = new Uint32Array(rec);
+      const s = new Int32Array(rec);
+      for (let d = 0; d < n; d++) {
+        const i = d * 8;
+        u[i] = draws[d * 5 + 1];
+        u[i + 1] = draws[d * 5];
+        s[i + 2] = draws[d * 5 + 2];
+        u[i + 3] = draws[d * 5 + 3];
+        u[i + 4] = draws[d * 5 + 4];
+      }
+      device.queue.writeBuffer(compactDrawB, 0, rec);
+    }
+    function encodePlantCompact(enc, vp, nInst) {
+      if (!plantDrawN || !nInst) { plantCompactReady = false; return; }
+      const cu = new ArrayBuffer(80);
+      new Float32Array(cu, 0, 16).set(vp.subarray(0, 16));
+      new Uint32Array(cu, 64, 4).set([nInst, plantDrawN, 0, 0]);
+      device.queue.writeBuffer(compactUB, 0, cu);
+      const pass = (pipe, bg, groups) => {
+        const cp = enc.beginComputePass();
+        cp.setPipeline(pipe); cp.setBindGroup(0, bg); cp.dispatchWorkgroups(groups);
+        cp.end();
+      };
+      pass(compactPrefix, compactPrefixBG, 1);
+      pass(compactScatter, compactScatterBG, Math.ceil(nInst / 64));
+      pass(compactIndirect, compactIndirectBG, Math.ceil(plantDrawN / 64));
+      plantCompactReady = true;
+    }
     // Island-wide shadow: coarsest LOD, culled to a practical reach so tiny understory is skipped.
     // Own draw list — must not share the per-frame pool (that reused slot wiped casters → shadow glitches).
     const farArr = new Float32Array(Math.max(1, scatter.n) * ISTRIDE);
@@ -3418,6 +3567,15 @@ async function main() {
         pass.drawIndexed(draws[i + 1], draws[i + 4], draws[i], draws[i + 2], draws[i + 3]);
         frameDraws++;
         frameInst += draws[i + 4];
+      }
+    }
+    function drawPlantMeshes(pass, pipeline, bg, vb, ib, draws) {
+      if (!plantCompactReady || !plantDrawN) { drawMeshes(pass, pipeline, bg, vb, ib, instB, draws); return; }
+      pass.setPipeline(pipeline); pass.setBindGroup(0, bg);
+      pass.setVertexBuffer(0, vb); pass.setVertexBuffer(1, compactInstB); pass.setIndexBuffer(ib, 'uint16');
+      for (let d = 0; d < plantDrawN; d++) {
+        pass.drawIndexedIndirect(compactIndirectB, d * 20);
+        frameDraws++;
       }
     }
     const grassVB = upload(grassVert, GPUBufferUsage.VERTEX);
@@ -3518,6 +3676,7 @@ async function main() {
     const noiseView = sky.noise.createView();
     let skyFor = null, skyPace = 1, cloudOwn = false, cloudOwnBake = false;
     const ocean = createSpectralOcean(device, oceanMod, oceanLayout, oceanPipes);
+    sky.bindAerial(ocean.arrTex);
     const coastFluid = await createCoastFluid(device, world, ocean.arrView);
     let coastEnabled = false;
     const encodeCoast = (enc, t, dt, on) => {
@@ -3557,6 +3716,7 @@ async function main() {
     const shadowPass = passOf(undefined, null, shadowView);
     let sceneTex = null, sceneDepth = null, swapDepth = null, reflTex = null, reflDepth = null, airTex = null, cloudTex = null, histTex = null, bgAir = null, bgBolt = null, bgCloud = null, bgBlit = null;
     let sceneMS = null, reflMS = null, gAlbedo = null, gNrm = null, gAlbedoMS = null, gNrmMS = null, fsrTex = null, fsrDepth = null, bgDefLit = null;
+    let gVel = null, gVelMS = null;
     // Deferred lighting samples sky and depth. Those cannot be the attachments of the same pass.
     let litSkyTex = null, litDepthTex = null;
     let hizTex = null, hizMips = 1, bgHizDepth = null, hizDownViews = [];
@@ -3584,7 +3744,8 @@ async function main() {
     const gbufPass = {
       colorAttachments: [
         { view: null, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] },
-        { view: null, loadOp: 'clear', storeOp: 'store', clearValue: [0.5, 0.5, 0, 0] }
+        { view: null, loadOp: 'clear', storeOp: 'store', clearValue: [0.5, 0.5, 0, 0] },
+        { view: null, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }
       ],
       depthStencilAttachment: { view: null, depthClearValue: 1, depthLoadOp: 'load', depthStoreOp: 'store' }
     };
@@ -3685,6 +3846,7 @@ async function main() {
       });
       destroyTex(sceneTex); destroyTex(sceneDepth); destroyTex(swapDepth); destroyTex(reflTex); destroyTex(reflDepth); destroyTex(airTex); destroyTex(cloudTex); destroyTex(histTex);
       destroyTex(sceneMS); destroyTex(reflMS); destroyTex(gAlbedo); destroyTex(gNrm); destroyTex(gAlbedoMS); destroyTex(gNrmMS); destroyTex(fsrTex); destroyTex(fsrDepth); destroyTex(hizTex);
+      destroyTex(gVel); destroyTex(gVelMS);
       destroyTex(litSkyTex); destroyTex(litDepthTex);
       sceneTex = targetOf(device, w, h, sceneFmt, GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC);
       // Full-res history while TAA or temporal denoise stay on. ?taa=0&tdenoise=0 uses a 1×1 stub.
@@ -3704,6 +3866,8 @@ async function main() {
         gNrm = targetOf(device, w, h, sceneFmt);
         gAlbedoMS = MS > 1 ? targetOf(device, w, h, sceneFmt, 0, MS) : null;
         gNrmMS = MS > 1 ? targetOf(device, w, h, sceneFmt, 0, MS) : null;
+        gVel = targetOf(device, w, h, sceneFmt);
+        gVelMS = MS > 1 ? targetOf(device, w, h, sceneFmt, 0, MS) : null;
         // Read-only copies. The lighting pass writes the scene and a depth target of its own.
         litSkyTex = device.createTexture({
           size: [w, h], format: sceneFmt,
@@ -3716,6 +3880,8 @@ async function main() {
       } else {
         litSkyTex = null;
         litDepthTex = null;
+        gVel = targetOf(device, w, h, sceneFmt);
+        gVelMS = null;
       }
       if (FSR_ON) {
         fsrTex = targetOf(device, w, h, format, GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT);
@@ -3760,7 +3926,7 @@ async function main() {
       boltPass.colorAttachments[0].view = sv;
       bgBolt = groupOf(device, boltLayout, [null, sd, null, null, null, null, null, null, sky.noise.createView(), sky.samp, sky.wx]);
       cloudPass.colorAttachments[0].view = cv;
-      bgCloud = groupOf(device, cloudLayout, [sd, null, null, null, null, null, null, noiseView, sky.nSamp, sky.wx], 1);
+      bgCloud = groupOf(device, cloudLayout, [sd, null, null, null, null, null, null, noiseView, sky.nSamp, sky.wx, null, null, null, null, null, null, sky.trans], 1);
       for (const [pass, view, ms] of [[scenePass, sv, sceneMS], [reflPass, rv, reflMS]]) {
         const c = pass.colorAttachments[0];
         c.view = ms ? ms.createView() : view;
@@ -3779,6 +3945,9 @@ async function main() {
         gbufPass.colorAttachments[1].view = (gNrmMS || gNrm).createView();
         gbufPass.colorAttachments[1].resolveTarget = gNrmMS ? gNrm.createView() : undefined;
         gbufPass.colorAttachments[1].storeOp = gNrmMS ? 'discard' : 'store';
+        gbufPass.colorAttachments[2].view = (gVelMS || gVel).createView();
+        gbufPass.colorAttachments[2].resolveTarget = gVelMS ? gVel.createView() : undefined;
+        gbufPass.colorAttachments[2].storeOp = gVelMS ? 'discard' : 'store';
         gbufPass.depthStencilAttachment.view = sd;
         gbufPass.depthStencilAttachment.depthLoadOp = 'load';
         const litC = litPass.colorAttachments[0];
@@ -3822,7 +3991,7 @@ async function main() {
         null, null, null, null, null, hizView, shoreSim.thickView
       ]);
       const hv = histView || (histTex ? histTex.createView() : null);
-      if (hv) bgBlit = groupOf(device, blitLayout, [sv, sd, null, samp, null, null, null, av, hv]);
+      if (hv) bgBlit = groupOf(device, blitLayout, [sv, sd, null, samp, null, null, null, av, hv, null, null, null, null, null, null, null, gVel ? gVel.createView() : null]);
       if (DEFERRED_ON && gAlbedo && gNrm && litSkyTex) {
         // Binding 0 is the sky copy, not the colour attachment. Depth stays the readable scene depth.
         // The lighting pass attaches litDepthTex so that sample is legal.
@@ -3910,7 +4079,10 @@ async function main() {
         pass.drawIndexed(abyssIndexCount);
         frameDraws++;
       }
-      if (!NO.mesh) drawMeshes(pass, pipes.mesh, geo, meshVB, meshIB, instB, draws);
+      if (!NO.mesh) {
+        if (draws === mainDraws) drawPlantMeshes(pass, pipes.mesh, geo, meshVB, meshIB, draws);
+        else drawMeshes(pass, pipes.mesh, geo, meshVB, meshIB, instB, draws);
+      }
       if (birds && birdDraws.length) {
         drawMeshes(pass, needPipe('bird'), geo, birdVB, birdIB, birdInstB, birdDraws);
       }
@@ -4689,6 +4861,7 @@ async function main() {
       uf[348] = POST_FLAGS;
       uf[349] = canvas.width;
       uf[350] = canvas.height;
+      uf[351] = dt;
       // Reflected camera, for the water mirror — skipped entirely when reflections are off.
       if (uf[86] > 0.5) {
         cameraVectors(yaw, -(pitch + present.pitch), rfwd, rright, rup);
@@ -4772,6 +4945,7 @@ async function main() {
         nearDraws = scatter.collect(instArr, instEnd, null, nearCand[0], nearCand[1], nearCand[2], NEAR_R * 1.45, 1);
         instEnd = nearDraws.end;
         if (instEnd) device.queue.writeBuffer(instB, 0, instArr.subarray(0, Math.min(instEnd, instCap) * ISTRIDE));
+        if (mainDraws && mainDraws.length) uploadPlantDraws(mainDraws);
         // GPU frustum cull only the camera draw list. Later packed ranges are reflection and
         // shadow casters; hiding those would drop off-screen shadows. Readback is one rebuild late
         // and is applied only when the packed generation still matches.
@@ -4934,7 +5108,8 @@ async function main() {
         const stormChop = Math.min(1.0, env.cover * (0.35 + 0.65 * (env.v ? env.v[1] : 0)));
         const seaChop = OCEAN_CHOP * (1.0 + 0.72 * stormChop) * Math.min(1.35, 0.88 + 0.22 * env.sea);
         ocean.encode(enc, time, Math.max(0.25, wp.amp * env.sea), seaChop, takePass('ocean'), {
-          pace: costPace, frame: frames
+          pace: costPace, frame: frames, windX: Math.cos(wp.dir) * env.wind, windZ: Math.sin(wp.dir) * env.wind,
+          ang: lerpAng(wp.dir, env.ang, 0.1)
         });
       }
       if (!wp.paused || (!NO.water && !NO.shoresim && shoreSim.isEnabled()) !== coastEnabled) {
@@ -4962,7 +5137,7 @@ async function main() {
         ripIndex = 1 - ripIndex;
       }
       const geoNow = bgGeoSet[ripIndex];
-      if (!NO.skybake) sky.encode(enc, pipes, bgUB);
+      if (!NO.skybake) sky.encode(enc, pipes, bgUB, uf[52], uf[53], uf[54], camY);
       // Island shadow: redraw when the light has moved about half a degree; lock VP to that bake.
       // Under dyn pace, require a larger sun move so the cascade map is not a per-frame Metal tax.
       const shadowNeed = costPace >= 3 ? 0.9995 : costPace >= 2 ? 0.9997 : costPace >= 1 ? 0.9999 : 0.99996;
@@ -5065,6 +5240,7 @@ async function main() {
         const skyP = enc.beginRenderPass(scenePass);
         if (!NO.sky) { skyP.setPipeline(pipes.sky); skyP.setBindGroup(0, geoNow); skyP.draw(3); }
         skyP.end();
+        encodePlantCompact(enc, uf, mainDraws && mainDraws.end ? Math.min(mainDraws.end, instCap) : 0);
         const gp = enc.beginRenderPass(gbufPass);
         gp.setBindGroup(0, geoNow);
         if (!NO.terrain) { gp.setPipeline(pipes.terrain); drawTerrain(gp); }
@@ -5072,7 +5248,7 @@ async function main() {
           gp.setVertexBuffer(0, abyssVB); gp.setIndexBuffer(abyssIB, 'uint32');
           gp.drawIndexed(abyssIndexCount);
         }
-        if (!NO.mesh) drawMeshes(gp, pipes.mesh, geoNow, meshVB, meshIB, instB, mainDraws);
+        if (!NO.mesh) drawPlantMeshes(gp, pipes.mesh, geoNow, meshVB, meshIB, mainDraws);
         if ((grassCount || denseCount) && pipes.grass && !NO.grass) {
           gp.setPipeline(pipes.grass); gp.setBindGroup(0, geoNow);
           gp.setVertexBuffer(0, grassVB); gp.setIndexBuffer(grassIB, 'uint16');
@@ -5093,6 +5269,7 @@ async function main() {
         if (uwVegVB && uwVegDraws.length && !NO.mesh) drawMeshes(lp, needPipe('uwVeg'), geoNow, uwVegVB, uwVegIB, uwVegInstB, uwVegDraws);
         lp.end();
       } else {
+        encodePlantCompact(enc, uf, mainDraws && mainDraws.end ? Math.min(mainDraws.end, instCap) : 0);
         const sp = enc.beginRenderPass(scenePass);
         drawWorld(sp, bgUB, geoNow, true, mainDraws, !!under);
         sp.end();
@@ -5188,7 +5365,7 @@ async function main() {
         pass.end();
         if (fsrDst) {
           // Bind the low-res LDR target as the FSR source, then restore the scene blit group.
-          bgBlit = groupOf(device, blitLayout, [fsrTex.createView(), sceneDepth.createView(), null, samp, null, null, null, airTex.createView(), histTex.createView()]);
+          bgBlit = groupOf(device, blitLayout, [fsrTex.createView(), sceneDepth.createView(), null, samp, null, null, null, airTex.createView(), histTex.createView(), null, null, null, null, null, null, null, gVel ? gVel.createView() : null]);
           fsrPass.colorAttachments[0].view = colorView;
           fsrPass.depthStencilAttachment = fsrPass.depthStencilAttachment || { view: depthView, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' };
           fsrPass.depthStencilAttachment.view = depthView;

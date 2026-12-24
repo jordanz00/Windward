@@ -187,6 +187,120 @@ fn pack_fields(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 `;
 
+// Stored foam history and LEAN slope-moment mips. Cascade pack stays on the
+// original 6 layers. Layers 6-7 and 8-9 are the two foam ping-pong pairs.
+// Layers 10, 11, and 12 hold slope moments for the three cascades.
+const OCEAN_HIST_WGSL = `
+struct HistU {
+  time: f32,
+  dt: f32,
+  windX: f32,
+  windZ: f32,
+  srcFoam: f32,
+  dstFoam: f32,
+  pad0: f32,
+  pad1: f32,
+}
+@group(0) @binding(0) var<uniform> H: HistU;
+// Cascade layers 0-5 only. Foam and moment writes land on later layers of the
+// same texture, so this view must not include those destination layers.
+@group(0) @binding(1) var oceanSrc: texture_2d_array<f32>;
+@group(0) @binding(2) var foamNear: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(3) var foamFar: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(4) var mom0: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(5) var mom1: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(6) var mom2: texture_storage_2d<rgba16float, write>;
+// One source mip of one moment layer. The destination mip is a different view.
+@group(0) @binding(7) var momSrc: texture_2d<f32>;
+@group(0) @binding(8) var momDst: texture_storage_2d<rgba16float, write>;
+// The foam pair being read. The pair being written is bound only as storage.
+@group(0) @binding(9) var foamSrc: texture_2d_array<f32>;
+
+const HN: i32 = 128;
+
+fn wrapi(v: i32) -> i32 { return (v % HN + HN) % HN; }
+
+fn oceanSpace(xz: vec2<f32>) -> vec2<f32> {
+  let cs = cos(H.pad0);
+  let sn = sin(H.pad0);
+  return vec2<f32>(xz.x * cs - xz.y * sn, xz.x * sn + xz.y * cs);
+}
+
+fn foldAt(layer: i32, xz: vec2<f32>, size: f32) -> f32 {
+  let uv = xz / size;
+  let q = fract(uv) * 128.0;
+  let i = vec2<i32>(floor(q));
+  let g = textureLoad(oceanSrc, vec2<i32>(wrapi(i.x), wrapi(i.y)), layer, 0);
+  return g.z;
+}
+
+// Bilinear read of the previous foam map. A frame step is a fraction of a texel,
+// so rounding the wind shift to a whole texel leaves the map standing still.
+fn foamTap(layer: i32, p: vec2<f32>) -> f32 {
+  let i0 = vec2<i32>(floor(p));
+  let f = fract(p);
+  let x0 = wrapi(i0.x);
+  let y0 = wrapi(i0.y);
+  let x1 = wrapi(i0.x + 1);
+  let y1 = wrapi(i0.y + 1);
+  let a = textureLoad(foamSrc, vec2<i32>(x0, y0), layer, 0).x;
+  let b = textureLoad(foamSrc, vec2<i32>(x1, y0), layer, 0).x;
+  let c = textureLoad(foamSrc, vec2<i32>(x0, y1), layer, 0).x;
+  let d = textureLoad(foamSrc, vec2<i32>(x1, y1), layer, 0).x;
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+@compute @workgroup_size(8, 8)
+fn foamStep(@builtin(global_invocation_id) id: vec3<u32>) {
+  if (id.x >= 128u || id.y >= 128u) { return; }
+  let ip = vec2<i32>(i32(id.x), i32(id.y));
+  let uv = (vec2<f32>(ip) + vec2<f32>(0.5)) / 128.0;
+  let wind = vec2<f32>(H.windX, H.windZ);
+  // Near map covers 256 m. Far map covers 1024 m. Both advect downwind and decay in about 1.9 s.
+  let nearXZ = (uv - vec2<f32>(0.5)) * 256.0 - wind * H.dt;
+  let farXZ = (uv - vec2<f32>(0.5)) * 1024.0 - wind * H.dt;
+  // Near map: 256 m / 128 texels = 2 m. Far map: 1024 m / 128 = 8 m.
+  let nearPrev = foamTap(0, vec2<f32>(ip) - wind * H.dt / 2.0);
+  let farPrev = foamTap(1, vec2<f32>(ip) - wind * H.dt / 8.0);
+  // Cascades are stored in the rotated ocean frame. The foam map itself stays in world xz.
+  let nearInj = max(foldAt(3, oceanSpace(nearXZ), 28.0), foldAt(5, oceanSpace(nearXZ), 4.5));
+  let farInj = max(foldAt(1, oceanSpace(farXZ), 180.0), foldAt(3, oceanSpace(farXZ), 28.0) * 0.65);
+  let decay = exp(-H.dt / 1.9);
+  let nearFoam = max(nearPrev * decay, smoothstep(0.18, 0.72, nearInj));
+  let farFoam = max(farPrev * decay, smoothstep(0.22, 0.78, farInj));
+  textureStore(foamNear, ip, vec4<f32>(nearFoam, nearFoam, nearFoam, 1.0));
+  textureStore(foamFar, ip, vec4<f32>(farFoam, farFoam, farFoam, 1.0));
+}
+
+fn momentOf(layer: i32, ip: vec2<i32>) -> vec4<f32> {
+  let g = textureLoad(oceanSrc, vec2<i32>(wrapi(ip.x), wrapi(ip.y)), layer, 0);
+  return vec4<f32>(g.x, g.y, g.x * g.x, g.y * g.y);
+}
+
+@compute @workgroup_size(8, 8)
+fn momentBase(@builtin(global_invocation_id) id: vec3<u32>) {
+  if (id.x >= 128u || id.y >= 128u) { return; }
+  let ip = vec2<i32>(i32(id.x), i32(id.y));
+  let keepU = H.pad0 * 0.0;
+  textureStore(mom0, ip, momentOf(1, ip) + vec4<f32>(keepU));
+  textureStore(mom1, ip, momentOf(3, ip));
+  textureStore(mom2, ip, momentOf(5, ip));
+}
+
+@compute @workgroup_size(8, 8)
+fn momentDown(@builtin(global_invocation_id) id: vec3<u32>) {
+  let dim = textureDimensions(momDst);
+  if (id.x >= dim.x || id.y >= dim.y) { return; }
+  let ip = vec2<i32>(i32(id.x), i32(id.y));
+  let base = ip * 2;
+  let a = textureLoad(momSrc, base, 0);
+  let b = textureLoad(momSrc, base + vec2<i32>(1, 0), 0);
+  let c = textureLoad(momSrc, base + vec2<i32>(0, 1), 0);
+  let d = textureLoad(momSrc, base + vec2<i32>(1, 1), 0);
+  textureStore(momDst, ip, (a + b + c + d) * 0.25);
+}
+`;
+
 function oceanRand(seed) {
   let a = seed >>> 0;
   return function () {
@@ -366,12 +480,23 @@ function makeOceanH0(n, size, wind, A, band, target, slopeTarget, seed, tilt) {
 }
 
 function createSpectralOcean(device, oceanMod, oceanLayout, pipes) {
+  const OCEAN_LAYERS = 17;
+  const OCEAN_MIPS = 8;
   const arrTex = device.createTexture({
-    size: [OCEAN_N, OCEAN_N, 6],
+    size: [OCEAN_N, OCEAN_N, OCEAN_LAYERS],
+    mipLevelCount: OCEAN_MIPS,
     format: 'rgba16float',
     usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING
   });
-  const arrView = arrTex.createView({ dimension: '2d-array', baseArrayLayer: 0, arrayLayerCount: 6 });
+  const arrView = arrTex.createView({ dimension: '2d-array', baseArrayLayer: 0, arrayLayerCount: OCEAN_LAYERS });
+  // History passes sample this cascade view. It stops before the foam and moment layers they write.
+  const cascadeView = arrTex.createView({ dimension: '2d-array', baseArrayLayer: 0, arrayLayerCount: 6, baseMipLevel: 0, mipLevelCount: 1 });
+  const layerView = (layer, mip) => arrTex.createView({
+    dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: mip || 0, mipLevelCount: 1
+  });
+  const foamSrcView = (srcNear) => arrTex.createView({
+    dimension: '2d-array', baseArrayLayer: srcNear, arrayLayerCount: 2, baseMipLevel: 0, mipLevelCount: 1
+  });
   const specs = [
     { size: OCEAN_SIZES[0], chop: OCEAN_CHOPS[0], h0: makeOceanH0(OCEAN_N, OCEAN_SIZES[0], [7.5, 1.2], 0.00055, [8.0, 96.0], 0.24, 0, 11) },
     { size: OCEAN_SIZES[1], chop: OCEAN_CHOPS[1], h0: makeOceanH0(OCEAN_N, OCEAN_SIZES[1], [7.5, 1.2], 0.0009, [1.1, 12.0], 0.055, 0, 47, 0.8) },
@@ -385,8 +510,8 @@ function createSpectralOcean(device, oceanMod, oceanLayout, pipes) {
   };
   const cascades = specs.map((sp, i) => {
     const ub = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    const dispView = arrTex.createView({ dimension: '2d', baseArrayLayer: i * 2, arrayLayerCount: 1 });
-    const gradView = arrTex.createView({ dimension: '2d', baseArrayLayer: i * 2 + 1, arrayLayerCount: 1 });
+    const dispView = layerView(i * 2, 0);
+    const gradView = layerView(i * 2 + 1, 0);
     const bg = groupOf(device, oceanLayout, [
       store(sp.h0),
       store(new Float32Array(OCEAN_N * OCEAN_N * 4)),
@@ -395,6 +520,38 @@ function createSpectralOcean(device, oceanMod, oceanLayout, pipes) {
       gradView
     ]);
     return { size: sp.size, chop: sp.chop, ub, dispView, gradView, bg };
+  });
+  const histMod = device.createShaderModule({ code: OCEAN_HIST_WGSL });
+  const histPipe = (entry) => device.createComputePipeline({
+    layout: 'auto',
+    compute: { module: histMod, entryPoint: entry }
+  });
+  const foamPipe = histPipe('foamStep');
+  const momPipe = histPipe('momentBase');
+  const downPipe = histPipe('momentDown');
+  const histU = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const histF = new Float32Array(8);
+  let foamFlip = 0;
+  let lastOceanT = 0;
+  const foamBG = (srcLayer, dstNear, dstFar) => device.createBindGroup({
+    layout: foamPipe.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: histU } },
+      { binding: 1, resource: cascadeView },
+      { binding: 2, resource: layerView(dstNear, 0) },
+      { binding: 3, resource: layerView(dstFar, 0) },
+      { binding: 9, resource: foamSrcView(srcLayer) }
+    ]
+  });
+  const momBG = device.createBindGroup({
+    layout: momPipe.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: histU } },
+      { binding: 1, resource: cascadeView },
+      { binding: 4, resource: layerView(10, 0) },
+      { binding: 5, resource: layerView(11, 0) },
+      { binding: 6, resource: layerView(12, 0) }
+    ]
   });
   const u = new Float32Array(4);
   function encode(enc, time, ampScale, chopScale, tsWrites, efficiency) {
@@ -428,10 +585,50 @@ function createSpectralOcean(device, oceanMod, oceanLayout, pipes) {
       p.dispatchWorkgroups(OCEAN_N / 16, OCEAN_N / 16);
     }
     p.end();
+    const dt = Math.min(0.05, Math.max(0.0, time - lastOceanT) || 0.016);
+    lastOceanT = time;
+    const windX = (efficiency && efficiency.windX) || 2.4;
+    const windZ = (efficiency && efficiency.windZ) || 0.6;
+    const ang = (efficiency && efficiency.ang) || 0;
+    const srcNear = foamFlip ? 8 : 6;
+    const dstNear = foamFlip ? 6 : 8;
+    histF[0] = time; histF[1] = dt; histF[2] = windX; histF[3] = windZ;
+    histF[4] = srcNear; histF[5] = dstNear; histF[6] = ang; histF[7] = 0;
+    device.queue.writeBuffer(histU, 0, histF);
+    const hp = enc.beginComputePass();
+    hp.setPipeline(foamPipe);
+    hp.setBindGroup(0, foamBG(srcNear, dstNear, dstNear + 1));
+    hp.dispatchWorkgroups(OCEAN_N / 8, OCEAN_N / 8);
+    hp.setPipeline(momPipe);
+    hp.setBindGroup(0, momBG);
+    hp.dispatchWorkgroups(OCEAN_N / 8, OCEAN_N / 8);
+    hp.end();
+    // Moment mips. Each level reads the level above through a sampled view.
+    for (let layer = 10; layer <= 12; layer++) {
+      let dim = OCEAN_N;
+      for (let mip = 1; mip < OCEAN_MIPS; mip++) {
+        dim = Math.max(1, dim >> 1);
+        // momentDown reads only the two texture views. Auto layout has no binding 0.
+        const dp = enc.beginComputePass();
+        dp.setPipeline(downPipe);
+        dp.setBindGroup(0, device.createBindGroup({
+          layout: downPipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 7, resource: layerView(layer, mip - 1) },
+            { binding: 8, resource: layerView(layer, mip) }
+          ]
+        }));
+        dp.dispatchWorkgroups(Math.ceil(dim / 8), Math.ceil(dim / 8));
+        dp.end();
+      }
+    }
+    foamFlip = 1 - foamFlip;
   }
   return {
     arrView,
+    arrTex,
     cascades,
-    encode
+    encode,
+    foamLayer() { return foamFlip ? 6 : 8; }
   };
 }

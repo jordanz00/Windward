@@ -962,16 +962,20 @@ fn updateWet(@builtin(global_invocation_id) id: vec3<u32>) {
   let wVel = U.along * meanV.x + U.sea * meanV.y;
   let foamCol = clamp(smoothstep(1.0, 3.4, maxSp) * smoothstep(0.015, 0.14, hCol) + smoothstep(0.7, 2.8, colMass) * smoothstep(-0.08, 0.12, bed) * 0.45, 0.0, 1.0);
 
-  var wet = wet0.x * exp(-U.dt * 0.048);
+  // Wet sand dries over about 28 s. Stranded foam residue lives about 5 s.
+  var wet = wet0.x * exp(-U.dt / 28.0);
   if (hCol > 0.012) { wet = max(wet, smoothstep(0.01, 0.09, hCol)); }
   if (bed < 0.0) { wet = 1.0; }
-  var groundFoam = wet0.z * exp(-U.dt * 0.10);
+  let stepW = vec2<i32>(i32(round(wVel.x * U.dt * BED_NX / max(U.lu, 1.0))), i32(round(wVel.y * U.dt * BED_NZ / max(U.lv, 1.0))));
+  let adv = textureLoad(srcW, clamp(ip - stepW, vec2<i32>(0), vec2<i32>(i32(BED_NX) - 1, i32(BED_NZ) - 1)), 0);
+  var groundFoam = max(wet0.z, adv.z) * exp(-U.dt / 5.0);
   if (bed > -0.15 && hCol > 0.012 && hCol < 0.32) {
     groundFoam = max(groundFoam, foamCol * 0.82);
   }
+  // Residue decays on the 5 s clock even while the sand is still wet.
 
   textureStore(dstS, ip, vec4<f32>(hCol, wVel.x, wVel.y, foamCol));
-  textureStore(dstW, ip, vec4<f32>(wet, bed, groundFoam, 0.0));
+  textureStore(dstW, ip, vec4<f32>(wet, bed, groundFoam, length(wVel)));
 }
 
 @compute @workgroup_size(8, 8)
@@ -1110,11 +1114,10 @@ struct SplatOut {
 @fragment fn fsSplat(in: SplatV) -> SplatOut {
   let r2 = dot(in.uv, in.uv);
   if (r2 > 1.0 || in.info.w < 0.01) { discard; }
-  let nz = sqrt(1.0 - r2);
   let radH = in.info.x;
   let radV = in.radV;
-  // Near-flat surface offset: round depth bumps read as individual water spheres.
-  let wSurf = in.worldC + F.right * (in.uv.x * radH) + F.upv * (in.uv.y * radV) - F.fwd * (nz * radV * 0.035);
+  // Flat billboard depth. A hemisphere offset (nz) reads as a field of water spheres.
+  let wSurf = in.worldC + F.right * (in.uv.x * radH) + F.upv * (in.uv.y * radV);
   let cp = F.viewProj * vec4<f32>(wSurf, 1.0);
   if (cp.w <= 0.05) { discard; }
   let zNdc = cp.z / cp.w;
@@ -1187,9 +1190,9 @@ struct SplatOut {
   let scZ = textureLoad(sceneDepth, pxScene, 0);
   if (zNdc >= scZ) { discard; }
   let k = (1.0 - r2);
-  // Soft center weight so thickness builds from many overlapping fine kernels.
-  let w = k * k * (0.65 + 0.35 * k);
-  let thick = w * in.info.x * 0.68;
+  // Broad kernel so neighboring particles merge into one sheet instead of beads.
+  let w = k * (0.42 + 0.58 * k);
+  let thick = w * in.info.x * 0.78;
   return vec4<f32>(thick, thick * in.info.y, thick * in.info.w, w);
 }
 
@@ -1407,8 +1410,10 @@ struct BlurU {
 @group(0) @binding(5) var dstA: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(6) var dstT: texture_storage_2d<rgba16float, write>;
 
-// Tight bilateral depth fuse only. Empty silhouette pixels stay empty so
-// thickness cannot bleed a hazy halo around the crashing sheet.
+// Narrow-range depth fuse. Empty silhouette pixels stay empty so thickness
+// cannot bleed a hazy halo around the crashing sheet. Samples closer than the
+// depth threshold are dropped; samples farther than the range are clamped to
+// depth + mu, following the Truong–Yuksel narrow-range rule.
 @compute @workgroup_size(8, 8)
 fn blurAxis(@builtin(global_invocation_id) id: vec3<u32>) {
   let x = i32(id.x);
@@ -1424,14 +1429,15 @@ fn blurAxis(@builtin(global_invocation_id) id: vec3<u32>) {
     textureStore(dstT, ip, vec4<f32>(0.0, 0.0, 0.0, 0.0));
     return;
   }
-  let rad = B.rad;
+  // The preset locks the fuse at blurRad. View depth does not widen that kernel.
+  let rad = max(B.rad, 1);
   let stepPx = max(B.stride, 1);
-  // Narrow spatial kernel: fuse neighboring particle depth, keep wave edges sharp.
-  let sigS = max(f32(rad) * 0.52, 0.85);
+  let sigS = max(f32(rad) * 0.72, 1.05);
   let inv2S2 = 0.5 / (sigS * sigS);
-  let sigZ = clamp(0.12 + z0 * 0.012, 0.12, 0.36);
-  let inv2Z2 = 0.5 / (sigZ * sigZ);
-  let maxJump = sigZ * 2.2;
+  // Narrow range in the splat's view-depth units (clip.w, metres). A few particle radii.
+  let mu = 0.18;
+  let depthThreshold = 0.42;
+  let bound = z0 + mu;
 
   var sumZ = z0;
   var sumA = a0;
@@ -1445,11 +1451,14 @@ fn blurAxis(@builtin(global_invocation_id) id: vec3<u32>) {
     let np = clamp(ip + vec2<i32>(B.dirX * off, B.dirY * off), vec2<i32>(0), vec2<i32>(B.w - 1, B.h - 1));
     let fk = f32(k);
     let wS = exp(-fk * fk * inv2S2);
-    let zn = textureLoad(srcZ, np, 0).x;
+    var zn = textureLoad(srcZ, np, 0).x;
     if (zn <= 0.001) { continue; }
+    // A closer surface is a different sheet. Leave it out so the silhouette stays.
+    if (zn < z0 - depthThreshold) { continue; }
+    // Far samples stay inside the narrow range instead of punching a hole.
+    if (zn > z0 + depthThreshold) { zn = bound; }
     let dz = zn - z0;
-    if (abs(dz) > maxJump) { continue; }
-    let w = wS * exp(-dz * dz * inv2Z2);
+    let w = wS * exp(-dz * dz * 0.35);
     sumZ += zn * w;
     sumA += textureLoad(srcA, np, 0) * w;
     sumT += textureLoad(srcT, np, 0) * w;
@@ -1882,7 +1891,7 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     const p = Math.max(0, Math.min(3, pace | 0));
     if (p === effPace) return false;
     effPace = p;
-    // Polish stays off at every pace. A second SSFR blur pass hazes the frame.
+    // Wide polish stays off at every pace. A radius-3 fluid fuse is separate and stays on.
     // Do NOT reallocate SSFR here: destroying textures while a prior submit still
     // references them blacks the swapchain (~2–4 s in when dyn pace first moves).
     skipPolishBlur = true;
@@ -1953,7 +1962,8 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
 
     // Blur radii only change with quality / debug / resize / pace — skip four writes per FLIP frame.
     const r1 = isPosDbg ? 0 : preset.blurRad;
-    const r2 = 0;
+    // Second local fuse, still fluid-only. The wide polish pass stays off.
+    const r2 = isPosDbg ? 0 : 3;
     const blurKey = `${ssfrW}x${ssfrH}:${r1}:${r2}:${isPosDbg | 0}:${effPace}`;
     if (blurKey !== blurCacheKey) {
       blurCacheKey = blurKey;
@@ -2134,9 +2144,11 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
       const bp = enc.beginComputePass();
       bp.setPipeline(blurPipe);
       const bx = Math.ceil(ssfrW / 8), by = Math.ceil(ssfrH / 8);
-      // One tight local fuse. Polish pass stays off so the frame is not smeared.
+      // Local fuse, then a second fluid-only pass. Polish stays off so the frame is not smeared.
       bp.setBindGroup(0, blurBGH1); bp.dispatchWorkgroups(bx, by);
       bp.setBindGroup(0, blurBGV1); bp.dispatchWorkgroups(bx, by);
+      bp.setBindGroup(0, blurBGH2); bp.dispatchWorkgroups(bx, by);
+      bp.setBindGroup(0, blurBGV2); bp.dispatchWorkgroups(bx, by);
       bp.end();
     }
   }

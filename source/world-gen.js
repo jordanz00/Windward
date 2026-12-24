@@ -1516,6 +1516,117 @@ const ISTRIDE = 12;
 // Spatial cells for plant culling (Abyssal Garden cell-sort idea): skip whole regions
 // outside reach instead of testing every instance every frame. Visibility leash unchanged.
 const SC_OX = -560, SC_OZ = -560, SC_CW = 35, SC_N = 32, SC_CELLS = SC_N * SC_N;
+// Far card baked from the same generated tree colours. Two crossed quads keep the
+// silhouette without the leaf mesh. Near LODs stay the generated mesh.
+function cardCover(src, axis, nx, ny) {
+  let minA = Infinity, maxA = -Infinity, minY = Infinity, maxY = -Infinity;
+  const vc = src.pos.length / 3;
+  for (let i = 0; i < vc; i++) {
+    const a = axis === 0 ? src.pos[i * 3] : src.pos[i * 3 + 2];
+    const y = src.pos[i * 3 + 1];
+    if (a < minA) minA = a;
+    if (a > maxA) maxA = a;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  if (!(maxA > minA) || !(maxY > minY)) return null;
+  const pad = 0.08;
+  minA -= pad; maxA += pad; minY -= pad; maxY += pad;
+  const spanA = maxA - minA, spanY = maxY - minY;
+  const mask = new Uint8Array(nx * ny);
+  const barkCell = new Uint8Array(nx * ny);
+  const inside = (px, py, ax, ay, bx, by, cx, cy) => {
+    const v0x = cx - ax, v0y = cy - ay, v1x = bx - ax, v1y = by - ay, v2x = px - ax, v2y = py - ay;
+    const den = v0x * v1y - v1x * v0y;
+    if (Math.abs(den) < 1e-8) return false;
+    const u = (v2x * v1y - v1x * v2y) / den;
+    const v = (v0x * v2y - v2x * v0y) / den;
+    return u >= -0.02 && v >= -0.02 && u + v <= 1.02;
+  };
+  for (let t = 0; t < src.idx.length; t += 3) {
+    const ia = src.idx[t], ib = src.idx[t + 1], ic = src.idx[t + 2];
+    const ax = axis === 0 ? src.pos[ia * 3] : src.pos[ia * 3 + 2];
+    const bx = axis === 0 ? src.pos[ib * 3] : src.pos[ib * 3 + 2];
+    const cx = axis === 0 ? src.pos[ic * 3] : src.pos[ic * 3 + 2];
+    const ay = src.pos[ia * 3 + 1], by = src.pos[ib * 3 + 1], cy = src.pos[ic * 3 + 1];
+    const kind = Math.round(src.kind[ia] || 0);
+    const woody = kind === BARK || kind === WOOD || kind === SOLID;
+    const x0 = Math.max(0, Math.floor((Math.min(ax, bx, cx) - minA) / spanA * nx));
+    const x1 = Math.min(nx - 1, Math.floor((Math.max(ax, bx, cx) - minA) / spanA * nx));
+    const y0 = Math.max(0, Math.floor((Math.min(ay, by, cy) - minY) / spanY * ny));
+    const y1 = Math.min(ny - 1, Math.floor((Math.max(ay, by, cy) - minY) / spanY * ny));
+    for (let iy = y0; iy <= y1; iy++) {
+      const py = minY + (iy + 0.5) / ny * spanY;
+      for (let ix = x0; ix <= x1; ix++) {
+        const px = minA + (ix + 0.5) / nx * spanA;
+        if (!inside(px, py, ax, ay, bx, by, cx, cy)) continue;
+        const cell = iy * nx + ix;
+        mask[cell] = 1;
+        if (woody) barkCell[cell] = 1;
+      }
+    }
+  }
+  return { mask, barkCell, minA, maxA, minY, maxY, nx, ny };
+}
+// Far card baked from the near mesh. Empty cells stay holes, so the silhouette
+// follows the crown instead of a solid crossed quad.
+function makeTreeCard(seed, height, width, bark, leaf, srcMesh) {
+  const rnd = seeded((seed || 1) * 31 + 9);
+  const m = new Mesh();
+  const b = bark || [0.32, 0.26, 0.2];
+  const c = leaf || [0.1, 0.34, 0.08];
+  const src = srcMesh || makeTree(seed, 0);
+  const nx = 16, ny = 24;
+  let filled = 0;
+  for (let axis = 0; axis < 2; axis++) {
+    const cover = cardCover(src, axis, nx, ny);
+    if (!cover) continue;
+    const n = axis === 0 ? [0, 0.18, 1] : [1, 0.18, 0];
+    const spanA = cover.maxA - cover.minA, spanY = cover.maxY - cover.minY;
+    for (let iy = 0; iy < ny; iy++) {
+      for (let ix = 0; ix < nx; ix++) {
+        const cell = iy * nx + ix;
+        if (!cover.mask[cell]) continue;
+        const a0 = cover.minA + ix / nx * spanA;
+        const a1 = cover.minA + (ix + 1) / nx * spanA;
+        const y0 = cover.minY + iy / ny * spanY;
+        const y1 = cover.minY + (iy + 1) / ny * spanY;
+        const woody = cover.barkCell[cell] && y1 < cover.minY + spanY * 0.48;
+        const col = woody ? b : c;
+        const kind = woody ? BARK : CROWN;
+        const sway = woody ? 0.05 : 0.35;
+        const pt = (a, y) => axis === 0 ? [a, y, 0] : [0, y, a];
+        const p0 = pt(a0, y0), p1 = pt(a1, y0), p2 = pt(a1, y1), p3 = pt(a0, y1);
+        const v0 = m.v(p0[0], p0[1], p0[2], n[0], n[1], n[2], col[0], col[1], col[2], sway, kind, 0, 0);
+        const v1 = m.v(p1[0], p1[1], p1[2], n[0], n[1], n[2], col[0], col[1], col[2], sway, kind, 1, 0);
+        const v2 = m.v(p2[0], p2[1], p2[2], n[0], n[1], n[2], col[0], col[1], col[2], sway, kind, 1, 1);
+        const v3 = m.v(p3[0], p3[1], p3[2], n[0], n[1], n[2], col[0], col[1], col[2], sway, kind, 0, 1);
+        m.tri(v0, v1, v2); m.tri(v0, v2, v3);
+        filled++;
+      }
+    }
+  }
+  if (filled > 8) return m;
+  const h = height * (0.92 + rnd() * 0.16);
+  const w = width * (0.9 + rnd() * 0.2);
+  for (let q = 0; q < 2; q++) {
+    const ang = q * 1.5707963;
+    const cs = Math.cos(ang), sn = Math.sin(ang);
+    const px = (x, y) => [x * cs, y, x * sn];
+    const n = [sn, 0.15, -cs];
+    const trunk = [
+      px(-w * 0.06, 0), px(w * 0.06, 0), px(w * 0.05, h * 0.42), px(-w * 0.05, h * 0.42)
+    ];
+    const crown = [
+      px(-w * 0.5, h * 0.34), px(w * 0.5, h * 0.34), px(w * 0.42, h), px(-w * 0.42, h)
+    ];
+    const tv = trunk.map((p) => m.v(p[0], p[1], p[2], n[0], n[1], n[2], b[0], b[1], b[2], 0.05, BARK, 0, 0));
+    m.tri(tv[0], tv[1], tv[2]); m.tri(tv[0], tv[2], tv[3]);
+    const cv = crown.map((p, i) => m.v(p[0], p[1], p[2], n[0], 0.4, n[2], c[0], c[1], c[2], 0.35, CROWN, i & 1, i > 1 ? 1 : 0));
+    m.tri(cv[0], cv[1], cv[2]); m.tri(cv[0], cv[2], cv[3]);
+  }
+  return m;
+}
 function Scatter() { this.protos = []; this.data = []; this.kind = []; }
 // lods: meshes from finest to coarsest. cuts: the distance where each one hands over.
 // far: the same for the mirror and the shadow maps, which start a level down; they are
