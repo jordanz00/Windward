@@ -50,7 +50,7 @@ assert(shaderSrc.includes('var linear = airOver(lit, in.clip.xy) + bloomAdd(px, 
 assert(shaderSrc.includes('fn reflectStack('), 'shared reflectStack resolves sky → planar → SSR');
 assert(shaderSrc.includes('reflectStack(in.world, Rdir, rough, foam)'), 'FFT sheet uses reflectStack (one model with SSFR)');
 assert(shaderSrc.includes('ssrHit(world, R, rough)'), 'reflectStack still mixes SSR into planar reflections');
-assert(shaderSrc.includes('return vec4<f32>(present(linear, in.clip.xy), 1.0);'), 'blit still finishes in present()');
+assert(shaderSrc.includes('var graded = present(linear, in.clip.xy);'), 'blit still finishes in present()');
 assert(shaderSrc.includes('No 25 m floor()'), 'the 25 m fog-tile ban stays written next to the integral');
 assert(shaderSrc.includes('return 0.02 + 0.98 * pow(1.0 - n, p) / (1.0 + 22.7 * pow(sigma, 1.5));'), 'open-sea waterFresnel is Cox–Munk / Vapor RMS slope');
 

@@ -330,6 +330,20 @@ export function buildPage({ dev = false, skipCompression = false } = {}) {
 <button type="button" data-fluid="med">Surf Med</button>
 <button type="button" data-fluid="high">Surf High</button>
 </div>
+<details class="more">
+<summary>Look extras (off by default)</summary>
+<div class="q" role="group" aria-label="Look extras">
+<button type="button" data-look="taa">TAA</button>
+<button type="button" data-look="fxaa">FXAA</button>
+<button type="button" data-look="bloom">Bloom</button>
+<button type="button" data-look="tdenoise">Denoise</button>
+<button type="button" data-look="fsr">FSR</button>
+<button type="button" data-look="msaa">MSAA</button>
+<button type="button" data-look="deferred">Deferred</button>
+<button type="button" data-look="gcull">GPU cull</button>
+</div>
+<p class="fine">High stays native and sharp. These extras can blur, ghost, or cost fill. Mesh shaders are not in WebGPU; GPU cull is the compute alternative.</p>
+</details>
 <div class="keys">
 <b>Look</b><span>Mouse, or drag the right side. Click the picture if the mouse is not looking.</span>
 <b>Move</b><span>WASD or arrows, or drag the left side. Shift or a full push runs. Space jumps. In the water, Q dives and Space rises. A phone uses Down and Up.</span>

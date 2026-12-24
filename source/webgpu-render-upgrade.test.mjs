@@ -49,7 +49,7 @@ test('preserve: one ocean mesh, FLIP, SSFR sharp, bloom off, splash spheres off'
   assert.match(shore, /particles: 262144/);
   assert.match(shore, /blurRad: 1/);
   assert.match(shore, /ssfrScale: 1.00/);
-  assert.match(shaders, /Spatial bloom is off/);
+  assert.match(shaders, /Spatial bloom is off by default/);
   assert.match(shaders, /const edgeGain = 0\.0;/);
   assert.match(shaders, /textureLoad\(airTex, p, 0\)/);
   assert.match(app, /Shore splash spheres stay off/);

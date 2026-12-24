@@ -179,16 +179,16 @@ assert(shaderSrc.includes('fn gtao('), 'GTAO runs on scene depth in blit');
 assert(shaderSrc.includes('fn giGather('), 'SSGI gathers bounce with GTAO');
 assert(shaderSrc.includes('fn ssShadow('), 'screen-space contact shadows along the sun');
 assert(shaderSrc.includes('fn taaResolve('), 'TAA reprojects with prevVP');
-assert(shaderSrc.includes('bypass until jitter is opt-in again'), 'TAA history mix is bypassed while Halton jitter is off');
-assert(!appSrc.includes('copyTextureToTexture({ texture: sceneTex }, { texture: histTex }'), 'histTex full-res copy skipped while TAA is bypassed');
+assert(shaderSrc.includes('Default stays bypassed'), 'TAA history mix stays bypassed unless opted in');
+assert(appSrc.includes('History copy only when TAA or temporal denoise is opted in'), 'histTex copy stays gated behind TAA/denoise toggles');
 assert(shaderSrc.includes('fn ssrHit('), 'SSR marches scene depth for water reflections');
 assert(shaderSrc.includes('for (var i = 0; i < 7; i++)'), 'SSR uses seven longer march steps');
 assert(shaderSrc.includes('for (var i = 0; i < 4; i++)'), 'ssShadow uses four longer march steps');
 assert(shaderSrc.includes('for (var s = 0; s < 2; s++)'), 'giGather uses two spun rays');
 assert(appSrc.includes('function jitterProjection('), 'Karis Halton jitter helper remains (display jitter is currently a no-op)');
-assert(appSrc.includes('Display projection stays unjittered'), 'Halton display jitter is disabled (camera wobble fix)');
+assert(appSrc.includes('Display projection stays unjittered unless TAA is opted in'), 'Halton display jitter stays off unless TAA is opted in');
 assert(!appSrc.includes('Math.sin(time * 1.55)'), 'idle present breathing sway is removed');
-assert(shaderSrc.includes('return vec4<f32>(present(linear, in.clip.xy), 1.0);'), 'blit still finishes in present()');
+assert(shaderSrc.includes('var graded = present(linear, in.clip.xy);'), 'blit still finishes in present()');
 assert(shaderSrc.includes('vec3<f32>(0.007)'), 'leaf F0 stays 0.007');
 assert(shaderSrc.includes('No 25 m floor()'), 'the 25 m fog-tile ban stays written next to the integral');
 
@@ -207,7 +207,7 @@ assert(shaderSrc.includes('NON-PRODUCTION debug exit'), 'debug display exits are
   const nonProd = (shaderSrc.match(/NON-PRODUCTION debug exit/g) || []).length;
   assert(nonProd >= 4, `at least four NON-PRODUCTION debug exit labels (found ${nonProd})`);
 }
-assert(shaderSrc.includes('Spatial bloom is off'), 'spatial bloom is off so highlights do not smear');
+assert(shaderSrc.includes('Spatial bloom is off by default'), 'spatial bloom is off so highlights do not smear');
 assert(!shaderSrc.includes('(acc + tapAcc) * (0.08 / 9.0)'), 'old 8-tap bloom ring stays removed');
 assert(shaderSrc.includes('(hi - vec3<f32>(luma)) * 0.04'), 'tonemap lift stays mild (0.04)');
 

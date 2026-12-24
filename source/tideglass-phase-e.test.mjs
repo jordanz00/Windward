@@ -15,7 +15,7 @@ const health = readFileSync(join(root, 'source/health-gate.mjs'), 'utf8');
 
 test('Phase E: spatial bloom stays off so star ghosts cannot ring', () => {
   assert.match(shaders, /TideGlass Phase E/);
-  assert.match(shaders, /Spatial bloom is off/);
+  assert.match(shaders, /Spatial bloom is off by default/);
   assert.equal(shaders.includes('(acc + tapAcc) * (0.08 / 9.0)'), false);
 });
 

@@ -1,8 +1,9 @@
-function shaderCode(res, span, wgrid, samples) {
+function shaderCode(res, span, wgrid, samples, opts) {
   const texel = (span * 2) / (res - 1);
   // Neighbor-color mix copied sky/background onto tree and mesh edges (ghost fringe)
   // and softened every silhouette. Keep the one-sample path sharp.
   const edgeGain = 0.0;
+  const deferred = !!(opts && opts.deferred);
   return `// Photorealism P0-A lighting contract (docs/photorealism-rendering-audit.md §10).
 // Photorealism Phase 1 — unified dielectric Material + presets (docs/photorealism-material-library.md).
 // Frame lighting units — linear HDR scene energy unless noted. Written by envWrite + fillCam.
@@ -79,6 +80,10 @@ struct Frame {
   // Cetacean breach contacts: xyz = (x, birthTime, z), w = signed force (exit < 0, enter > 0).
   splash: array<vec4<f32>, 8>,
   prevVP: mat4x4<f32>,
+  postFlags: f32,
+  postPad0: f32,
+  postPad1: f32,
+  postPad2: f32,
 }
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var htex: texture_2d<f32>;
@@ -126,6 +131,8 @@ ${COAST_GRID_WGSL}
 @group(1) @binding(8) var histTex: texture_2d<f32>;
 @group(1) @binding(13) var cloudTex: texture_2d<f32>;
 @group(1) @binding(14) var fluidThickTex: texture_2d<f32>;
+@group(1) @binding(4) var gNrmTex: texture_2d<f32>;
+@group(1) @binding(15) var gAlbedoTex: texture_2d<f32>;
 @group(1) @binding(8) var noiseTex: texture_3d<f32>;
 @group(1) @binding(9) var nSamp: sampler;
 @group(1) @binding(10) var wxMap: texture_2d<f32>;
@@ -138,6 +145,43 @@ const HRES: i32 = ${res | 0};
 const TEXEL: f32 = ${texel.toFixed(5)};
 const PI: f32 = 3.14159265;
 const G: f32 = 9.81;
+const DEFERRED: bool = ${deferred ? 'true' : 'false'};
+// F.postFlags bits: 1 TAA, 2 FXAA, 4 bloom, 8 temporal denoise, 16 FSR. Default 0 keeps High sharp.
+fn postBit(bit: u32) -> bool {
+  return (u32(F.postFlags + 0.5) & bit) != 0u;
+}
+struct GBuf {
+  @location(0) albedo: vec4<f32>,
+  @location(1) nrm: vec4<f32>,
+}
+fn octEncode(nIn: vec3<f32>) -> vec2<f32> {
+  let n = nIn / max(abs(nIn.x) + abs(nIn.y) + abs(nIn.z), 1e-5);
+  var p = n.xy;
+  if (n.z < 0.0) {
+    p = (vec2<f32>(1.0) - abs(n.yx)) * vec2<f32>(select(-1.0, 1.0, n.x >= 0.0), select(-1.0, 1.0, n.y >= 0.0));
+  }
+  return p * 0.5 + vec2<f32>(0.5);
+}
+fn octDecode(e: vec2<f32>) -> vec3<f32> {
+  let f = e * 2.0 - vec2<f32>(1.0);
+  var n = vec3<f32>(f.x, f.y, 1.0 - abs(f.x) - abs(f.y));
+  let t = sat(-n.z);
+  n.x += select(t, -t, n.x >= 0.0);
+  n.y += select(t, -t, n.y >= 0.0);
+  return normalize(n);
+}
+fn gbufOf(alb: vec3<f32>, n: vec3<f32>, leaf: f32, gloss: f32, wet: f32) -> GBuf {
+  var o: GBuf;
+  o.albedo = vec4<f32>(alb, leaf);
+  o.nrm = vec4<f32>(octEncode(normalize(n)), gloss, wet);
+  return o;
+}
+fn gbufLit(col: vec3<f32>) -> GBuf {
+  var o: GBuf;
+  o.albedo = vec4<f32>(col, -1.0);
+  o.nrm = vec4<f32>(0.5, 0.5, 0.0, 0.0);
+  return o;
+}
 
 fn sat(x: f32) -> f32 { return clamp(x, 0.0, 1.0); }
 fn pow5(x: f32) -> f32 { let c = sat(x); let c2 = c * c; return c2 * c2 * c; }
@@ -995,6 +1039,10 @@ fn shadeWet(world: vec3<f32>, nrm: vec3<f32>, albedo: vec3<f32>, leaf: f32, glos
 fn shadeMaterial(world: vec3<f32>, nrm: vec3<f32>, m: Material) -> vec3<f32> {
   return shadeWet(world, nrm, m.albedo, m.leaf, m.gloss, m.wet);
 }
+fn litOrAlbedo(world: vec3<f32>, nrm: vec3<f32>, alb: vec3<f32>, leaf: f32, gloss: f32, wet: f32) -> vec3<f32> {
+  if (DEFERRED) { return alb; }
+  return shadeWet(world, nrm, alb, leaf, gloss, wet);
+}
 
 fn forestNoise(p: vec2<f32>) -> f32 {
   return sin(p.x * 0.031 + 1.3) * sin(p.y * 0.027 + 0.5)
@@ -1191,7 +1239,7 @@ struct GeoV {
   o.clip = F.viewProj * vec4<f32>(p, 1.0);
   return o;
 }
-@fragment fn fsTerrain(in: GeoV) -> @location(0) vec4<f32> {
+@fragment fn fsTerrain(in: GeoV) -> ${deferred ? 'GBuf' : '@location(0) vec4<f32>'} {
   if (F.clipBelow > 0.5 && in.world.y < -0.25) { discard; }
   let fld0 = sampleField(in.world.xz);
   let outside = select(0.0, 1.0, fld0.x < -25.5);
@@ -1450,7 +1498,9 @@ struct GeoV {
     n = sb.nrm;
     seabedRough = sb.rough;
     usedSeabed = 1.0;
-    if (F.uwDebug > 3.5 && F.uwDebug < 4.5) { return vec4<f32>(sb.dbg, 1.0); }
+    if (F.uwDebug > 3.5 && F.uwDebug < 4.5) {
+      ${deferred ? 'return gbufLit(sb.dbg);' : 'return vec4<f32>(sb.dbg, 1.0);'}
+    }
   }
   if ((washDamp > 0.02 || washFilm > 0.02) && underK() < 0.5) {
     // terrainAlbedo already darkens the static tide line. This wets only the
@@ -1485,6 +1535,7 @@ struct GeoV {
       terrainMat = matPresetRock(alb, matGloss);
     }
   }
+  ${deferred ? 'return gbufOf(terrainMat.albedo, n, terrainMat.leaf, terrainMat.gloss, terrainMat.wet);' : ''}
   var col = shadeMaterial(in.world, n, terrainMat);
   let Vt = normalize(F.camPos - in.world);
   if (tideGloss > 0.01 && underK() < 0.5) {
@@ -1538,7 +1589,7 @@ struct GeoV {
       && (min(min(abs(pu), abs(pu - plu)), min(abs(pv), abs(pv - plv))) < 0.75);
     if (onBox) { col = vec3<f32>(1.0, 0.12, 0.92); }
   }
-  return vec4<f32>(col, 1.0);
+  ${deferred ? 'return gbufLit(col);' : 'return vec4<f32>(col, 1.0);'}
 }
 
 struct MeshV {
@@ -1929,6 +1980,7 @@ fn sampleSet(n: u32) -> u32 {
 }
 struct MeshOut {
   @location(0) col: vec4<f32>,
+  ${deferred ? '@location(1) nrm: vec4<f32>,' : ''}
   @builtin(sample_mask) mask: u32,
 }
 @fragment fn fsMesh(in: MeshV) -> MeshOut {
@@ -2256,6 +2308,10 @@ struct MeshOut {
       meshMat = matPresetRock(alb, meshGloss);
     }
   }
+  ${deferred ? `{
+    let gb = gbufOf(meshMat.albedo, n, meshMat.leaf, meshMat.gloss, meshMat.wet);
+    return MeshOut(gb.albedo, gb.nrm, mask);
+  }` : ''}
   var col = shadeMaterial(in.world, n, meshMat);
   // kind==3: no grazing rim add — it read as a green haze halo around branch tips.
   // TideGlass sea cave tags 40..43 — wet rock chamber + oculus skylight fill.
@@ -2446,7 +2502,7 @@ struct MeshOut {
     let bladeFoot = select(1.0, mix(0.58, 1.0, smoothstep(0.0, 0.48, sat(in.uv.y))), leaf > 0.4);
     col *= mix(1.0, floorK * bladeFoot, select(1.0, 0.9, leaf > 0.4));
   }
-  return MeshOut(vec4<f32>(col, 1.0), mask);
+  ${deferred ? 'return MeshOut(vec4<f32>(col, 1.0), vec4<f32>(0.5, 0.5, 0.0, -1.0), mask);' : 'return MeshOut(vec4<f32>(col, 1.0), mask);'}
 }
 
 struct GrassV {
@@ -2518,7 +2574,7 @@ struct GrassV {
   o.clip = F.viewProj * vec4<f32>(w, 1.0);
   return o;
 }
-@fragment fn fsGrass(in: GrassV) -> @location(0) vec4<f32> {
+@fragment fn fsGrass(in: GrassV) -> ${deferred ? 'GBuf' : '@location(0) vec4<f32>'} {
   if (in.uv.y < 0.0) { discard; }
   let ground = sampleField(in.world.xz).x;
   let mott = n2(in.world.xz * 0.35);
@@ -2560,7 +2616,9 @@ struct GrassV {
   }
   if (leafAlpha < 0.55) { discard; }
   // Phase 1: grass / weed blades share the Material preset path.
-  return vec4<f32>(shadeMaterial(in.world, in.nrm, matPresetGrass(col, leafAmt)), 1.0);
+  let grassMat = matPresetGrass(col, leafAmt);
+  ${deferred ? 'return gbufOf(grassMat.albedo, in.nrm, grassMat.leaf, grassMat.gloss, grassMat.wet);' : ''}
+  ${deferred ? 'return gbufLit(shadeMaterial(in.world, in.nrm, grassMat));' : 'return vec4<f32>(shadeMaterial(in.world, in.nrm, grassMat), 1.0);'}
 }
 
 ${typeof UNDERWATER_WGSL === 'string' ? UNDERWATER_WGSL : ''}
@@ -3583,10 +3641,32 @@ fn ssShadow(px: vec2<i32>, dep: f32) -> f32 {
 }
 
 // Karis TAA: reproject with prevVP, neighborhood-clamp history. Sky/stars skip (WPR-02 opaque).
-// Halton projection jitter is currently a no-op (camera-wobble fix), so history mix only
-// softens without AA benefit — bypass until jitter is opt-in again.
+// Default stays bypassed. ?taa=1 sets postFlags bit 1 and turns Halton jitter back on.
 fn taaResolve(px: vec2<i32>, col: vec3<f32>, dep: f32) -> vec3<f32> {
-  return col;
+  if (!postBit(1u) && !postBit(8u)) { return col; }
+  let world = worldAt(vec2<f32>(px) + 0.5, dep);
+  let prev = F.prevVP * vec4<f32>(world, 1.0);
+  if (prev.w <= 1e-4) { return col; }
+  let puv = prev.xy / prev.w;
+  let huv = vec2<f32>(puv.x * 0.5 + 0.5, 0.5 - puv.y * 0.5);
+  if (min(huv.x, huv.y) < 0.002 || max(huv.x, huv.y) > 0.998) { return col; }
+  let hist = textureLoad(histTex, vec2<i32>(huv * F.res), 0).rgb;
+  let lim = vec2<i32>(F.res) - vec2<i32>(1);
+  var mn = col;
+  var mx = col;
+  for (var oy = -1; oy <= 1; oy++) {
+    for (var ox = -1; ox <= 1; ox++) {
+      let sp = clamp(px + vec2<i32>(ox, oy), vec2<i32>(0), lim);
+      let c = textureLoad(sceneTex, sp, 0).rgb;
+      mn = min(mn, c);
+      mx = max(mx, c);
+    }
+  }
+  let clamped = clamp(hist, mn, mx);
+  let motion = length((huv - (vec2<f32>(px) + 0.5) / F.res) * F.res);
+  let keep = mix(0.88, 0.62, sat(motion * 0.08));
+  let mixK = select(keep, 0.72, postBit(8u) && !postBit(1u));
+  return mix(col, clamped, mixK);
 }
 
 // Screen-space DDA SSR (McGuire/Mara, Babylon linear SSR without glossy blur).
@@ -4285,8 +4365,35 @@ fn silhouetteAA(px: vec2<i32>, col: vec3<f32>) -> vec3<f32> {
 // (8-dot flashing octagons). Stars stay in nightSky; bloom only on hot /
 // extended highlights.
 fn bloomAdd(px: vec2<i32>, center: vec3<f32>) -> vec3<f32> {
-  // Spatial bloom is off. The 8-tap ring smeared highlights into a haze halo.
-  return (center - center) + vec3<f32>(0.0 * f32(px.x + px.y));
+  // Spatial bloom is off by default. The 8-tap ring smeared highlights into a haze halo.
+  // ?bloom=1 enables a tight 4-tap glow on luma above the 1.28 present() knee.
+  if (!postBit(4u)) {
+    return (center - center) + vec3<f32>(0.0 * f32(px.x + px.y));
+  }
+  let lim = vec2<i32>(F.res) - vec2<i32>(1);
+  var acc = vec3<f32>(0.0);
+  let offs = array<vec2<i32>, 4>(vec2<i32>(2, 0), vec2<i32>(-2, 0), vec2<i32>(0, 2), vec2<i32>(0, -2));
+  for (var i = 0; i < 4; i++) {
+    let tap = textureLoad(sceneTex, clamp(px + offs[i], vec2<i32>(0), lim), 0).rgb;
+    let luma = dot(tap, vec3<f32>(0.2126, 0.7152, 0.0722));
+    acc += tap * sat((luma - 1.28) * 0.55);
+  }
+  return acc * 0.045;
+}
+fn fxaaLuma(c: vec3<f32>) -> f32 {
+  return dot(c, vec3<f32>(0.299, 0.587, 0.114));
+}
+fn fxaaApply(px: vec2<i32>, col: vec3<f32>) -> vec3<f32> {
+  if (!postBit(2u)) { return col; }
+  let lim = vec2<i32>(F.res) - vec2<i32>(1);
+  let n = textureLoad(sceneTex, clamp(px + vec2<i32>(0, -1), vec2<i32>(0), lim), 0).rgb;
+  let s = textureLoad(sceneTex, clamp(px + vec2<i32>(0, 1), vec2<i32>(0), lim), 0).rgb;
+  let e = textureLoad(sceneTex, clamp(px + vec2<i32>(1, 0), vec2<i32>(0), lim), 0).rgb;
+  let w = textureLoad(sceneTex, clamp(px + vec2<i32>(-1, 0), vec2<i32>(0), lim), 0).rgb;
+  let lc = fxaaLuma(col);
+  let edge = abs(fxaaLuma(n) - fxaaLuma(s)) + abs(fxaaLuma(e) - fxaaLuma(w));
+  if (edge < 0.12) { return col; }
+  return mix(col, (n + s + e + w) * 0.25, sat(edge * 0.35));
 }
 @fragment fn fsBlit(in: SkyV) -> @location(0) vec4<f32> {
   let px = vec2<i32>(in.clip.xy);
@@ -4321,7 +4428,51 @@ fn bloomAdd(px: vec2<i32>, center: vec3<f32>) -> vec3<f32> {
   }
   var linear = airOver(lit, in.clip.xy) + bloomAdd(px, sceneCol);
   linear = taaResolve(px, linear, dep);
-  return vec4<f32>(present(linear, in.clip.xy), 1.0);
+  var graded = present(linear, in.clip.xy);
+  graded = fxaaApply(px, graded);
+  return vec4<f32>(graded, 1.0);
+}
+
+@fragment fn fsDeferredLit(in: SkyV) -> @location(0) vec4<f32> {
+  let px = vec2<i32>(in.clip.xy);
+  let dep = textureLoad(sceneDepth, px, 0);
+  if (dep >= 0.9995) {
+    return vec4<f32>(textureLoad(sceneTex, px, 0).rgb, 1.0);
+  }
+  let g0 = textureLoad(gAlbedoTex, px, 0);
+  if (g0.a < -0.5) { return vec4<f32>(g0.rgb, 1.0); }
+  let g1 = textureLoad(gNrmTex, px, 0);
+  let world = worldAt(vec2<f32>(px) + 0.5, dep);
+  let n = octDecode(g1.xy);
+  return vec4<f32>(shadeWet(world, n, g0.rgb, g0.a, g1.z, g1.w), 1.0);
+}
+
+@fragment fn fsFsr(in: SkyV) -> @location(0) vec4<f32> {
+  // AMD FSR 1: EASU-style edge adaptive upsample + RCAS sharpen. Off unless ?fsr=1.
+  let outPx = in.clip.xy;
+  let dst = vec2<f32>(max(F.postPad0, 1.0), max(F.postPad1, 1.0));
+  let scale = vec2<f32>(textureDimensions(sceneTex)) / dst;
+  let src = outPx * scale;
+  let base = vec2<i32>(floor(src));
+  let f = fract(src);
+  let dim = vec2<i32>(textureDimensions(sceneTex)) - vec2<i32>(1);
+  var acc = vec3<f32>(0.0);
+  var wsum = 0.0;
+  for (var oy = -1; oy <= 2; oy++) {
+    for (var ox = -1; ox <= 2; ox++) {
+      let sp = clamp(base + vec2<i32>(ox, oy), vec2<i32>(0), dim);
+      let tap = textureLoad(sceneTex, sp, 0).rgb;
+      let d = vec2<f32>(f32(ox), f32(oy)) - f;
+      let r2 = dot(d, d);
+      let w = exp(-r2 * 1.45) * (1.0 + 0.35 * sat(1.0 - r2));
+      acc += tap * w;
+      wsum += w;
+    }
+  }
+  var col = acc / max(wsum, 1e-4);
+  let c0 = textureLoad(sceneTex, clamp(base, vec2<i32>(0), dim), 0).rgb;
+  col += (col - c0) * 0.18;
+  return vec4<f32>(clamp(col, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }
 
 // is not a number is hidden too.

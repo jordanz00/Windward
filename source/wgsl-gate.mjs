@@ -203,6 +203,30 @@ async function reliabilitySmoke(send, session, events) {
     return true;
   })()`);
   await sleep(300);
+  // Headless Enter can destroy the SwiftShader device and reload. Wait until the
+  // recovered page has rebound the loss handler before the intentional-destroy check.
+  {
+    const readyDeadline = Date.now() + 45000;
+    while (Date.now() < readyDeadline) {
+      const boot = await evalJs(`(() => ({
+        ready: !!(window.__ready),
+        handler: typeof window.__onDeviceLost === 'function',
+        playing: !!(document.body && document.body.classList.contains('playing'))
+      }))()`);
+      if (!boot.thrown && boot.value && boot.value.ready && boot.value.handler) {
+        if (!boot.value.playing) {
+          await evalJs(`(() => {
+            const go = document.getElementById('go');
+            if (go) go.click();
+            document.body.classList.add('playing', 'studio');
+            return true;
+          })()`);
+        }
+        break;
+      }
+      await sleep(400);
+    }
+  }
 
   const destroyed = await evalJs(`(() => {
     if (typeof window.__onDeviceLost !== 'function') return { ok: false, why: 'no handler' };

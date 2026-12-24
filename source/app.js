@@ -183,15 +183,42 @@ function perspective(out, fovy, aspect, near, far) {
   out[8] = 0; out[9] = 0; out[10] = far * ri; out[11] = -1;
   out[12] = 0; out[13] = 0; out[14] = near * far * ri; out[15] = 0;
 }
-// Karis 2014 Halton-23 subpixel jitter — kept as a no-op. Live projection jitter
-// read as continuous camera wobble (TAA cannot hide it without motion vectors).
+// Karis 2014 Halton-23 subpixel jitter. Default stays off so High does not wobble.
 const HALTON23 = [
   [0.5, 1 / 3], [0.25, 2 / 3], [0.75, 1 / 9], [0.125, 4 / 9],
   [0.625, 7 / 9], [0.375, 2 / 9], [0.875, 5 / 9], [0.0625, 8 / 9]
 ];
-function jitterProjection(_out, _w, _h, _frame) {
-  // Display projection stays unjittered. HALTON23 retained for a future opt-in.
+const TAA_ON = qstr.get('taa') === '1';
+const FXAA_ON = qstr.get('fxaa') === '1';
+const BLOOM_ON = qstr.get('bloom') === '1';
+const TDENOISE_ON = qstr.get('tdenoise') === '1';
+const FSR_ON = qstr.get('fsr') === '1';
+const DEFERRED_ON = qstr.get('light') === 'deferred';
+const GCULL_ON = qstr.get('gcull') === '1';
+const POST_FLAGS = (TAA_ON ? 1 : 0) | (FXAA_ON ? 2 : 0) | (BLOOM_ON ? 4 : 0) | (TDENOISE_ON ? 8 : 0) | (FSR_ON ? 16 : 0);
+function jitterProjection(out, w, h, frame) {
+  // Display projection stays unjittered unless TAA is opted in.
+  if (!TAA_ON) return;
+  const j = HALTON23[frame % HALTON23.length];
+  out[8] += (j[0] - 0.5) * 2 / Math.max(w, 1);
+  out[9] += (j[1] - 0.5) * 2 / Math.max(h, 1);
 }
+const CULL_WGSL = `
+struct CullU { viewProj: mat4x4<f32>, count: u32, pad0: u32, pad1: u32, pad2: u32 }
+@group(0) @binding(0) var<uniform> CULL: CullU;
+@group(0) @binding(1) var<storage, read> cullIn: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> cullVis: array<u32>;
+@compute @workgroup_size(64)
+fn csCull(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  if (i >= CULL.count) { return; }
+  let p = cullIn[i].xyz;
+  let clip = CULL.viewProj * vec4<f32>(p, 1.0);
+  let m = 1.8 * clip.w;
+  let vis = clip.w > 0.02 && abs(clip.x) <= m && abs(clip.y) <= m && clip.z >= -0.08 * clip.w && clip.z <= m;
+  cullVis[i] = select(0u, 1u, vis);
+}
+`;
 function viewFrom(eye, right, up, fwd, out) {
   const zx = -fwd[0], zy = -fwd[1], zz = -fwd[2];
   out[0] = right[0]; out[1] = up[0]; out[2] = zx; out[3] = 0;
@@ -1782,6 +1809,23 @@ async function main() {
         const u = new URL(location.href); u.searchParams.set('q', b.dataset.q); location.href = u.pathname + '?' + u.searchParams.toString();
       });
     });
+    document.querySelectorAll('[data-look]').forEach((b) => {
+      const key = b.dataset.look;
+      const on = key === 'msaa' ? qstr.get('msaa') === '4' : key === 'deferred' ? qstr.get('light') === 'deferred' : qstr.get(key) === '1';
+      b.classList.toggle('on', on);
+      b.addEventListener('click', () => {
+        const u = new URL(location.href);
+        if (key === 'msaa') {
+          if (u.searchParams.get('msaa') === '4') u.searchParams.delete('msaa');
+          else u.searchParams.set('msaa', '4');
+        } else if (key === 'deferred') {
+          if (u.searchParams.get('light') === 'deferred') u.searchParams.delete('light');
+          else u.searchParams.set('light', 'deferred');
+        } else if (u.searchParams.get(key) === '1') u.searchParams.delete(key);
+        else u.searchParams.set(key, '1');
+        location.href = u.pathname + '?' + u.searchParams.toString();
+      });
+    });
     if (!navigator.gpu) { failNoGpu(); return; }
     if (DEMO_MODE && isSafariLike()) {
       fail(browserWebGpuHint() + '\nThen reopen this page in Chrome with ?rit');
@@ -1794,9 +1838,15 @@ async function main() {
     );
     // Lite/low → low-power hint (MDN). Showcase/demo → high-performance (Chrome dual-GPU AC path).
     // Unified Apple Silicon still exposes one GPU; the hint remains the portable contract.
-    const adapter = await navigator.gpu.requestAdapter({
+    const adapterOpts = {
       powerPreference: isLowPowerPreset(qName) ? 'low-power' : 'high-performance'
-    });
+    };
+    let adapter = await navigator.gpu.requestAdapter(adapterOpts);
+    // SwiftShader can return null for a beat after the previous page's device drops.
+    for (let i = 0; !adapter && i < 8; i++) {
+      await new Promise((r) => setTimeout(r, 150));
+      adapter = await navigator.gpu.requestAdapter(adapterOpts);
+    }
     if (!adapter) { failNoGpu(); return; }
     // Demo/RIT: never accept a software fallback. CI/SwiftShader gates still need to load
     // outside ?rit/?demo — they label __gpu.fallback and must not claim Hardware Visual.
@@ -1832,6 +1882,8 @@ async function main() {
       fallback: !!softFallback,
       f16: hasF16,
       timestampQuery: hasTS,
+      features: [...adapter.features],
+      meshShader: adapter.features.has('mesh-shader') || adapter.features.has('chromium-experimental-mesh-shader'),
       power: isLowPowerPreset(qName) ? 'low-power' : 'high-performance',
       demo: DEMO_MODE,
       limits: {
@@ -1898,8 +1950,9 @@ async function main() {
     // It is asked for, not the default: on a Mac it drew trees and coral in stray colours, a
     // fault the software renderer it was written against does not show.
     const MS = qstr.get('msaa') === '4' ? 4 : 1;
-    const code = shaderCode(q.hres, q.span, q.water, MS);
+    const code = shaderCode(q.hres, q.span, q.water, MS, { deferred: DEFERRED_ON });
     const mod = device.createShaderModule({ code: code });
+    const modFwd = DEFERRED_ON ? device.createShaderModule({ code: shaderCode(q.hres, q.span, q.water, MS, { deferred: false }) }) : mod;
     const simMod = device.createShaderModule({ code: SIM_WGSL });
     const oceanMod = device.createShaderModule({ code: OCEAN_WGSL });
     const VS = GPUShaderStage.VERTEX, FS = GPUShaderStage.FRAGMENT;
@@ -1912,6 +1965,7 @@ async function main() {
     const waterLayout = layoutOf(device, VS | FS, 't' + zLetter + 'fs-ttf------t');
     // Blit-only group: scene, depth, air, history. FS-only so we stay under the 16-texture cap.
     const blitLayout = layoutOf(device, FS, 't' + zLetter + '-s---ft');
+    const defLitLayout = layoutOf(device, FS, 't' + zLetter + '--t----------t');
     // The air pass reads the scene's depth and nothing else from the second group.
     // Binding 13 is the cloud buffer. The air pass folds it in so water stays under 16 sampled textures.
     const airLayout = layoutOf(device, FS, zLetter + '-----------f', 1);
@@ -1932,6 +1986,7 @@ async function main() {
     const boltPL = device.createPipelineLayout({ bindGroupLayouts: [ubLayout, boltLayout] });
     const waterPL = device.createPipelineLayout({ bindGroupLayouts: [geoLayout, waterLayout] });
     const blitPL = device.createPipelineLayout({ bindGroupLayouts: [ubLayout, blitLayout] });
+    const defLitPL = device.createPipelineLayout({ bindGroupLayouts: [geoLayout, defLitLayout] });
     const cloudPL = device.createPipelineLayout({ bindGroupLayouts: [ubLayout, cloudLayout] });
 
     // A vertex buffer layout from [location, byte offset, float count] triples.
@@ -2002,7 +2057,7 @@ async function main() {
         layout: layout,
         vertex: { module: m, entryPoint: vs, buffers: o.buffers },
         // depthOnly: a shadow map with a fragment stage (crown gaps) and no colour target.
-        fragment: fs ? { module: m, entryPoint: fs, targets: o.depthOnly ? [] : [{ format: o.format || sceneFmt, blend: o.blend }] } : undefined,
+        fragment: fs ? { module: m, entryPoint: fs, targets: o.depthOnly ? [] : (o.targets || [{ format: o.format || sceneFmt, blend: o.blend }]) } : undefined,
         primitive: { topology: 'triangle-list', cullMode: o.cull || 'none' },
         depthStencil: o.depth,
         multisample: { count: fs && o.depth && o.depth.format === 'depth32float' ? MS : 1 }
@@ -2045,8 +2100,14 @@ async function main() {
     pipe('skyDim', skyPLs[3], 'vsSky', 'fsSkyDim', { blend: { color: lerp, alpha: lerp } });
     pipe('skyIrr', skyPLs[3], 'vsSky', 'fsSkyIrr', {});
     pipe('cloud', cloudPL, 'vsSky', 'fsCloudVol', {});
-    pipe('terrain', geoPL, 'vsTerrain', 'fsTerrain', { buffers: posBuf, cull: 'back', depth: sceneZ });
-    pipe('mesh', geoPL, 'vsMesh', 'fsMesh', { buffers: meshBuffers, depth: sceneZ });
+    const gbufTargets = DEFERRED_ON ? [{ format: sceneFmt }, { format: sceneFmt }] : undefined;
+    pipe('terrain', geoPL, 'vsTerrain', 'fsTerrain', { buffers: posBuf, cull: 'back', depth: sceneZ, targets: gbufTargets });
+    pipe('mesh', geoPL, 'vsMesh', 'fsMesh', { buffers: meshBuffers, depth: sceneZ, targets: gbufTargets });
+    if (DEFERRED_ON) {
+      pipe('terrainFwd', geoPL, 'vsTerrain', 'fsTerrain', { buffers: posBuf, cull: 'back', depth: sceneZ, module: modFwd });
+      pipe('meshFwd', geoPL, 'vsMesh', 'fsMesh', { buffers: meshBuffers, depth: sceneZ, module: modFwd });
+      pipe('grassFwd', geoPL, 'vsGrass', 'fsGrass', { buffers: [vbuf(24, [[0, 0, 3], [1, 16, 2]]), oneVec4], depth: sceneZ, module: modFwd });
+    }
     pipe('shadowTerrain', skyPL, 'vsShadowTerrain', null, { buffers: posBuf, cull: 'back', depth: shadowZ });
     pipe('shadowMesh', skyPL, 'vsShadowMesh', 'fsShadowMesh', { buffers: meshBuffers, depth: shadowZ, depthOnly: true });
     // Grass/flower casters must be ready with the first shadow bake — late compile left meadows
@@ -2057,13 +2118,20 @@ async function main() {
     pipe('shadowGrass', groundPL, 'vsShadowGrass', null, { buffers: [vbuf(24, [[0, 0, 3], [1, 16, 2]]), oneVec4], depth: shadowZGrass });
     // The finished scene goes to the screen through the water's own two groups.
     pipe('blit', blitPL, 'vsSky', 'fsBlit', { format: format, depth: noZ });
+    if (FSR_ON) pipe('fsr', blitPL, 'vsSky', 'fsFsr', { format: format, depth: noZ });
+    if (DEFERRED_ON) pipe('defLit', defLitPL, 'vsSky', 'fsDeferredLit', { depth: depthOn('depth32float', false, 'always') });
     // #114-era SSFR composite: fine-particle shoreline fluid over the FFT/FLIP mesh.
     pipe('fluidShade', waterPL, 'vsSky', 'fsFluidShade', { format: format, blend: over, depth: noZ });
     // Grass and air are in the opening view. Drops is the same pipeline as the wave spray
     // and the dust motes, and the first above-water frame always draws the spray batch.
-    pipe('grass', geoPL, 'vsGrass', 'fsGrass', { buffers: [vbuf(24, [[0, 0, 3], [1, 16, 2]]), oneVec4], depth: sceneZ });
+    pipe('grass', geoPL, 'vsGrass', 'fsGrass', { buffers: [vbuf(24, [[0, 0, 3], [1, 16, 2]]), oneVec4], depth: sceneZ, targets: gbufTargets });
     pipe('air', airPL, 'vsSky', 'fsAir', {});
     pipe('drops', airPL, 'vsDrops', 'fsDrops', { format: format, blend: over, depth: overZ });
+    const cullMod = GCULL_ON ? device.createShaderModule({ code: CULL_WGSL }) : null;
+    const cullPL = GCULL_ON ? device.createComputePipeline({
+      layout: 'auto',
+      compute: { module: cullMod, entryPoint: 'csCull' }
+    }) : null;
     const oceanLayout = layoutOf(device, GPUShaderStage.COMPUTE, 'rwuoo');
     const oceanPL = device.createPipelineLayout({ bindGroupLayouts: [oceanLayout] });
     const oceanPipes = {};
@@ -3119,9 +3187,9 @@ async function main() {
       return;
     }
     mark('wgsl');
-    const uf = new Float32Array(348);
-    const ur = new Float32Array(348);
-    const un = new Float32Array(348);
+    const uf = new Float32Array(352);
+    const ur = new Float32Array(352);
+    const un = new Float32Array(352);
     const prevVP = new Float32Array(16);
     let havePrevVP = false;
     for (let i = 0; i < 8; i++) {
@@ -3132,9 +3200,9 @@ async function main() {
     }
     ur.set(uf);
 
-    const ubuf = device.createBuffer({ size: 1392, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    const rbuf = device.createBuffer({ size: 1392, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    const nbuf = device.createBuffer({ size: 1392, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const ubuf = device.createBuffer({ size: 1408, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const rbuf = device.createBuffer({ size: 1408, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const nbuf = device.createBuffer({ size: 1408, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
     const htex = device.createTexture({
       size: [q.hres, q.hres],
@@ -3258,7 +3326,7 @@ async function main() {
     let seaOx = Math.floor(camX / 2) * 2, seaOz = Math.floor(camZ / 2) * 2;
     // AG idea: vegetation wind is GPU-side — only rebuild instance lists when the view cull changes.
     const cullKey = [1e9, 1e9, 1e9, 0, 0, 0, -1, -1, 0];
-    let lastInstEnd = 0, cullReady = false;
+    let lastInstEnd = 0, cullReady = false, cullPackGen = 0;
     let frameDraws = 0, frameInst = 0, framePasses = 0;
     let cpuCullMs = 0, cpuFrameMs = 0, cpuSimMs = 0, cpuEncodeMs = 0;
     const submitList = [null];
@@ -3419,7 +3487,7 @@ async function main() {
     PERF.pipeBootMax = PERF.pipeMax || null;
     const shadowPass = passOf(undefined, null, shadowView);
     let sceneTex = null, sceneDepth = null, swapDepth = null, reflTex = null, reflDepth = null, airTex = null, cloudTex = null, histTex = null, bgAir = null, bgBolt = null, bgCloud = null, bgBlit = null;
-    let sceneMS = null, reflMS = null;
+    let sceneMS = null, reflMS = null, gAlbedo = null, gNrm = null, gAlbedoMS = null, gNrmMS = null, fsrTex = null, fsrDepth = null, bgDefLit = null;
     let readTex = null, readDepth = null, readBuf = null, readBpr = 0;
     let bgGeoSet = [null, null], bgGeoR, bgUB, bgUBR, bgWater;
     let viewW = 2, viewH = 2;
@@ -3441,8 +3509,19 @@ async function main() {
     }
 
     const scenePass = passOf(null, [0.45, 0.55, 0.62, 1], null);
+    const gbufPass = {
+      colorAttachments: [
+        { view: null, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] },
+        { view: null, loadOp: 'clear', storeOp: 'store', clearValue: [0.5, 0.5, 0, 0] }
+      ],
+      depthStencilAttachment: { view: null, depthClearValue: 1, depthLoadOp: 'load', depthStoreOp: 'store' }
+    };
+    const litPass = passOf(null, [0, 0, 0, 1], null);
+    litPass.colorAttachments[0].loadOp = 'load';
+    litPass.depthStencilAttachment = { view: null, depthClearValue: 1, depthLoadOp: 'load', depthStoreOp: 'store' };
     const reflPass = passOf(null, [0, 0, 0, 0], null);
     const swapPass = passOf(null, [0.55, 0.65, 0.72, 1], null);
+    const fsrPass = passOf(null, [0, 0, 0, 1], null);
     let swapDepthView = null, readViews = null;
     const airPass = passOf(null, [0, 0, 0, 1]);
     const boltPass = passOf(null);
@@ -3517,7 +3596,13 @@ async function main() {
         w = Math.max(2, (w * k) | 0); h = Math.max(2, (h * k) | 0);
       }
       w = Math.max(2, (w * dynScale) | 0); h = Math.max(2, (h * dynScale) | 0);
-      canvas.width = w; canvas.height = h;
+      const nativeW = w, nativeH = h;
+      // FSR 1 renders the scene smaller, then EASU+RCAS to native pixels. Default stays native High.
+      if (FSR_ON) {
+        w = Math.max(2, Math.floor(nativeW * 0.77));
+        h = Math.max(2, Math.floor(nativeH * 0.77));
+      }
+      canvas.width = nativeW; canvas.height = nativeH;
       // Preferred format + opaque swapchain (WWDC25 / WebGPU canvas contract).
       context.configure({
         device: device,
@@ -3527,18 +3612,34 @@ async function main() {
         usage: GPUTextureUsage.RENDER_ATTACHMENT
       });
       destroyTex(sceneTex); destroyTex(sceneDepth); destroyTex(swapDepth); destroyTex(reflTex); destroyTex(reflDepth); destroyTex(airTex); destroyTex(cloudTex); destroyTex(histTex);
-      destroyTex(sceneMS); destroyTex(reflMS);
+      destroyTex(sceneMS); destroyTex(reflMS); destroyTex(gAlbedo); destroyTex(gNrm); destroyTex(gAlbedoMS); destroyTex(gNrmMS); destroyTex(fsrTex); destroyTex(fsrDepth);
       sceneTex = targetOf(device, w, h, sceneFmt, GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC);
-      // Halton/TAA is bypassed (camera-wobble fix), so full-res history only burns
-      // M1 unified memory bandwidth. Bind a 1×1 stub until jitter is opt-in again.
-      histTex = device.createTexture({
-        size: [1, 1], format: sceneFmt,
-        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC
-      });
+      // Full-res history only when TAA or temporal denoise is opted in. Default stays a 1×1 stub.
+      if (TAA_ON || TDENOISE_ON) {
+        histTex = device.createTexture({
+          size: [w, h], format: sceneFmt,
+          usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC
+        });
+      } else {
+        histTex = device.createTexture({
+          size: [1, 1], format: sceneFmt,
+          usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC
+        });
+      }
+      if (DEFERRED_ON) {
+        gAlbedo = targetOf(device, w, h, sceneFmt);
+        gNrm = targetOf(device, w, h, sceneFmt);
+        gAlbedoMS = MS > 1 ? targetOf(device, w, h, sceneFmt, 0, MS) : null;
+        gNrmMS = MS > 1 ? targetOf(device, w, h, sceneFmt, 0, MS) : null;
+      }
+      if (FSR_ON) {
+        fsrTex = targetOf(device, w, h, format, GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT);
+        fsrDepth = targetOf(device, w, h, 'depth24plus', 0);
+      }
       // The depth keeps every sample, since the passes after the scene read it. The colour's
       // samples are averaged into sceneTex as the pass ends and are not kept.
       sceneDepth = targetOf(device, w, h, 'depth32float', null, MS);
-      swapDepth = targetOf(device, w, h, 'depth24plus', 0);
+      swapDepth = targetOf(device, nativeW, nativeH, 'depth24plus', 0);
       const rw = Math.max(2, w >> 1), rh = Math.max(2, h >> 1);
       reflTex = targetOf(device, rw, rh, sceneFmt);
       reflDepth = targetOf(device, rw, rh, 'depth32float', 0, MS);
@@ -3551,10 +3652,10 @@ async function main() {
         if (readTex) readTex.destroy();
         if (readDepth) readDepth.destroy();
         if (readBuf) readBuf.destroy();
-        readBpr = (Math.ceil((w * 4) / 256) * 256);
-        readTex = targetOf(device, w, h, format, GPUTextureUsage.COPY_SRC);
-        readDepth = targetOf(device, w, h, 'depth24plus', 0);
-        readBuf = device.createBuffer({ size: readBpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        readBpr = (Math.ceil((nativeW * 4) / 256) * 256);
+        readTex = targetOf(device, nativeW, nativeH, format, GPUTextureUsage.COPY_SRC);
+        readDepth = targetOf(device, nativeW, nativeH, 'depth24plus', 0);
+        readBuf = device.createBuffer({ size: readBpr * nativeH, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
         readViews = [readTex.createView(), readDepth.createView()];
       }
       const sv = sceneTex.createView(), sd = sceneDepth.createView(), rv = reflTex.createView(), av = airTex.createView(), cv = cloudTex.createView(), hv = histTex.createView();
@@ -3572,6 +3673,25 @@ async function main() {
       }
       scenePass.depthStencilAttachment.view = sd;
       reflPass.depthStencilAttachment.view = reflDepth.createView();
+      // MSAA discards the multisampled colour after resolve. Deferred lighting loads that
+      // colour again, so keep the samples until the lighting pass resolves them.
+      if (DEFERRED_ON && sceneMS) scenePass.colorAttachments[0].storeOp = 'store';
+      if (DEFERRED_ON && gAlbedo && gNrm) {
+        gbufPass.colorAttachments[0].view = (gAlbedoMS || gAlbedo).createView();
+        gbufPass.colorAttachments[0].resolveTarget = gAlbedoMS ? gAlbedo.createView() : undefined;
+        gbufPass.colorAttachments[0].storeOp = gAlbedoMS ? 'discard' : 'store';
+        gbufPass.colorAttachments[1].view = (gNrmMS || gNrm).createView();
+        gbufPass.colorAttachments[1].resolveTarget = gNrmMS ? gNrm.createView() : undefined;
+        gbufPass.colorAttachments[1].storeOp = gNrmMS ? 'discard' : 'store';
+        gbufPass.depthStencilAttachment.view = sd;
+        gbufPass.depthStencilAttachment.depthLoadOp = 'load';
+        const litC = litPass.colorAttachments[0];
+        litC.view = (sceneMS || sceneTex).createView();
+        litC.resolveTarget = sceneMS ? sv : undefined;
+        litC.storeOp = sceneMS ? 'discard' : 'store';
+        litC.loadOp = 'load';
+        litPass.depthStencilAttachment.view = sd;
+      }
       swapDepthView = swapDepth.createView();
       bgAir = groupOf(device, airLayout, [sd, null, null, null, null, null, null, null, null, null, null, null, cv], 1);
       const geoGroup = (buf, rip) => groupOf(device, geoLayout,
@@ -3597,6 +3717,14 @@ async function main() {
       ]);
       const hv = histView || (histTex ? histTex.createView() : null);
       if (hv) bgBlit = groupOf(device, blitLayout, [sv, sd, null, samp, null, null, null, av, hv]);
+      if (DEFERRED_ON && gAlbedo && gNrm) {
+        // Binding 0 is the sky already in sceneTex; 4 is octahedral normal; 15 is albedo/leaf.
+        bgDefLit = groupOf(device, defLitLayout, [
+          sv, sd, null, null, gNrm.createView(),
+          null, null, null, null, null, null, null, null, null, null,
+          gAlbedo.createView()
+        ]);
+      }
     }
     function applyShoreEfficiency(pace) {
       if (!shoreSim.setEfficiency) return false;
@@ -4451,6 +4579,9 @@ async function main() {
       }
       // dynPace for blit AO/contact sheds — set every frame (sky block may skip).
       uf[267] = costPace;
+      uf[348] = POST_FLAGS;
+      uf[349] = canvas.width;
+      uf[350] = canvas.height;
       // Reflected camera, for the water mirror — skipped entirely when reflections are off.
       if (uf[86] > 0.5) {
         cameraVectors(yaw, -(pitch + present.pitch), rfwd, rright, rup);
@@ -4530,6 +4661,64 @@ async function main() {
         nearDraws = scatter.collect(instArr, instEnd, null, nearCand[0], nearCand[1], nearCand[2], NEAR_R * 1.45, 1);
         instEnd = nearDraws.end;
         if (instEnd) device.queue.writeBuffer(instB, 0, instArr.subarray(0, Math.min(instEnd, instCap) * ISTRIDE));
+        // GPU frustum cull only the camera draw list. Later packed ranges are reflection and
+        // shadow casters; hiding those would drop off-screen shadows. Readback is one rebuild late
+        // and is applied only when the packed generation still matches.
+        const nMain = mainDraws && mainDraws.end ? Math.min(mainDraws.end, instCap) : 0;
+        cullPackGen++;
+        if (GCULL_ON && cullPL && nMain && !window.__cullBusy) {
+          const nCull = nMain;
+          const cullGen = cullPackGen;
+          if (!window.__cullIn || window.__cullN !== nCull) {
+            if (window.__cullIn) window.__cullIn.destroy();
+            if (window.__cullVis) window.__cullVis.destroy();
+            if (window.__cullU) window.__cullU.destroy();
+            window.__cullN = nCull;
+            window.__cullIn = device.createBuffer({ size: nCull * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+            window.__cullVis = device.createBuffer({ size: Math.ceil(nCull / 64) * 256, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+            window.__cullU = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+            window.__cullRead = device.createBuffer({ size: Math.ceil(nCull / 64) * 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+          }
+          const packed = new Float32Array(nCull * 4);
+          for (let i = 0; i < nCull; i++) {
+            packed[i * 4] = instArr[i * ISTRIDE];
+            packed[i * 4 + 1] = instArr[i * ISTRIDE + 1];
+            packed[i * 4 + 2] = instArr[i * ISTRIDE + 2];
+            packed[i * 4 + 3] = 1;
+          }
+          const cu = new ArrayBuffer(80);
+          new Float32Array(cu, 0, 16).set(uf.subarray(0, 16));
+          new Uint32Array(cu, 64, 4).set([nCull, 0, 0, 0]);
+          device.queue.writeBuffer(window.__cullU, 0, cu);
+          device.queue.writeBuffer(window.__cullIn, 0, packed);
+          const cenc = device.createCommandEncoder();
+          const cp = cenc.beginComputePass();
+          cp.setPipeline(cullPL);
+          cp.setBindGroup(0, device.createBindGroup({
+            layout: cullPL.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: window.__cullU } },
+              { binding: 1, resource: { buffer: window.__cullIn } },
+              { binding: 2, resource: { buffer: window.__cullVis } }
+            ]
+          }));
+          cp.dispatchWorkgroups(Math.ceil(nCull / 64));
+          cp.end();
+          cenc.copyBufferToBuffer(window.__cullVis, 0, window.__cullRead, 0, Math.ceil(nCull / 64) * 256);
+          device.queue.submit([cenc.finish()]);
+          window.__cullBusy = true;
+          window.__cullRead.mapAsync(GPUMapMode.READ).then(() => {
+            const mask = new Uint32Array(window.__cullRead.getMappedRange().slice(0));
+            window.__cullRead.unmap();
+            window.__cullBusy = false;
+            if (cullGen !== cullPackGen) return;
+            const nApply = Math.min(nCull, mask.length, instCap);
+            for (let i = 0; i < nApply; i++) {
+              if (!mask[i]) instArr[i * ISTRIDE + 1] = -9999;
+            }
+            if (nApply) device.queue.writeBuffer(instB, 0, instArr.subarray(0, nApply * ISTRIDE));
+          }).catch(() => { window.__cullBusy = false; });
+        }
         cullKey[0] = camX; cullKey[1] = camY; cullKey[2] = camZ;
         cullKey[3] = yaw; cullKey[4] = pitch; cullKey[5] = plantReach;
         cullKey[6] = reflOn; cullKey[7] = nearCand[0]; cullKey[8] = nearCand[2];
@@ -4740,7 +4929,18 @@ async function main() {
       }
       if (uf[86] > 0.5 && !NO.refl && passLive('refl')) {
         const rp = enc.beginRenderPass(reflPass);
-        drawWorld(rp, bgUBR, bgGeoR, false, reflDraws, false);
+        if (DEFERRED_ON && pipes.terrainFwd) {
+          rp.setPipeline(pipes.terrainFwd); rp.setBindGroup(0, bgGeoR); drawTerrain(rp);
+          if (!NO.mesh) drawMeshes(rp, pipes.meshFwd, bgGeoR, meshVB, meshIB, instB, reflDraws);
+          if ((grassCount || denseCount) && pipes.grassFwd && !NO.grass) {
+            rp.setPipeline(pipes.grassFwd); rp.setBindGroup(0, bgGeoR);
+            rp.setVertexBuffer(0, grassVB); rp.setIndexBuffer(grassIB, 'uint16');
+            if (grassCount) { rp.setVertexBuffer(1, grassInstB); rp.drawIndexed(g.idx.length, grassCount); }
+            if (denseCount) { rp.setVertexBuffer(1, denseB); rp.drawIndexed(g.idx.length, denseCount); }
+          }
+        } else {
+          drawWorld(rp, bgUBR, bgGeoR, false, reflDraws, false);
+        }
         rp.end();
       }
       // GPU timestamps span scene → final swap (AG: first pass begin, last pass end).
@@ -4750,9 +4950,37 @@ async function main() {
         for (let i = 0; i < tsSlots.length; i++) if (!tsSlots[i].busy) { tsSlot = tsSlots[i]; break; }
       }
       scenePass.timestampWrites = tsSlot ? tsBegin : undefined;
-      const sp = enc.beginRenderPass(scenePass);
-      drawWorld(sp, bgUB, geoNow, true, mainDraws, !!under);
-      sp.end();
+      if (DEFERRED_ON && pipes.defLit && bgDefLit) {
+        const skyP = enc.beginRenderPass(scenePass);
+        if (!NO.sky) { skyP.setPipeline(pipes.sky); skyP.setBindGroup(0, geoNow); skyP.draw(3); }
+        skyP.end();
+        const gp = enc.beginRenderPass(gbufPass);
+        gp.setBindGroup(0, geoNow);
+        if (!NO.terrain) { gp.setPipeline(pipes.terrain); drawTerrain(gp); }
+        if (under && abyssVB && pipes.terrain) {
+          gp.setVertexBuffer(0, abyssVB); gp.setIndexBuffer(abyssIB, 'uint32');
+          gp.drawIndexed(abyssIndexCount);
+        }
+        if (!NO.mesh) drawMeshes(gp, pipes.mesh, geoNow, meshVB, meshIB, instB, mainDraws);
+        if ((grassCount || denseCount) && pipes.grass && !NO.grass) {
+          gp.setPipeline(pipes.grass); gp.setBindGroup(0, geoNow);
+          gp.setVertexBuffer(0, grassVB); gp.setIndexBuffer(grassIB, 'uint16');
+          if (grassCount) { gp.setVertexBuffer(1, grassInstB); gp.drawIndexed(g.idx.length, grassCount); }
+          if (denseCount) { gp.setVertexBuffer(1, denseB); gp.drawIndexed(g.idx.length, denseCount); }
+        }
+        gp.end();
+        const lp = enc.beginRenderPass(litPass);
+        lp.setPipeline(pipes.defLit); lp.setBindGroup(0, geoNow); lp.setBindGroup(1, bgDefLit); lp.draw(3);
+        if (birdDraws.length) drawMeshes(lp, needPipe('bird'), geoNow, birdVB, birdIB, birdInstB, birdDraws);
+        if (landDraws.length) drawMeshes(lp, needPipe('land'), geoNow, landVB, landIB, landInstB, landDraws);
+        if (fishDraws.length) drawMeshes(lp, needPipe('fish'), geoNow, fishVB, fishIB, fishInstB, fishDraws);
+        if (uwVegVB && uwVegDraws.length && !NO.mesh) drawMeshes(lp, needPipe('uwVeg'), geoNow, uwVegVB, uwVegIB, uwVegInstB, uwVegDraws);
+        lp.end();
+      } else {
+        const sp = enc.beginRenderPass(scenePass);
+        drawWorld(sp, bgUB, geoNow, true, mainDraws, !!under);
+        sp.end();
+      }
       // #114 SSFR: splat fine FLIP particles → bilateral blur → fsFluidShade composite.
       // Skip when FLIP is paused deep inland (isSimLive) — same look, no empty 262k splat.
       if (!under && !NO.water && !NO.shoresim && shoreSim.isSimLive()) {
@@ -4785,9 +5013,10 @@ async function main() {
       }
 
       const drawSwap = (colorView, depthView, stampEnd) => {
-        swapPass.colorAttachments[0].view = colorView;
-        swapPass.depthStencilAttachment.view = depthView;
-        swapPass.timestampWrites = stampEnd && tsSlot ? tsEnd : undefined;
+        const fsrDst = FSR_ON && fsrTex && fsrDepth && pipes.fsr;
+        swapPass.colorAttachments[0].view = fsrDst ? fsrTex.createView() : colorView;
+        swapPass.depthStencilAttachment.view = fsrDst ? fsrDepth.createView() : depthView;
+        swapPass.timestampWrites = stampEnd && tsSlot && !fsrDst ? tsEnd : undefined;
         const pass = enc.beginRenderPass(swapPass);
         pass.setBindGroup(0, bgUB); pass.setBindGroup(1, bgBlit);
         pass.setPipeline(pipes.blit); pass.draw(3);
@@ -4826,6 +5055,19 @@ async function main() {
           }
         }
         pass.end();
+        if (fsrDst) {
+          // Bind the low-res LDR target as the FSR source, then restore the scene blit group.
+          bgBlit = groupOf(device, blitLayout, [fsrTex.createView(), sceneDepth.createView(), null, samp, null, null, null, airTex.createView(), histTex.createView()]);
+          fsrPass.colorAttachments[0].view = colorView;
+          fsrPass.depthStencilAttachment = fsrPass.depthStencilAttachment || { view: depthView, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' };
+          fsrPass.depthStencilAttachment.view = depthView;
+          fsrPass.timestampWrites = stampEnd && tsSlot ? tsEnd : undefined;
+          const up = enc.beginRenderPass(fsrPass);
+          up.setBindGroup(0, bgUB); up.setBindGroup(1, bgBlit);
+          up.setPipeline(pipes.fsr); up.draw(3);
+          up.end();
+          refreshWaterBinds();
+        }
       };
       // Never present in OFFSCREEN (?read / ?perf): headless swapchain present destroys the device.
       const seqHit = READ_SEQ > 0 && frames >= READ_AT
@@ -4864,8 +5106,10 @@ async function main() {
         passBusy = true;
         passRead = { names: passNames.slice() };
       }
-      // histTex copy only needed when TAA mixes history; taaResolve is bypassed while
-      // Halton jitter is a no-op, so skip the full-res bandwidth hit.
+      // History copy only when TAA or temporal denoise is opted in.
+      if ((TAA_ON || TDENOISE_ON) && histTex && sceneTex) {
+        enc.copyTextureToTexture({ texture: sceneTex }, { texture: histTex }, [viewW, viewH]);
+      }
       submitList[0] = enc.finish();
       device.queue.submit(submitList);
       if (passRead) {
