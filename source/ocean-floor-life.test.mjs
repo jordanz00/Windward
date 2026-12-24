@@ -60,7 +60,7 @@ test('one ocean mesh, shoreline FLIP, and sharpness boot stay intact', () => {
   assert.match(app, /High stays at full preset pixels/);
   assert.match(app, /dpr: 2, maxPx: 8294400/);
   assert.match(shaders, /const edgeGain = 0\.0;/);
-  assert.match(shaders, /Spatial bloom is off by default/);
+  assert.match(shaders, /Spatial bloom is on by default as a tight 4-tap glow/);
 });
 
 test('habitat weights fade instead of hard-cutting at a ring radius', () => {

@@ -27,11 +27,11 @@ test('SSFR and fluidShade skip when FLIP is paused deep inland', () => {
   assert.match(shore, /dist < 200\.0/);
 });
 
-test('coast spray is paced; hist is a stub while TAA is bypassed', () => {
+test('coast spray is paced; hist stays full-res while TAA or denoise are on', () => {
   assert.match(coast, /\(tick & 1\) === 1/);
   assert.match(app, /size: \[1, 1\], format: sceneFmt/);
-  assert.match(app, /Full-res history only when TAA or temporal denoise is opted in/);
-  assert.equal(app.includes('size: [w, h], format: sceneFmt,\n        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC'), false);
+  assert.match(app, /Full-res history while TAA or temporal denoise stay on/);
+  assert.match(app, /size: \[w, h\], format: sceneFmt/);
 });
 
 test('blit skips GI/contact-shadow on sky; scaler holds ≥30 with pace-before-pixels', () => {
@@ -113,6 +113,6 @@ test('High boots sharp: full pixels, no silhouette ghost mix', () => {
   assert.equal(shaders.includes('samples > 1 ? 0.14 : 0.48'), false);
   assert.match(shaders, /textureLoad\(airTex, p, 0\)/);
   assert.equal(shaders.includes('(acc + tapAcc) * (0.08 / 9.0)'), false);
-  assert.match(shaders, /Spatial bloom is off by default/);
+  assert.match(shaders, /Spatial bloom is on by default as a tight 4-tap glow/);
   assert.match(app, /maxAnisotropy: 4/);
 });

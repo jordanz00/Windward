@@ -146,7 +146,7 @@ const TEXEL: f32 = ${texel.toFixed(5)};
 const PI: f32 = 3.14159265;
 const G: f32 = 9.81;
 const DEFERRED: bool = ${deferred ? 'true' : 'false'};
-// F.postFlags bits: 1 TAA, 2 FXAA, 4 bloom, 8 temporal denoise, 16 FSR. Default 0 keeps High sharp.
+// F.postFlags bits: 1 TAA, 2 FXAA, 4 bloom, 8 temporal denoise, 16 FSR, 32 SMAA, 64 Hi-Z SSR. Default on; ?taa=0 and the matching flags clear a bit.
 fn postBit(bit: u32) -> bool {
   return (u32(F.postFlags + 0.5) & bit) != 0u;
 }
@@ -3641,7 +3641,7 @@ fn ssShadow(px: vec2<i32>, dep: f32) -> f32 {
 }
 
 // Karis TAA: reproject with prevVP, neighborhood-clamp history. Sky/stars skip (WPR-02 opaque).
-// Default stays bypassed. ?taa=1 sets postFlags bit 1 and turns Halton jitter back on.
+// Default on. ?taa=0 clears postFlags bit 1 and stops Halton jitter.
 fn taaResolve(px: vec2<i32>, col: vec3<f32>, dep: f32) -> vec3<f32> {
   if (!postBit(1u) && !postBit(8u)) { return col; }
   let world = worldAt(vec2<f32>(px) + 0.5, dep);
@@ -3670,9 +3670,16 @@ fn taaResolve(px: vec2<i32>, col: vec3<f32>, dep: f32) -> vec3<f32> {
 }
 
 // Screen-space DDA SSR (McGuire/Mara, Babylon linear SSR without glossy blur).
-// Binary refine on hit (Three.js SSRNode binaryRefine). No Hi-Z pyramid, no
-// temporal denoise — those either cost more at native High pixels or ghost.
+// Binary refine on hit (Three.js SSRNode binaryRefine). Hi-Z min/max skips empty
+// cells when postFlags bit 64 is set; ?hiz=0 falls back to the per-pixel DDA.
 // rgb = hit color, a = confidence. Miss → 0 so caller keeps sky/planar.
+fn hizCell(sp: vec2<i32>, lod: i32) -> vec2<f32> {
+  // Water binds the min/max pyramid at group 1 binding 13, the cloud slot those draws do not read.
+  let dim = vec2<i32>(textureDimensions(cloudTex, lod));
+  let scale = i32(1u << u32(lod));
+  let p = clamp(sp / vec2<i32>(scale), vec2<i32>(0), dim - vec2<i32>(1));
+  return textureLoad(cloudTex, p, lod).rg;
+}
 fn ssrHit(origin: vec3<f32>, R: vec3<f32>, rough: f32) -> vec4<f32> {
   // Roughness cone: GGX-style jitter of the reflection ray (stochastic SSR).
   // Pixel-locked hash. Time jitter boiled wet reflections and read as shimmer.
@@ -3702,9 +3709,17 @@ fn ssrHit(origin: vec3<f32>, R: vec3<f32>, rough: f32) -> vec4<f32> {
     let uv = pix / F.res;
     if (min(uv.x, uv.y) < 0.004 || max(uv.x, uv.y) > 0.996) { break; }
     let sp = clamp(vec2<i32>(pix), vec2<i32>(0), lim);
+    let rayP = mix(start, finish, t);
+    if (postBit(64u)) {
+      let lod = min(2, i32(textureNumLevels(cloudTex)) - 1);
+      let cell = hizCell(sp, lod);
+      let rc = F.viewProj * vec4<f32>(rayP, 1.0);
+      let rayD = rc.z / max(rc.w, 1e-5);
+      if (cell.x >= 0.9995) { prevT = t; continue; }
+      if (rayD + 0.0004 < cell.x) { prevT = t; continue; }
+    }
     let sd = textureLoad(sceneDepth, sp, 0);
     if (sd >= 0.9995) { prevT = t; continue; }
-    let rayP = mix(start, finish, t);
     let sw = worldAt(vec2<f32>(sp) + 0.5, sd);
     let along = dot(sw - origin, Rd);
     if (along < 0.08) { prevT = t; continue; }
@@ -4365,8 +4380,8 @@ fn silhouetteAA(px: vec2<i32>, col: vec3<f32>) -> vec3<f32> {
 // (8-dot flashing octagons). Stars stay in nightSky; bloom only on hot /
 // extended highlights.
 fn bloomAdd(px: vec2<i32>, center: vec3<f32>) -> vec3<f32> {
-  // Spatial bloom is off by default. The 8-tap ring smeared highlights into a haze halo.
-  // ?bloom=1 enables a tight 4-tap glow on luma above the 1.28 present() knee.
+  // Spatial bloom is on by default as a tight 4-tap glow. ?bloom=0 turns it off.
+  // The old 8-tap ring stays removed; it smeared highlights into a haze halo.
   if (!postBit(4u)) {
     return (center - center) + vec3<f32>(0.0 * f32(px.x + px.y));
   }
@@ -4382,6 +4397,29 @@ fn bloomAdd(px: vec2<i32>, center: vec3<f32>) -> vec3<f32> {
 }
 fn fxaaLuma(c: vec3<f32>) -> f32 {
   return dot(c, vec3<f32>(0.299, 0.587, 0.114));
+}
+fn smaaApply(px: vec2<i32>, col: vec3<f32>) -> vec3<f32> {
+  // SMAA 1x-style luma edge search. Default on; ?smaa=0 skips it.
+  if (!postBit(32u)) { return col; }
+  let lim = vec2<i32>(F.res) - vec2<i32>(1);
+  let lc = fxaaLuma(col);
+  let lL = fxaaLuma(textureLoad(sceneTex, clamp(px + vec2<i32>(-1, 0), vec2<i32>(0), lim), 0).rgb);
+  let lT = fxaaLuma(textureLoad(sceneTex, clamp(px + vec2<i32>(0, -1), vec2<i32>(0), lim), 0).rgb);
+  let edgeK = 0.08 * max(lc, 1.0);
+  let edgeH = abs(lc - lL) > edgeK;
+  let edgeV = abs(lc - lT) > edgeK;
+  if (!edgeH && !edgeV) { return col; }
+  var span = 0.0;
+  let dir = select(vec2<i32>(1, 0), vec2<i32>(0, 1), edgeH);
+  for (var i = 1; i <= 4; i++) {
+    let a = fxaaLuma(textureLoad(sceneTex, clamp(px + dir * i, vec2<i32>(0), lim), 0).rgb);
+    let b = fxaaLuma(textureLoad(sceneTex, clamp(px - dir * i, vec2<i32>(0), lim), 0).rgb);
+    if (abs(a - lc) < edgeK && abs(b - lc) < edgeK) { span = f32(i); break; }
+  }
+  let w = sat(0.18 + span * 0.06);
+  let n0 = textureLoad(sceneTex, clamp(px + dir, vec2<i32>(0), lim), 0).rgb;
+  let n1 = textureLoad(sceneTex, clamp(px - dir, vec2<i32>(0), lim), 0).rgb;
+  return mix(col, (n0 + n1) * 0.5, w * 0.45);
 }
 fn fxaaApply(px: vec2<i32>, col: vec3<f32>) -> vec3<f32> {
   if (!postBit(2u)) { return col; }
@@ -4428,6 +4466,7 @@ fn fxaaApply(px: vec2<i32>, col: vec3<f32>) -> vec3<f32> {
   }
   var linear = airOver(lit, in.clip.xy) + bloomAdd(px, sceneCol);
   linear = taaResolve(px, linear, dep);
+  linear = smaaApply(px, linear);
   var graded = present(linear, in.clip.xy);
   graded = fxaaApply(px, graded);
   return vec4<f32>(graded, 1.0);
@@ -4448,7 +4487,7 @@ fn fxaaApply(px: vec2<i32>, col: vec3<f32>) -> vec3<f32> {
 }
 
 @fragment fn fsFsr(in: SkyV) -> @location(0) vec4<f32> {
-  // AMD FSR 1: EASU-style edge adaptive upsample + RCAS sharpen. Off unless ?fsr=1.
+  // AMD FSR 1: EASU-style edge adaptive upsample + RCAS sharpen. Default on; ?fsr=0 skips it.
   let outPx = in.clip.xy;
   let dst = vec2<f32>(max(F.postPad0, 1.0), max(F.postPad1, 1.0));
   let scale = vec2<f32>(textureDimensions(sceneTex)) / dst;

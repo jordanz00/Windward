@@ -74,7 +74,7 @@ test('ocean floor life, one ocean mesh, sharpness, and shoreline FLIP stay intac
   assert.match(app, /High stays at full preset pixels/);
   assert.match(app, /dpr: 2, maxPx: 8294400/);
   assert.match(shaders, /const edgeGain = 0\.0;/);
-  assert.match(shaders, /Spatial bloom is off by default/);
+  assert.match(shaders, /Spatial bloom is on by default as a tight 4-tap glow/);
 });
 
 test('habitat weights keep land animals off wet sand and prefer forest vigor', () => {

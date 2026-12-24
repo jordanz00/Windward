@@ -13,9 +13,9 @@ const app = readFileSync(join(root, 'source/app.js'), 'utf8');
 const uw = readFileSync(join(root, 'source/underwater.js'), 'utf8');
 const health = readFileSync(join(root, 'source/health-gate.mjs'), 'utf8');
 
-test('Phase E: spatial bloom stays off so star ghosts cannot ring', () => {
+test('Phase E: bloom stays a tight 4-tap, and the old star-ghost ring stays removed', () => {
   assert.match(shaders, /TideGlass Phase E/);
-  assert.match(shaders, /Spatial bloom is off by default/);
+  assert.match(shaders, /Spatial bloom is on by default as a tight 4-tap glow/);
   assert.equal(shaders.includes('(acc + tapAcc) * (0.08 / 9.0)'), false);
 });
 

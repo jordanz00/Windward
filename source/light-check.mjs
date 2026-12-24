@@ -179,14 +179,14 @@ assert(shaderSrc.includes('fn gtao('), 'GTAO runs on scene depth in blit');
 assert(shaderSrc.includes('fn giGather('), 'SSGI gathers bounce with GTAO');
 assert(shaderSrc.includes('fn ssShadow('), 'screen-space contact shadows along the sun');
 assert(shaderSrc.includes('fn taaResolve('), 'TAA reprojects with prevVP');
-assert(shaderSrc.includes('Default stays bypassed'), 'TAA history mix stays bypassed unless opted in');
-assert(appSrc.includes('History copy only when TAA or temporal denoise is opted in'), 'histTex copy stays gated behind TAA/denoise toggles');
+assert(shaderSrc.includes('Default on. ?taa=0 clears postFlags bit 1'), 'TAA history mix is on unless ?taa=0');
+assert(appSrc.includes('History copy while TAA or temporal denoise stay on'), 'histTex copy stays gated behind TAA/denoise toggles');
 assert(shaderSrc.includes('fn ssrHit('), 'SSR marches scene depth for water reflections');
 assert(shaderSrc.includes('for (var i = 0; i < 7; i++)'), 'SSR uses seven longer march steps');
 assert(shaderSrc.includes('for (var i = 0; i < 4; i++)'), 'ssShadow uses four longer march steps');
 assert(shaderSrc.includes('for (var s = 0; s < 2; s++)'), 'giGather uses two spun rays');
 assert(appSrc.includes('function jitterProjection('), 'Karis Halton jitter helper remains (display jitter is currently a no-op)');
-assert(appSrc.includes('Display projection stays unjittered unless TAA is opted in'), 'Halton display jitter stays off unless TAA is opted in');
+assert(appSrc.includes('Display projection stays unjittered when TAA is turned off'), 'Halton display jitter stops when TAA is turned off');
 assert(!appSrc.includes('Math.sin(time * 1.55)'), 'idle present breathing sway is removed');
 assert(shaderSrc.includes('var graded = present(linear, in.clip.xy);'), 'blit still finishes in present()');
 assert(shaderSrc.includes('vec3<f32>(0.007)'), 'leaf F0 stays 0.007');
@@ -207,7 +207,7 @@ assert(shaderSrc.includes('NON-PRODUCTION debug exit'), 'debug display exits are
   const nonProd = (shaderSrc.match(/NON-PRODUCTION debug exit/g) || []).length;
   assert(nonProd >= 4, `at least four NON-PRODUCTION debug exit labels (found ${nonProd})`);
 }
-assert(shaderSrc.includes('Spatial bloom is off by default'), 'spatial bloom is off so highlights do not smear');
+assert(shaderSrc.includes('Spatial bloom is on by default as a tight 4-tap glow'), 'spatial bloom is the tight 4-tap glow');
 assert(!shaderSrc.includes('(acc + tapAcc) * (0.08 / 9.0)'), 'old 8-tap bloom ring stays removed');
 assert(shaderSrc.includes('(hi - vec3<f32>(luma)) * 0.04'), 'tonemap lift stays mild (0.04)');
 
@@ -241,9 +241,8 @@ function bloomWeight(luma) {
   assert(bloomWeight(1.28) === 0, 'the bloom knee matches present() at 1.28');
   const hot = bloomWeight(4);
   assert(hot > 0.67 && hot < 0.69, `a luma-4 highlight keeps ${hot.toFixed(3)} of its color`);
-  const added = 0;
-  assert(added === 0, 'spatial bloom adds nothing');
-  console.log('OK   bloom: luma 4 keeps ' + hot.toFixed(3) + ', spatial add is off');
+  assert(bloomWeight(1.28) === 0, 'spatial bloom still adds nothing below the knee');
+  console.log('OK   bloom: luma 4 keeps ' + hot.toFixed(3) + ', knee rejects midtones');
 }
 
 if (failed) {

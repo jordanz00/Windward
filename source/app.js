@@ -183,21 +183,27 @@ function perspective(out, fovy, aspect, near, far) {
   out[8] = 0; out[9] = 0; out[10] = far * ri; out[11] = -1;
   out[12] = 0; out[13] = 0; out[14] = near * far * ri; out[15] = 0;
 }
-// Karis 2014 Halton-23 subpixel jitter. Default stays off so High does not wobble.
+// Karis 2014 Halton-23 subpixel jitter. Default on with TAA; ?taa=0 leaves the projection still.
 const HALTON23 = [
   [0.5, 1 / 3], [0.25, 2 / 3], [0.75, 1 / 9], [0.125, 4 / 9],
   [0.625, 7 / 9], [0.375, 2 / 9], [0.875, 5 / 9], [0.0625, 8 / 9]
 ];
-const TAA_ON = qstr.get('taa') === '1';
-const FXAA_ON = qstr.get('fxaa') === '1';
-const BLOOM_ON = qstr.get('bloom') === '1';
-const TDENOISE_ON = qstr.get('tdenoise') === '1';
-const FSR_ON = qstr.get('fsr') === '1';
-const DEFERRED_ON = qstr.get('light') === 'deferred';
-const GCULL_ON = qstr.get('gcull') === '1';
-const POST_FLAGS = (TAA_ON ? 1 : 0) | (FXAA_ON ? 2 : 0) | (BLOOM_ON ? 4 : 0) | (TDENOISE_ON ? 8 : 0) | (FSR_ON ? 16 : 0);
+function lookOff(name) {
+  const v = qstr.get(name);
+  return v === '0' || v === 'off';
+}
+const TAA_ON = !lookOff('taa');
+const FXAA_ON = !lookOff('fxaa');
+const BLOOM_ON = !lookOff('bloom');
+const TDENOISE_ON = !lookOff('tdenoise');
+const FSR_ON = !lookOff('fsr');
+const SMAA_ON = !lookOff('smaa');
+const HIZ_ON = !lookOff('hiz');
+const DEFERRED_ON = qstr.get('light') !== 'forward';
+const GCULL_ON = !lookOff('gcull');
+const POST_FLAGS = (TAA_ON ? 1 : 0) | (FXAA_ON ? 2 : 0) | (BLOOM_ON ? 4 : 0) | (TDENOISE_ON ? 8 : 0) | (FSR_ON ? 16 : 0) | (SMAA_ON ? 32 : 0) | (HIZ_ON ? 64 : 0);
 function jitterProjection(out, w, h, frame) {
-  // Display projection stays unjittered unless TAA is opted in.
+  // Display projection stays unjittered when TAA is turned off.
   if (!TAA_ON) return;
   const j = HALTON23[frame % HALTON23.length];
   out[8] += (j[0] - 0.5) * 2 / Math.max(w, 1);
@@ -219,6 +225,40 @@ fn csCull(@builtin(global_invocation_id) gid: vec3<u32>) {
   cullVis[i] = select(0u, 1u, vis);
 }
 `;
+function hizCode(samples) {
+  const depthTy = samples > 1 ? 'texture_depth_multisampled_2d' : 'texture_depth_2d';
+  return `
+struct HizV { @builtin(position) clip: vec4<f32> }
+@vertex fn vsHiz(@builtin(vertex_index) id: u32) -> HizV {
+  var p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
+  var o: HizV;
+  o.clip = vec4<f32>(p[id], 0.0, 1.0);
+  return o;
+}
+@group(0) @binding(0) var hizDepth: ${depthTy};
+@fragment fn fsHizCopy(in: HizV) -> @location(0) vec4<f32> {
+  let d = textureLoad(hizDepth, vec2<i32>(in.clip.xy), 0);
+  return vec4<f32>(d, d, 0.0, 1.0);
+}
+@group(0) @binding(1) var hizSrc: texture_2d<f32>;
+@fragment fn fsHizDown(in: HizV) -> @location(0) vec4<f32> {
+  let px = vec2<i32>(in.clip.xy);
+  let srcDim = vec2<i32>(textureDimensions(hizSrc));
+  let base = px * 2;
+  var mn = 1.0;
+  var mx = 0.0;
+  for (var y = 0; y < 2; y++) {
+    for (var x = 0; x < 2; x++) {
+      let q = clamp(base + vec2<i32>(x, y), vec2<i32>(0), srcDim - vec2<i32>(1));
+      let v = textureLoad(hizSrc, q, 0);
+      mn = min(mn, v.r);
+      mx = max(mx, v.g);
+    }
+  }
+  return vec4<f32>(mn, mx, 0.0, 1.0);
+}
+`;
+}
 function viewFrom(eye, right, up, fwd, out) {
   const zx = -fwd[0], zy = -fwd[1], zz = -fwd[2];
   out[0] = right[0]; out[1] = up[0]; out[2] = zx; out[3] = 0;
@@ -1811,18 +1851,20 @@ async function main() {
     });
     document.querySelectorAll('[data-look]').forEach((b) => {
       const key = b.dataset.look;
-      const on = key === 'msaa' ? qstr.get('msaa') === '4' : key === 'deferred' ? qstr.get('light') === 'deferred' : qstr.get(key) === '1';
+      const on = key === 'msaa' ? qstr.get('msaa') !== '1' && qstr.get('msaa') !== '0'
+        : key === 'deferred' ? qstr.get('light') !== 'forward'
+        : !lookOff(key);
       b.classList.toggle('on', on);
       b.addEventListener('click', () => {
         const u = new URL(location.href);
         if (key === 'msaa') {
-          if (u.searchParams.get('msaa') === '4') u.searchParams.delete('msaa');
-          else u.searchParams.set('msaa', '4');
+          if (u.searchParams.get('msaa') === '1' || u.searchParams.get('msaa') === '0') u.searchParams.delete('msaa');
+          else u.searchParams.set('msaa', '1');
         } else if (key === 'deferred') {
-          if (u.searchParams.get('light') === 'deferred') u.searchParams.delete('light');
-          else u.searchParams.set('light', 'deferred');
-        } else if (u.searchParams.get(key) === '1') u.searchParams.delete(key);
-        else u.searchParams.set(key, '1');
+          if (u.searchParams.get('light') === 'forward') u.searchParams.delete('light');
+          else u.searchParams.set('light', 'forward');
+        } else if (lookOff(key)) u.searchParams.delete(key);
+        else u.searchParams.set(key, '0');
         location.href = u.pathname + '?' + u.searchParams.toString();
       });
     });
@@ -1884,6 +1926,7 @@ async function main() {
       timestampQuery: hasTS,
       features: [...adapter.features],
       meshShader: adapter.features.has('mesh-shader') || adapter.features.has('chromium-experimental-mesh-shader'),
+      // Mesh pipelines stay unbuilt unless that feature is actually present. Chrome 157 does not expose it.
       power: isLowPowerPreset(qName) ? 'low-power' : 'high-performance',
       demo: DEMO_MODE,
       limits: {
@@ -1947,9 +1990,9 @@ async function main() {
     // The scene and its mirror are drawn with four samples to the pixel. A palm's leaflets
     // and a tree's leaves are a pixel wide or less from a few metres off, and with one sample
     // each was there or not as it swayed, so every crown flashed in the wind.
-    // It is asked for, not the default: on a Mac it drew trees and coral in stray colours, a
-    // fault the software renderer it was written against does not show.
-    const MS = qstr.get('msaa') === '4' ? 4 : 1;
+    // Default is 4 samples. ?msaa=1 turns it off. A prior Mac run drew stray colours at 4×;
+    // that look stays UNVERIFIED on a real GPU.
+    const MS = (qstr.get('msaa') === '1' || qstr.get('msaa') === '0') ? 1 : 4;
     const code = shaderCode(q.hres, q.span, q.water, MS, { deferred: DEFERRED_ON });
     const mod = device.createShaderModule({ code: code });
     const modFwd = DEFERRED_ON ? device.createShaderModule({ code: shaderCode(q.hres, q.span, q.water, MS, { deferred: false }) }) : mod;
@@ -1962,7 +2005,12 @@ async function main() {
     const geoLayout = layoutOf(device, VS | FS, 'uttdcuttasdfrarru');
     const simLayout = layoutOf(device, FS, 'tu');
     const zLetter = MS > 1 ? 'm' : 'd';
-    const waterLayout = layoutOf(device, VS | FS, 't' + zLetter + 'fs-ttf------t');
+    // Ocean mesh does not read the FLIP textures. Dropping those three slots leaves room
+    // for the Hi-Z pyramid at binding 13, the cloud slot water does not sample.
+    const waterLayout = layoutOf(device, VS | FS, 't' + zLetter + 'fs---t-----t');
+    // SSFR still needs the FLIP textures, so that pipeline drops the ripple map instead.
+    const fluidLayout = layoutOf(device, VS | FS, 't' + zLetter + 'fs-ttf-----tt');
+    const fluidGeoLayout = layoutOf(device, VS | FS, 'ut-dcuttasdfrarru');
     // Blit-only group: scene, depth, air, history. FS-only so we stay under the 16-texture cap.
     const blitLayout = layoutOf(device, FS, 't' + zLetter + '-s---ft');
     const defLitLayout = layoutOf(device, FS, 't' + zLetter + '--t----------t');
@@ -1985,6 +2033,7 @@ async function main() {
     const boltLayout = layoutOf(device, FS, '-' + zLetter + '------vsf');
     const boltPL = device.createPipelineLayout({ bindGroupLayouts: [ubLayout, boltLayout] });
     const waterPL = device.createPipelineLayout({ bindGroupLayouts: [geoLayout, waterLayout] });
+    const fluidPL = device.createPipelineLayout({ bindGroupLayouts: [fluidGeoLayout, fluidLayout] });
     const blitPL = device.createPipelineLayout({ bindGroupLayouts: [ubLayout, blitLayout] });
     const defLitPL = device.createPipelineLayout({ bindGroupLayouts: [geoLayout, defLitLayout] });
     const cloudPL = device.createPipelineLayout({ bindGroupLayouts: [ubLayout, cloudLayout] });
@@ -2121,7 +2170,27 @@ async function main() {
     if (FSR_ON) pipe('fsr', blitPL, 'vsSky', 'fsFsr', { format: format, depth: noZ });
     if (DEFERRED_ON) pipe('defLit', defLitPL, 'vsSky', 'fsDeferredLit', { depth: depthOn('depth32float', false, 'always') });
     // #114-era SSFR composite: fine-particle shoreline fluid over the FFT/FLIP mesh.
-    pipe('fluidShade', waterPL, 'vsSky', 'fsFluidShade', { format: format, blend: over, depth: noZ });
+    pipe('fluidShade', fluidPL, 'vsSky', 'fsFluidShade', { format: format, blend: over, depth: noZ });
+    const hizMod = device.createShaderModule({ code: hizCode(MS) });
+    const hizDepthLayout = layoutOf(device, FS, MS > 1 ? 'm' : 'd');
+    const hizSrcLayout = layoutOf(device, FS, '-t');
+    const hizCopyPL = device.createPipelineLayout({ bindGroupLayouts: [hizDepthLayout] });
+    const hizDownPL = device.createPipelineLayout({ bindGroupLayouts: [hizSrcLayout] });
+    const launchHiz = (name, layout, fs) => {
+      const pending = enqueuePipe(() => {
+        const t0 = performance.now();
+        return device.createRenderPipelineAsync({
+          layout: layout,
+          vertex: { module: hizMod, entryPoint: 'vsHiz' },
+          fragment: { module: hizMod, entryPoint: fs, targets: [{ format: 'rgba16float' }] },
+          primitive: { topology: 'triangle-list' }
+        }).then((p) => { pipes[name] = p; notePipe(name, t0); return p; });
+      });
+      pending.catch(logPipe);
+      pipeJobs.push(pending);
+    };
+    launchHiz('hizCopy', hizCopyPL, 'fsHizCopy');
+    launchHiz('hizDown', hizDownPL, 'fsHizDown');
     // Grass and air are in the opening view. Drops is the same pipeline as the wave spray
     // and the dust motes, and the first above-water frame always draws the spray batch.
     pipe('grass', geoPL, 'vsGrass', 'fsGrass', { buffers: [vbuf(24, [[0, 0, 3], [1, 16, 2]]), oneVec4], depth: sceneZ, targets: gbufTargets });
@@ -3488,8 +3557,9 @@ async function main() {
     const shadowPass = passOf(undefined, null, shadowView);
     let sceneTex = null, sceneDepth = null, swapDepth = null, reflTex = null, reflDepth = null, airTex = null, cloudTex = null, histTex = null, bgAir = null, bgBolt = null, bgCloud = null, bgBlit = null;
     let sceneMS = null, reflMS = null, gAlbedo = null, gNrm = null, gAlbedoMS = null, gNrmMS = null, fsrTex = null, fsrDepth = null, bgDefLit = null;
+    let hizTex = null, hizMips = 1, bgHizDepth = null, hizDownViews = [];
     let readTex = null, readDepth = null, readBuf = null, readBpr = 0;
-    let bgGeoSet = [null, null], bgGeoR, bgUB, bgUBR, bgWater;
+    let bgGeoSet = [null, null], bgGeoFluid = [null, null], bgGeoR, bgUB, bgUBR, bgWater, bgFluid;
     let viewW = 2, viewH = 2;
     const hview = htex.createView();
     const bgGround = groupOf(device, groundLayout, [ubuf, hview]), bgGroundN = groupOf(device, groundLayout, [nbuf, hview]);
@@ -3597,7 +3667,7 @@ async function main() {
       }
       w = Math.max(2, (w * dynScale) | 0); h = Math.max(2, (h * dynScale) | 0);
       const nativeW = w, nativeH = h;
-      // FSR 1 renders the scene smaller, then EASU+RCAS to native pixels. Default stays native High.
+      // FSR 1 renders the scene smaller, then EASU+RCAS to native canvas pixels. ?fsr=0 keeps the scene native.
       if (FSR_ON) {
         w = Math.max(2, Math.floor(nativeW * 0.77));
         h = Math.max(2, Math.floor(nativeH * 0.77));
@@ -3612,9 +3682,9 @@ async function main() {
         usage: GPUTextureUsage.RENDER_ATTACHMENT
       });
       destroyTex(sceneTex); destroyTex(sceneDepth); destroyTex(swapDepth); destroyTex(reflTex); destroyTex(reflDepth); destroyTex(airTex); destroyTex(cloudTex); destroyTex(histTex);
-      destroyTex(sceneMS); destroyTex(reflMS); destroyTex(gAlbedo); destroyTex(gNrm); destroyTex(gAlbedoMS); destroyTex(gNrmMS); destroyTex(fsrTex); destroyTex(fsrDepth);
+      destroyTex(sceneMS); destroyTex(reflMS); destroyTex(gAlbedo); destroyTex(gNrm); destroyTex(gAlbedoMS); destroyTex(gNrmMS); destroyTex(fsrTex); destroyTex(fsrDepth); destroyTex(hizTex);
       sceneTex = targetOf(device, w, h, sceneFmt, GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC);
-      // Full-res history only when TAA or temporal denoise is opted in. Default stays a 1×1 stub.
+      // Full-res history while TAA or temporal denoise stay on. ?taa=0&tdenoise=0 uses a 1×1 stub.
       if (TAA_ON || TDENOISE_ON) {
         histTex = device.createTexture({
           size: [w, h], format: sceneFmt,
@@ -3647,6 +3717,17 @@ async function main() {
       reflMS = MS > 1 ? targetOf(device, rw, rh, sceneFmt, 0, MS) : null;
       airTex = targetOf(device, rw, rh, sceneFmt);
       cloudTex = targetOf(device, rw, rh, sceneFmt);
+      hizMips = HIZ_ON ? (1 + Math.floor(Math.log2(Math.max(w, h)))) : 1;
+      hizTex = device.createTexture({
+        size: HIZ_ON ? [w, h] : [1, 1],
+        format: 'rgba16float',
+        mipLevelCount: hizMips,
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT
+      });
+      hizDownViews = [];
+      for (let mip = 0; mip < hizMips; mip++) {
+        hizDownViews.push(hizTex.createView({ baseMipLevel: mip, mipLevelCount: 1 }));
+      }
       viewW = w; viewH = h;
       if (OFFSCREEN) {
         if (readTex) readTex.destroy();
@@ -3698,9 +3779,14 @@ async function main() {
         [buf, hview, rip, shadowView, shadowSamp, shoreSim.ubuf, shoreSim.stateView, shoreSim.wetView, sky.view, skySamp, nearView, sky.shade, starBuf, ocean.arrView,
           coastFluid.state, coastFluid.topo, coastFluid.uniforms]);
       bgGeoSet = [geoGroup(ubuf, ripViews[0]), geoGroup(ubuf, ripViews[1])];
+      const fluidGeoGroup = (buf) => groupOf(device, fluidGeoLayout,
+        [buf, hview, null, shadowView, shadowSamp, shoreSim.ubuf, shoreSim.stateView, shoreSim.wetView, sky.view, skySamp, nearView, sky.shade, starBuf, ocean.arrView,
+          coastFluid.state, coastFluid.topo, coastFluid.uniforms]);
+      bgGeoFluid = [fluidGeoGroup(ubuf), fluidGeoGroup(ubuf)];
       bgGeoR = geoGroup(rbuf, ripViews[0]);
       bgUB = groupOf(device, ubLayout, [ubuf]);
       bgUBR = groupOf(device, ubLayout, [rbuf]);
+      bgHizDepth = groupOf(device, hizDepthLayout, [sd]);
       shoreSim.resize(viewW, viewH, sd);
       lastWaterViews = { sv, sd, rv, av };
       refreshWaterBinds(hv);
@@ -3711,9 +3797,14 @@ async function main() {
     function refreshWaterBinds(histView) {
       if (!lastWaterViews) return;
       const { sv, sd, rv, av } = lastWaterViews;
+      const hizView = hizTex ? hizTex.createView() : null;
       bgWater = groupOf(device, waterLayout, [
+        sv, sd, rv, samp, null, null, null, av,
+        null, null, null, null, null, hizView
+      ]);
+      bgFluid = groupOf(device, fluidLayout, [
         sv, sd, rv, samp, null, shoreSim.zView, shoreSim.attrView, av,
-        null, null, null, null, null, null, shoreSim.thickView
+        null, null, null, null, null, hizView, shoreSim.thickView
       ]);
       const hv = histView || (histTex ? histTex.createView() : null);
       if (hv) bgBlit = groupOf(device, blitLayout, [sv, sd, null, samp, null, null, null, av, hv]);
@@ -5011,6 +5102,21 @@ async function main() {
         }
         ap.end();
       }
+      if (HIZ_ON && hizTex && bgHizDepth && pipes.hizCopy && pipes.hizDown) {
+        const copyPass = {
+          colorAttachments: [{ view: hizDownViews[0], loadOp: 'clear', storeOp: 'store', clearValue: [1, 1, 0, 1] }]
+        };
+        const cp = enc.beginRenderPass(copyPass);
+        cp.setPipeline(pipes.hizCopy); cp.setBindGroup(0, bgHizDepth); cp.draw(3); cp.end();
+        for (let mip = 1; mip < hizMips; mip++) {
+          const downBG = groupOf(device, hizSrcLayout, [null, hizDownViews[mip - 1]]);
+          const downPass = {
+            colorAttachments: [{ view: hizDownViews[mip], loadOp: 'clear', storeOp: 'store', clearValue: [1, 1, 0, 1] }]
+          };
+          const dp = enc.beginRenderPass(downPass);
+          dp.setPipeline(pipes.hizDown); dp.setBindGroup(0, downBG); dp.draw(3); dp.end();
+        }
+      }
 
       const drawSwap = (colorView, depthView, stampEnd) => {
         const fsrDst = FSR_ON && fsrTex && fsrDepth && pipes.fsr;
@@ -5029,7 +5135,7 @@ async function main() {
           if (!under && !NO.shoresim && pipes.fluidShade) {
             if (shoreSim.isSimLive()) {
               pass.setPipeline(pipes.fluidShade);
-              pass.setBindGroup(0, geoNow); pass.setBindGroup(1, bgWater);
+              pass.setBindGroup(0, bgGeoFluid[ripIndex]); pass.setBindGroup(1, bgFluid);
               pass.draw(3);
             }
             // Coast + FLIP spray: odd-frame shed from pace ≥2 (mist persists visually).
@@ -5106,7 +5212,7 @@ async function main() {
         passBusy = true;
         passRead = { names: passNames.slice() };
       }
-      // History copy only when TAA or temporal denoise is opted in.
+      // History copy while TAA or temporal denoise stay on.
       if ((TAA_ON || TDENOISE_ON) && histTex && sceneTex) {
         enc.copyTextureToTexture({ texture: sceneTex }, { texture: histTex }, [viewW, viewH]);
       }

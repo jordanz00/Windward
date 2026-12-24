@@ -1,4 +1,4 @@
-// Deferred lighting + optional AA/post toggles. Default High stays sharp.
+// Deferred lighting + AA/post toggles. Defaults are on; query flags turn each off.
 // Mesh shaders are not a WebGPU browser feature. Look UNVERIFIED. No photoreal claim.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,32 +12,46 @@ const app = readFileSync(join(root, 'source/app.js'), 'utf8');
 const shore = readFileSync(join(root, 'source/shore.js'), 'utf8');
 const build = readFileSync(join(root, 'source/build.mjs'), 'utf8');
 
-test('defaults keep High sharp: post flags start at 0 and MSAA stays opt-in', () => {
-  assert.match(app, /const POST_FLAGS = \(TAA_ON \? 1 : 0\)/);
-  assert.match(app, /qstr\.get\('msaa'\) === '4' \? 4 : 1/);
-  assert.match(app, /Display projection stays unjittered unless TAA is opted in/);
-  assert.match(shaders, /Spatial bloom is off by default/);
-  assert.match(shaders, /Default stays bypassed/);
+test('defaults turn deferred lighting, post, MSAA 4x, and GPU cull on', () => {
+  assert.match(app, /function lookOff\(name\)/);
+  assert.match(app, /const TAA_ON = !lookOff\('taa'\)/);
+  assert.match(app, /const FXAA_ON = !lookOff\('fxaa'\)/);
+  assert.match(app, /const SMAA_ON = !lookOff\('smaa'\)/);
+  assert.match(app, /const BLOOM_ON = !lookOff\('bloom'\)/);
+  assert.match(app, /const TDENOISE_ON = !lookOff\('tdenoise'\)/);
+  assert.match(app, /const FSR_ON = !lookOff\('fsr'\)/);
+  assert.match(app, /const HIZ_ON = !lookOff\('hiz'\)/);
+  assert.match(app, /const DEFERRED_ON = qstr\.get\('light'\) !== 'forward'/);
+  assert.match(app, /const GCULL_ON = !lookOff\('gcull'\)/);
+  assert.match(app, /qstr\.get\('msaa'\) === '1' \|\| qstr\.get\('msaa'\) === '0'\) \? 1 : 4/);
+  assert.match(app, /Display projection stays unjittered when TAA is turned off/);
+  assert.match(shaders, /Spatial bloom is on by default/);
+  assert.match(shaders, /Default on\. \?taa=0 clears postFlags bit 1/);
 });
 
 test('deferred path writes a G-buffer and lights with shadeWet', () => {
   assert.match(shaders, /struct GBuf/);
   assert.match(shaders, /fn fsDeferredLit/);
   assert.match(shaders, /shadeWet\(world, n, g0\.rgb, g0\.a, g1\.z, g1\.w\)/);
-  assert.match(app, /qstr\.get\('light'\) === 'deferred'/);
+  assert.match(app, /qstr\.get\('light'\) !== 'forward'/);
   assert.match(app, /fsDeferredLit/);
 });
 
-test('TAA FXAA bloom FSR temporal denoise are explicit toggles', () => {
-  assert.match(app, /qstr\.get\('taa'\) === '1'/);
-  assert.match(app, /qstr\.get\('fxaa'\) === '1'/);
-  assert.match(app, /qstr\.get\('bloom'\) === '1'/);
-  assert.match(app, /qstr\.get\('fsr'\) === '1'/);
-  assert.match(app, /qstr\.get\('tdenoise'\) === '1'/);
+test('TAA FXAA SMAA bloom FSR temporal denoise and Hi-Z stay query-offable', () => {
+  assert.match(app, /return v === '0' \|\| v === 'off'/);
   assert.match(shaders, /fn fxaaApply/);
+  assert.match(shaders, /fn smaaApply/);
   assert.match(shaders, /fn fsFsr/);
   assert.match(shaders, /AMD FSR 1/);
-  assert.match(build, /Look extras \(off by default\)/);
+  assert.match(shaders, /fn hizCell/);
+  assert.match(shaders, /textureLoad\(cloudTex, p, lod\)/);
+  assert.match(app, /function hizCode/);
+  assert.match(app, /fn fsHizCopy/);
+  assert.match(app, /const waterLayout = layoutOf\(device, VS \| FS, 't' \+ zLetter \+ 'fs---t-----t'\)/);
+  assert.match(app, /const fluidGeoLayout = layoutOf\(device, VS \| FS, 'ut-dcuttasdfrarru'\)/);
+  assert.match(build, /Look extras \(on by default\)/);
+  assert.match(build, /data-look="smaa"/);
+  assert.match(build, /data-look="hiz"/);
 });
 
 test('mesh shaders stay unavailable; compute cull is the documented alternative', () => {
