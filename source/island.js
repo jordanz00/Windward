@@ -422,6 +422,100 @@ function fillHeights(data, res, span, j0, j1) {
   }
 }
 
+// Inland hydraulic + thermal erosion. Beach H<=2.2, wet strand, and the seafloor
+// stay on the authored coastHeight locks. FD8 flow (8-neighbour) plus valley-wet
+// talus: concave cells hold a lower angle of repose. Delta is capped so the
+// authored island mass stays. Deterministic. Not a Look PASS.
+function erodeLand(data, res, span) {
+  const step = (span * 2) / (res - 1);
+  const n = res * res;
+  const h = new Float32Array(n);
+  const orig = new Float32Array(n);
+  for (let k = 0; k < n; k++) { h[k] = data[k * 4]; orig[k] = h[k]; }
+  const nbOff = [-1, 1, -res, res, -res - 1, -res + 1, res - 1, res + 1];
+  const nbDist = [step, step, step, step, step * 1.41421356, step * 1.41421356, step * 1.41421356, step * 1.41421356];
+  for (let iter = 0; iter < 4; iter++) {
+    const next = h.slice();
+    for (let j = 1; j < res - 1; j++) {
+      for (let i = 1; i < res - 1; i++) {
+        const k = j * res + i;
+        if (h[k] <= 2.2) continue;
+        let mean = 0;
+        for (let t = 0; t < 8; t++) mean += h[k + nbOff[t]];
+        mean *= 0.125;
+        // Valley concavity stands in for moisture: wet talus slumps sooner.
+        const wet = Math.min(1, Math.max(0, (mean - h[k]) * 0.22));
+        const talus = step * (0.78 - 0.22 * wet);
+        let drop = 0;
+        for (let t = 0; t < 8; t++) {
+          const d = h[k] - h[k + nbOff[t]];
+          const excess = d - talus * (nbDist[t] / step);
+          if (excess > 0) drop += excess * 0.07;
+        }
+        next[k] = h[k] - drop;
+        for (let t = 0; t < 8; t++) {
+          const nk = k + nbOff[t];
+          const d = h[k] - h[nk];
+          const excess = d - talus * (nbDist[t] / step);
+          if (excess > 0 && h[nk] > 2.2) next[nk] += excess * 0.0085;
+        }
+      }
+    }
+    h.set(next);
+  }
+  const water = new Float32Array(n);
+  const sed = new Float32Array(n);
+  for (let iter = 0; iter < 6; iter++) {
+    for (let k = 0; k < n; k++) if (h[k] > 2.2) water[k] += 0.010;
+    const nextH = h.slice();
+    const nextW = water.slice();
+    const nextS = sed.slice();
+    for (let j = 1; j < res - 1; j++) {
+      for (let i = 1; i < res - 1; i++) {
+        const k = j * res + i;
+        if (h[k] <= 2.2 || water[k] < 1e-5) continue;
+        const surf = h[k] + water[k];
+        let wsum = 0;
+        const drop = [0, 0, 0, 0, 0, 0, 0, 0];
+        for (let t = 0; t < 8; t++) {
+          const nk = k + nbOff[t];
+          const d = (surf - (h[nk] + water[nk])) / nbDist[t];
+          if (d > 0) { drop[t] = d * d; wsum += drop[t]; }
+        }
+        if (wsum < 1e-8) continue;
+        const outflow = Math.min(water[k] * 0.55, 0.04);
+        let slopeAcc = 0;
+        for (let t = 0; t < 8; t++) {
+          if (drop[t] <= 0) continue;
+          const nk = k + nbOff[t];
+          const share = outflow * (drop[t] / wsum);
+          nextW[k] -= share;
+          nextW[nk] += share;
+          slopeAcc += drop[t] / wsum * ((surf - (h[nk] + water[nk])) / nbDist[t]);
+        }
+        const cap = 0.06 * Math.max(0, slopeAcc) * outflow;
+        if (sed[k] < cap) {
+          const take = Math.min(cap - sed[k], Math.max(0, h[k] - 2.25) * 0.03);
+          nextH[k] -= take;
+          nextS[k] += take;
+        } else {
+          const dropS = (sed[k] - cap) * 0.28;
+          nextH[k] += dropS;
+          nextS[k] -= dropS;
+        }
+      }
+    }
+    h.set(nextH); water.set(nextW); sed.set(nextS);
+  }
+  for (let k = 0; k < n; k++) {
+    if (orig[k] > 2.2) {
+      const lo = Math.max(2.2, orig[k] - 1.4);
+      const hi = orig[k] + 0.7;
+      data[k * 4] = Math.min(hi, Math.max(lo, h[k]));
+    }
+  }
+}
+
 function fillDamp(data, res, span, j0, j1) {
   const org = -span;
   const step = (span * 2) / (res - 1);
@@ -583,6 +677,7 @@ function buildWorldAsync(res, span, progress) {
       for (let j = 0; j < res; j += 8) {
         const j1 = Math.min(res, j + 8);
         if (pass === 0) fillHeights(data, res, span, j, j1); else fillDamp(data, res, span, j, j1);
+        if (pass === 1 && j1 === res) erodeLand(data, res, span);
         if (performance.now() - last > 48) {
           if (progress) progress(pass ? 0.70 + j1 / res * 0.22 : j1 / res * 0.70);
           await tick();

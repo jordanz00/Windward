@@ -11,6 +11,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const shaders = readFileSync(join(root, 'source/shaders.js'), 'utf8');
 const app = readFileSync(join(root, 'source/app.js'), 'utf8');
 const shore = readFileSync(join(root, 'source/shore.js'), 'utf8');
+const sky = readFileSync(join(root, 'source/sky.js'), 'utf8');
 
 test('Filament/Heitz height-correlated Smith GGX replaces Schlick-GGX G', () => {
   assert.match(shaders, /Heitz 2014 height-correlated Smith visibility/);
@@ -23,6 +24,12 @@ test('GTAO uses both-slice horizons and keeps two spun rays', () => {
   assert.match(shaders, /hPos = max\(hPos, dot\(dirP, viewV\)\)/);
   assert.match(shaders, /hNeg = max\(hNeg, dot\(dirN, viewV\)\)/);
   assert.match(shaders, /No half-res blur/);
+  assert.match(shaders, /XeGTAO directional component/);
+});
+
+test('EON rough diffuse replaces wrap Lambert on solids', () => {
+  assert.match(shaders, /fn eonDiffuseCos/);
+  assert.match(shaders, /select\(eonDiff, wrapDiff, leaf >= 0\.05\)/);
 });
 
 test('SSR is screen-space DDA with binary refine; step budget stays paced', () => {
@@ -43,6 +50,14 @@ test('sky sampler is anisotropic; High stays native pixels', () => {
   assert.match(app, /maxAnisotropy: 4/);
   assert.match(app, /dpr: 2, maxPx: 8294400/);
   assert.equal(app.includes('dpr: 1.25'), false);
+});
+
+test('AgX display, Hillaire multi-scatter gain, probe bounce, multi-bounce AO', () => {
+  assert.match(shaders, /fn agxTonemap/);
+  assert.match(shaders, /Heightfield irradiance probes/);
+  assert.match(shaders, /Multi-bounce AO/);
+  assert.match(shore, /fn agxTonemap/);
+  assert.match(sky, /1\.0 \+ 0\.45 \* \(1\.0 - sat\(tMean\)\)/);
 });
 
 test('preserve: one ocean mesh, FLIP, SSFR sharp, tight bloom, splash spheres off', () => {

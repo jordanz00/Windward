@@ -13,13 +13,14 @@ const sky = readFileSync(join(root, 'source/sky.js'), 'utf8');
 const env = readFileSync(join(root, 'source/env.js'), 'utf8');
 const health = readFileSync(join(root, 'source/health-gate.mjs'), 'utf8');
 
-test('cine tonemap: earlier shoulder, split toning, deeper contrast', () => {
-  assert.match(shaders, /max\(s - 0\.91/);
-  assert.match(shaders, /\* 0\.70\)/);
+test('cine tonemap: AgX shoulder, split toning, deeper contrast', () => {
+  assert.match(shaders, /fn agxTonemap/);
+  assert.match(shaders, /var soft = agxTonemap\(x\)/);
   assert.match(shaders, /0\.010, 0\.005, -0\.012/);
   assert.match(shaders, /0\.012, 0\.006, -0\.016/);
   assert.match(shaders, /mix\(lift, lift \* lift \* \(3\.0 - 2\.0 \* lift\), 0\.18\)/);
-  assert.match(shore, /max\(s - 0\.91/);
+  assert.match(shore, /let mapped = agxTonemap\(hdr\)/);
+  assert.match(shore, /fn agxTonemap/);
 });
 
 test('cine present: higher bloom knee, vignette, mid sat', () => {

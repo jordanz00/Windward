@@ -1256,6 +1256,41 @@ struct SprayV {
   return o;
 }
 
+// Spray module is compiled alone. AgX matches tonemap() in the island shader.
+fn agxCurve(v: vec3<f32>) -> vec3<f32> {
+  let x2 = v * v;
+  let x4 = x2 * x2;
+  return 15.5 * x4 * x2 - 40.14 * x4 * v + 31.96 * x4 - 6.868 * x2 * v + 0.4298 * x2 + 0.1191 * v - 0.00232;
+}
+fn agxTonemap(color: vec3<f32>) -> vec3<f32> {
+  let inset = mat3x3<f32>(
+    vec3<f32>(0.856627153315983, 0.137318972929847, 0.11189821299995),
+    vec3<f32>(0.0951212405381588, 0.761241990602591, 0.0767994186031903),
+    vec3<f32>(0.0482516061458583, 0.101439036467562, 0.811302368396859)
+  );
+  let outset = mat3x3<f32>(
+    vec3<f32>(1.1271005818144368, -0.1413297634984383, -0.14132976349843826),
+    vec3<f32>(-0.11060664309660323, 1.157823702216272, -0.11060664309660294),
+    vec3<f32>(-0.016493938717834573, -0.016493938717834257, 1.2519364065950405)
+  );
+  let rec2020 = mat3x3<f32>(
+    vec3<f32>(0.6274, 0.0691, 0.0164),
+    vec3<f32>(0.3293, 0.9195, 0.0880),
+    vec3<f32>(0.0433, 0.0113, 0.8956)
+  );
+  let rec709 = mat3x3<f32>(
+    vec3<f32>(1.6605, -0.1246, -0.0182),
+    vec3<f32>(-0.5876, 1.1329, -0.1006),
+    vec3<f32>(-0.0728, -0.0083, 1.1187)
+  );
+  var mapped = inset * (rec2020 * max(color, vec3<f32>(0.0)));
+  mapped = clamp(log2(max(mapped, vec3<f32>(1e-10))), vec3<f32>(-12.47393), vec3<f32>(4.026069));
+  mapped = (mapped + 12.47393) / 16.5;
+  mapped = agxCurve(mapped);
+  mapped = rec709 * pow(max(outset * mapped, vec3<f32>(0.0)), vec3<f32>(2.2));
+  return clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 @fragment fn fsSpray(in: SprayV) -> @location(0) vec4<f32> {
   let r2 = dot(in.uv, in.uv);
   if (r2 > 1.0 || in.alpha < 0.01) { discard; }
@@ -1272,11 +1307,8 @@ struct SprayV {
   let sunLit = F.sunCol * (0.48 + mie * mix(0.65, 1.05, in.foam)) * sunVis;
   let tint = mix(vec3<f32>(0.88, 0.95, 0.96), vec3<f32>(0.96, 0.98, 0.99), in.foam);
   let hdr = (skyFill + sunLit * 0.72) * tint * F.exposure;
-  // Filmic shoulder + sRGB encode matching tonemap() cine grade
-  let a = hdr * (2.51 * hdr + 0.03);
-  let b = hdr * (2.43 * hdr + 0.59) + 0.14;
-  let s = a / b;
-  let mapped = clamp(s / (1.0 + max(s - 0.91, vec3<f32>(0.0)) * 0.70), vec3<f32>(0.0), vec3<f32>(1.0));
+  // AgX display matching tonemap(). Spray stays on the same shoulder as the island.
+  let mapped = agxTonemap(hdr);
   let col = pow(mapped, vec3<f32>(0.4545));
   return vec4<f32>(col, clamp(core * in.alpha, 0.0, 0.88));
 }

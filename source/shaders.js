@@ -371,15 +371,50 @@ fn shoulder(x: vec3<f32>) -> vec3<f32> {
   // Earlier / stronger roll-off — cinematography highlight shoulder (still Narkowicz family).
   return s / (1.0 + max(s - 0.91, vec3<f32>(0.0)) * 0.70);
 }
-// Filmic shoulder + approx sRGB encode. Not ACES RRT. Exposure = F.exposure.
-// Cine photo grade: deeper blacks, warm/cool split, restrained lift — still not Look PASS.
+// AgX (Sobotka / Blender matrices, iolite polynomial). Linear in, display-linear out.
+// Holds hue on the solar disc better than the Narkowicz shoulder. Look UNVERIFIED.
+fn agxCurve(v: vec3<f32>) -> vec3<f32> {
+  let x2 = v * v;
+  let x4 = x2 * x2;
+  // Three.js / Blender default contrast approximation.
+  return 15.5 * x4 * x2 - 40.14 * x4 * v + 31.96 * x4 - 6.868 * x2 * v + 0.4298 * x2 + 0.1191 * v - 0.00232;
+}
+fn agxTonemap(color: vec3<f32>) -> vec3<f32> {
+  let inset = mat3x3<f32>(
+    vec3<f32>(0.856627153315983, 0.137318972929847, 0.11189821299995),
+    vec3<f32>(0.0951212405381588, 0.761241990602591, 0.0767994186031903),
+    vec3<f32>(0.0482516061458583, 0.101439036467562, 0.811302368396859)
+  );
+  let outset = mat3x3<f32>(
+    vec3<f32>(1.1271005818144368, -0.1413297634984383, -0.14132976349843826),
+    vec3<f32>(-0.11060664309660323, 1.157823702216272, -0.11060664309660294),
+    vec3<f32>(-0.016493938717834573, -0.016493938717834257, 1.2519364065950405)
+  );
+  let rec2020 = mat3x3<f32>(
+    vec3<f32>(0.6274, 0.0691, 0.0164),
+    vec3<f32>(0.3293, 0.9195, 0.0880),
+    vec3<f32>(0.0433, 0.0113, 0.8956)
+  );
+  let rec709 = mat3x3<f32>(
+    vec3<f32>(1.6605, -0.1246, -0.0182),
+    vec3<f32>(-0.5876, 1.1329, -0.1006),
+    vec3<f32>(-0.0728, -0.0083, 1.1187)
+  );
+  var mapped = inset * (rec2020 * max(color, vec3<f32>(0.0)));
+  mapped = clamp(log2(max(mapped, vec3<f32>(1e-10))), vec3<f32>(-12.47393), vec3<f32>(4.026069));
+  mapped = (mapped + 12.47393) / 16.5;
+  mapped = agxCurve(mapped);
+  mapped = rec709 * pow(max(outset * mapped, vec3<f32>(0.0)), vec3<f32>(2.2));
+  return clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+// AgX shoulder + cine split. Exposure = F.exposure. Not a Look PASS.
 fn tonemap(c: vec3<f32>) -> vec3<f32> {
   let x = max(c, vec3<f32>(0.0)) * F.exposure;
-  var soft = shoulder(x);
+  var soft = agxTonemap(x);
   if (F.day.w > 0.0) {
     let m = max(max(x.r, x.g), max(x.b, 1e-5));
     // Preserve golden-hour chroma through the shoulder (BB-G01 intent).
-    soft = mix(soft, x * (shoulder(vec3<f32>(m)).x / m), 0.58 * F.day.w);
+    soft = mix(soft, x * (agxTonemap(vec3<f32>(m)).x / m), 0.42 * F.day.w);
   }
   let luma = dot(soft, vec3<f32>(0.2126, 0.7152, 0.0722));
   // Split toning: warm crushed shadows / cooler highlights (cinematographer print).
@@ -412,6 +447,10 @@ fn present(linear: vec3<f32>, frag: vec2<f32>) -> vec3<f32> {
   if (ukB > 0.01) {
     col *= mix(1.0, mix(1.0, 0.68, sat(rad * 1.4)), ukB);
   }
+  // Triangular dither after the display encode. Breaks 8-bit sky banding.
+  let n0 = fract(sin(dot(frag, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+  let n1 = fract(sin(dot(frag, vec2<f32>(39.3468, 11.135))) * 24634.6345);
+  col += vec3<f32>((n0 + n1 - 1.0) / 255.0);
   return clamp(col, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
@@ -742,6 +781,33 @@ fn sunShadow(p: vec3<f32>) -> f32 {
   return sunShadowN(p, vec3<f32>(0.0, 1.0, 0.0));
 }
 
+// Portsmouth / Kutz / Hill 2024 EON (JCGT 14.1; OpenPBR rough diffuse).
+// Approx FON directional albedo. Returns π·f_EON for rho=1 so r=0 recovers Lambert
+// and shadeWet multiplies by N·L. Leaves keep wrap; solids use this response.
+fn eFonApprox(mu: f32, rough: f32) -> f32 {
+  let muC = clamp(mu, 0.0, 1.0);
+  let mucomp = 1.0 - muC;
+  let goverPi = mucomp * (0.0571085289 + mucomp * (0.491881867 + mucomp * (-0.332181442 + mucomp * 0.0714429953)));
+  let c1 = 0.5 - 2.0 / (3.0 * PI);
+  return (1.0 + rough * goverPi) / (1.0 + c1 * rough);
+}
+fn eonDiffuseCos(N: vec3<f32>, V: vec3<f32>, L: vec3<f32>, rough: f32) -> f32 {
+  let muI = sat(dot(N, L));
+  let muO = max(dot(N, V), 1e-3);
+  if (muI <= 1e-4) { return 0.0; }
+  let sTerm = dot(L, V) - muI * muO;
+  let sovert = select(sTerm, sTerm / max(muI, muO), sTerm > 0.0);
+  let c1 = 0.5 - 2.0 / (3.0 * PI);
+  let c2 = 2.0 / 3.0 - 28.0 / (15.0 * PI);
+  let AF = 1.0 / (1.0 + c1 * rough);
+  let fss = AF * (1.0 + rough * sovert);
+  let EFo = eFonApprox(muO, rough);
+  let EFi = eFonApprox(muI, rough);
+  let avgEF = AF * (1.0 + c2 * rough);
+  let fms = max(1e-7, 1.0 - EFo) * max(1e-7, 1.0 - EFi) / max(1e-7, 1.0 - avgEF);
+  return fss + fms;
+}
+
 fn microSpec(N: vec3<f32>, V: vec3<f32>, L: vec3<f32>, rough: f32, F0: vec3<f32>) -> vec3<f32> {
   let a = max(rough * rough, 0.0025);
   let a2 = a * a;
@@ -847,7 +913,7 @@ fn matPresetSeabed(alb: vec3<f32>, rough: f32) -> Material {
   return materialLook(alb, 0.0, gloss, 0.55);
 }
 
-// Dielectric response on already-accumulated irradiance (wrap Lambert + GGX sparkle).
+// Dielectric response on already-accumulated irradiance (EON solids / wrap-leaf + GGX sparkle).
 // Not a full metal/rough PBR stack — leaves stay transmission-matte; solids stay dielectric.
 fn evalBRDF(
   N: vec3<f32>, V: vec3<f32>, L: vec3<f32>,
@@ -938,7 +1004,10 @@ fn shadeWet(world: vec3<f32>, nrm: vec3<f32>, albedo: vec3<f32>, leaf: f32, glos
   let m = materialLook(albedo, leaf, gloss, wet);
   let leafK = sat(leaf);
   let wrap = mix(0.2, 0.66, leafK);
-  let sunDiff = sat((nl + wrap) / (1.0 + wrap));
+  let wrapDiff = sat((nl + wrap) / (1.0 + wrap));
+  // Solids: EON rough diffuse (OpenPBR). Leaves keep wrap so thin crowns stay backlit.
+  let eonDiff = eonDiffuseCos(n, V, Lw, materialRough(m)) * sat(nl);
+  let sunDiff = select(eonDiff, wrapDiff, leaf >= 0.05);
   let sunR = sunRadiance();
   // day.rgb shares envLight() with sunCol; lit.y scales hemi the same way skyIrr does.
   let dayK = F.day.rgb * max(F.lit.y, 0.0);
@@ -957,6 +1026,16 @@ fn shadeWet(world: vec3<f32>, nrm: vec3<f32>, albedo: vec3<f32>, leaf: f32, glos
     // Kept modest — high bounce milked a green haze around tropical crowns.
     + hemiRadiance(vec3<f32>(0.0, 1.0, 0.0)) * materialAlbedo(m) * roof * leafK * 0.12 * contactInd)
     * mix(1.0, mix(0.55, 0.94, sunDiff), leafK);
+  // Heightfield irradiance probes (DDGI-style sky/ground, no HW RT). Solids only.
+  // Four neighbour heights estimate cavity bounce; open ridges stay on the sky term.
+  if (leaf < 0.05 && world.y < fld.x + 3.5) {
+    let pE = sampleField(world.xz + vec2<f32>(7.0, 0.0)).x;
+    let pW = sampleField(world.xz - vec2<f32>(7.0, 0.0)).x;
+    let pN = sampleField(world.xz + vec2<f32>(0.0, 7.0)).x;
+    let pS = sampleField(world.xz - vec2<f32>(0.0, 7.0)).x;
+    let cavity = sat(((pE + pW + pN + pS) * 0.25 - fld.x) * 0.18);
+    light += hemiRadiance(n) * materialAlbedo(m) * cavity * 0.16 * contactInd * skyVis;
+  }
   let onFloor = 1.0 - smoothstep(0.35, 2.6, world.y - fld.x);
   let floorLit = sat((sh - 0.42) * 2.2) * roof * onFloor * max(L.y, 0.03) * (1.0 - 0.55 * sat(F.wx.x));
   light += sunR * vec3<f32>(1.02, 0.9, 0.58) * floorLit * 0.36;
@@ -3563,6 +3642,8 @@ fn giGather(px: vec2<i32>, dep: f32) -> vec4<f32> {
   let spin = fract(F.time * 0.37) * 3.1416;
   var occ = 0.0;
   var bounce = vec3<f32>(0.0);
+  // XeGTAO directional component: accumulate unoccluded sample directions into a bent normal.
+  var bent = vec3<f32>(0.0);
   for (var s = 0; s < 2; s++) {
     let a = f32(s) * 1.5708 + 0.31 + spin;
     let dir = vec2<f32>(cos(a), sin(a));
@@ -3579,6 +3660,7 @@ fn giGather(px: vec2<i32>, dep: f32) -> vec4<f32> {
         let distP = length(vP);
         let dirP = vP / max(distP, 1e-3);
         hPos = max(hPos, dot(dirP, viewV));
+        bent += dirP * sat(1.0 - max(hPos, 0.0));
         let wP = sat(dot(n, dirP)) * exp(-distP * 0.07);
         b += textureLoad(sceneTex, spP, 0).rgb * wP;
       }
@@ -3590,6 +3672,7 @@ fn giGather(px: vec2<i32>, dep: f32) -> vec4<f32> {
         let distN = length(vN);
         let dirN = vN / max(distN, 1e-3);
         hNeg = max(hNeg, dot(dirN, viewV));
+        bent += dirN * sat(1.0 - max(hNeg, 0.0));
         let wN = sat(dot(n, dirN)) * exp(-distN * 0.07);
         b += textureLoad(sceneTex, spN, 0).rgb * wN;
       }
@@ -3599,7 +3682,10 @@ fn giGather(px: vec2<i32>, dep: f32) -> vec4<f32> {
     occ += 1.0 - vis;
     bounce += b;
   }
-  let ao = mix(1.0, 1.0 - occ * 0.34, 0.82);
+  let aoRaw = mix(1.0, 1.0 - occ * 0.34, 0.82);
+  let bentN = normalize(bent + n);
+  // Bent tilt darkens creases; open sky-facing samples keep the scalar GTAO.
+  let ao = aoRaw * mix(0.90, 1.0, sat(dot(bentN, n)));
   return vec4<f32>(bounce * 0.18, ao);
 }
 fn gtao(px: vec2<i32>, dep: f32) -> f32 {
@@ -3672,6 +3758,7 @@ fn taaResolve(px: vec2<i32>, col: vec3<f32>, dep: f32) -> vec3<f32> {
 // Screen-space DDA SSR (McGuire/Mara, Babylon linear SSR without glossy blur).
 // Binary refine on hit (Three.js SSRNode binaryRefine). Hi-Z min/max skips empty
 // cells when postFlags bit 64 is set; ?hiz=0 falls back to the per-pixel DDA.
+// Adaptive mip: longer screen steps sample coarser Hi-Z (Uludag GPU Pro 5 / Frostbite SSSR).
 // rgb = hit color, a = confidence. Miss → 0 so caller keeps sky/planar.
 fn hizCell(sp: vec2<i32>, lod: i32) -> vec2<f32> {
   // Water binds the min/max pyramid at group 1 binding 13, the cloud slot those draws do not read.
@@ -3711,7 +3798,9 @@ fn ssrHit(origin: vec3<f32>, R: vec3<f32>, rough: f32) -> vec4<f32> {
     let sp = clamp(vec2<i32>(pix), vec2<i32>(0), lim);
     let rayP = mix(start, finish, t);
     if (postBit(64u)) {
-      let lod = min(2, i32(textureNumLevels(cloudTex)) - 1);
+      let spanPx = length(pxB - pxA);
+      let lodF = clamp(log2(max(spanPx / f32(max(ssrSteps, 1)), 1.0)), 0.0, 4.0);
+      let lod = min(i32(lodF), i32(textureNumLevels(cloudTex)) - 1);
       let cell = hizCell(sp, lod);
       let rc = F.viewProj * vec4<f32>(rayP, 1.0);
       let rayD = rc.z / max(rc.w, 1e-5);
@@ -4457,7 +4546,10 @@ fn fxaaApply(px: vec2<i32>, col: vec3<f32>) -> vec3<f32> {
     // do not go flat without the march.
     if (F.dynPace < 1.0) {
       let gi = giGather(px, dep);
-      lit = lit * mix(1.0, gi.a, 0.45) + gi.rgb * 0.14;
+      // Multi-bounce AO (three.js r188 / Jimenez): bright surfaces keep more indirect light.
+      let alb = sat(dot(lit, vec3<f32>(0.2126, 0.7152, 0.0722)));
+      let aoMb = gi.a / max(1.0 - alb * (1.0 - gi.a), 0.12);
+      lit = lit * mix(1.0, aoMb, 0.45) + gi.rgb * 0.14;
       lit *= mix(1.0, ssShadow(px, dep), 0.34);
     } else {
       let nFast = depthNormal(px, dep);

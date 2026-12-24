@@ -257,7 +257,11 @@ fn atmosphere(rd: vec3<f32>, h0: f32) -> Air {
   // is nearly all first scattering and is not raised by it.
   // Multi-scatter term lifted slightly at low sun so the dome stays softly luminous
   // without bleaching midday blue (sS already carries sun-path reddening).
-  let ms = mix(0.02, 0.028, sat(F.day.w));
+  // Hillaire 2020 isotropic multi-scatter: Psi_ms grows as single-scatter transmittance falls.
+  // Noon stays on the authored mix; a long sun path adds the missing higher-order light.
+  let tSun = sunT(h0, max(F.sunTrue.y, 0.0));
+  let tMean = (tSun.x + tSun.y + tSun.z) * 0.333;
+  let ms = mix(0.02, 0.028, sat(F.day.w)) * (1.0 + 0.45 * (1.0 - sat(tMean)));
   a.c = F.disc.rgb * 5.6 * (sR * BR * pR + sM * bM * pM * 0.44 + sS * ms);
   // Once the sun leaves the high sky the long path is the horizon, not the dome.
   // Overhead stays blue; the glow sits on the sun; the opposite horizon takes the

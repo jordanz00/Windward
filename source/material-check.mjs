@@ -41,6 +41,7 @@ assert(shaderSrc.includes('fn evalBRDF('), 'evalBRDF exists');
 assert(shaderSrc.includes('fn shadeMaterial('), 'shadeMaterial entry exists');
 assert(shaderSrc.includes('var col = evalBRDF(n, V, Lw, m, light, sunR, sh, skyVis, nl);'), 'shade() routes through evalBRDF');
 assert(shaderSrc.includes('Kulla–Conty-style GGX leftover energy'), 'evalBRDF applies GGX energy compensation');
+assert(shaderSrc.includes('fn eonDiffuseCos('), 'solids use EON rough diffuse');
 assert(shaderSrc.includes('roughness-aware env (split-sum without a probe)'), 'evalBRDF uses roughness-aware environment specular');
 assert(shaderSrc.includes('GTAO compositing rule'), 'contact AO attenuates indirect more than sun');
 assert(shaderSrc.includes('OpenPBR Charlie sheen'), 'wet solids get Charlie sheen, not a coat lobe');
