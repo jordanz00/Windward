@@ -4473,6 +4473,8 @@ fn fxaaApply(px: vec2<i32>, col: vec3<f32>) -> vec3<f32> {
 }
 
 @fragment fn fsDeferredLit(in: SkyV) -> @location(0) vec4<f32> {
+  // Bindings are copies. Sampling the lighting pass colour or depth attachment is a WebGPU hazard
+  // and dropped every default-on frame, which left the canvas black.
   let px = vec2<i32>(in.clip.xy);
   let dep = textureLoad(sceneDepth, px, 0);
   if (dep >= 0.9995) {

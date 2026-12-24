@@ -35,6 +35,12 @@ test('deferred path writes a G-buffer and lights with shadeWet', () => {
   assert.match(shaders, /shadeWet\(world, n, g0\.rgb, g0\.a, g1\.z, g1\.w\)/);
   assert.match(app, /qstr\.get\('light'\) !== 'forward'/);
   assert.match(app, /fsDeferredLit/);
+  // Lighting must not sample the colour or depth attachment of its own pass.
+  assert.match(app, /litSkyTex/);
+  assert.match(app, /litDepthTex/);
+  assert.match(app, /copyTextureToTexture\(\{ texture: sceneDepth \}, \{ texture: litDepthTex \}/);
+  assert.match(app, /litPass\.depthStencilAttachment\.view = litDepthTex\.createView\(\)/);
+  assert.match(shaders, /Sampling the lighting pass colour or depth attachment is a WebGPU hazard/);
 });
 
 test('TAA FXAA SMAA bloom FSR temporal denoise and Hi-Z stay query-offable', () => {

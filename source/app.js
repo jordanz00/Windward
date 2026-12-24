@@ -3557,6 +3557,8 @@ async function main() {
     const shadowPass = passOf(undefined, null, shadowView);
     let sceneTex = null, sceneDepth = null, swapDepth = null, reflTex = null, reflDepth = null, airTex = null, cloudTex = null, histTex = null, bgAir = null, bgBolt = null, bgCloud = null, bgBlit = null;
     let sceneMS = null, reflMS = null, gAlbedo = null, gNrm = null, gAlbedoMS = null, gNrmMS = null, fsrTex = null, fsrDepth = null, bgDefLit = null;
+    // Deferred lighting samples sky and depth. Those cannot be the attachments of the same pass.
+    let litSkyTex = null, litDepthTex = null;
     let hizTex = null, hizMips = 1, bgHizDepth = null, hizDownViews = [];
     let readTex = null, readDepth = null, readBuf = null, readBpr = 0;
     let bgGeoSet = [null, null], bgGeoFluid = [null, null], bgGeoR, bgUB, bgUBR, bgWater, bgFluid;
@@ -3683,6 +3685,7 @@ async function main() {
       });
       destroyTex(sceneTex); destroyTex(sceneDepth); destroyTex(swapDepth); destroyTex(reflTex); destroyTex(reflDepth); destroyTex(airTex); destroyTex(cloudTex); destroyTex(histTex);
       destroyTex(sceneMS); destroyTex(reflMS); destroyTex(gAlbedo); destroyTex(gNrm); destroyTex(gAlbedoMS); destroyTex(gNrmMS); destroyTex(fsrTex); destroyTex(fsrDepth); destroyTex(hizTex);
+      destroyTex(litSkyTex); destroyTex(litDepthTex);
       sceneTex = targetOf(device, w, h, sceneFmt, GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC);
       // Full-res history while TAA or temporal denoise stay on. ?taa=0&tdenoise=0 uses a 1×1 stub.
       if (TAA_ON || TDENOISE_ON) {
@@ -3701,6 +3704,18 @@ async function main() {
         gNrm = targetOf(device, w, h, sceneFmt);
         gAlbedoMS = MS > 1 ? targetOf(device, w, h, sceneFmt, 0, MS) : null;
         gNrmMS = MS > 1 ? targetOf(device, w, h, sceneFmt, 0, MS) : null;
+        // Read-only copies. The lighting pass writes the scene and a depth target of its own.
+        litSkyTex = device.createTexture({
+          size: [w, h], format: sceneFmt,
+          usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+        });
+        litDepthTex = device.createTexture({
+          size: [w, h], format: 'depth32float', sampleCount: MS,
+          usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST
+        });
+      } else {
+        litSkyTex = null;
+        litDepthTex = null;
       }
       if (FSR_ON) {
         fsrTex = targetOf(device, w, h, format, GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT);
@@ -3708,7 +3723,7 @@ async function main() {
       }
       // The depth keeps every sample, since the passes after the scene read it. The colour's
       // samples are averaged into sceneTex as the pass ends and are not kept.
-      sceneDepth = targetOf(device, w, h, 'depth32float', null, MS);
+      sceneDepth = targetOf(device, w, h, 'depth32float', GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC, MS);
       swapDepth = targetOf(device, nativeW, nativeH, 'depth24plus', 0);
       const rw = Math.max(2, w >> 1), rh = Math.max(2, h >> 1);
       reflTex = targetOf(device, rw, rh, sceneFmt);
@@ -3771,7 +3786,7 @@ async function main() {
         litC.resolveTarget = sceneMS ? sv : undefined;
         litC.storeOp = sceneMS ? 'discard' : 'store';
         litC.loadOp = 'load';
-        litPass.depthStencilAttachment.view = sd;
+        litPass.depthStencilAttachment.view = litDepthTex.createView();
       }
       swapDepthView = swapDepth.createView();
       bgAir = groupOf(device, airLayout, [sd, null, null, null, null, null, null, null, null, null, null, null, cv], 1);
@@ -3808,10 +3823,11 @@ async function main() {
       ]);
       const hv = histView || (histTex ? histTex.createView() : null);
       if (hv) bgBlit = groupOf(device, blitLayout, [sv, sd, null, samp, null, null, null, av, hv]);
-      if (DEFERRED_ON && gAlbedo && gNrm) {
-        // Binding 0 is the sky already in sceneTex; 4 is octahedral normal; 15 is albedo/leaf.
+      if (DEFERRED_ON && gAlbedo && gNrm && litSkyTex) {
+        // Binding 0 is the sky copy, not the colour attachment. Depth stays the readable scene depth.
+        // The lighting pass attaches litDepthTex so that sample is legal.
         bgDefLit = groupOf(device, defLitLayout, [
-          sv, sd, null, null, gNrm.createView(),
+          litSkyTex.createView(), sd, null, null, gNrm.createView(),
           null, null, null, null, null, null, null, null, null, null,
           gAlbedo.createView()
         ]);
@@ -5060,6 +5076,11 @@ async function main() {
           if (denseCount) { gp.setVertexBuffer(1, denseB); gp.drawIndexed(g.idx.length, denseCount); }
         }
         gp.end();
+        // fsDeferredLit reads sky and depth. Copy them off the attachments before that pass.
+        if (litSkyTex && litDepthTex) {
+          enc.copyTextureToTexture({ texture: sceneTex }, { texture: litSkyTex }, [viewW, viewH]);
+          enc.copyTextureToTexture({ texture: sceneDepth }, { texture: litDepthTex }, [viewW, viewH]);
+        }
         const lp = enc.beginRenderPass(litPass);
         lp.setPipeline(pipes.defLit); lp.setBindGroup(0, geoNow); lp.setBindGroup(1, bgDefLit); lp.draw(3);
         if (birdDraws.length) drawMeshes(lp, needPipe('bird'), geoNow, birdVB, birdIB, birdInstB, birdDraws);
