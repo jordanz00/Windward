@@ -2329,22 +2329,22 @@ async function main() {
     let shoreObstacles = []; // filled while planting coastal rocks; SWE bed stamps
     const pick = (ids, x, z) => ids[Math.abs(Math.floor(x * 7.3 + z * 3.1)) % ids.length];
     const protoSet = (seeds, make, radius) => seeds.map((sd) => scatter.proto([make(sd)], radius));
-    const rockIds = [4, 11, 17, 23, 29, 37, 41, 52, 59, 68, 77, 88].map((sd) => scatter.proto([makeRock(sd, 0), makeRock(sd, 1)], 1.3, [95]));
+    const rockIds = [4, 11, 17, 23, 29, 37, 41, 52, 59, 68, 77, 88].map((sd) => scatter.proto([makeRock(sd, 0), makeRock(sd, 1)], 1.3, [150]));
     // Close palms keep every leaflet; coarser crowns carry the silhouette far past the beach.
     // Softer LOD handoffs — abrupt mid/far crown swaps read as tree-top flicker.
     // Slightly longer near/mid cuts: continuous screen-space fade owns the handoff.
     // Push mid cuts farther so mid/near dolly keeps fine crowns (hostile collapseSuspect at fwd85→70).
     // Wider palm bank — more coastal silhouette variety for RIT eyes.
-    const palmIds = [3, 8, 21, 34, 47, 55, 12, 29, 61, 73].map((sd) => scatter.proto([makePalm(sd, 0), makePalm(sd, 1), makePalm(sd, 2)], 10.5, [195, 390], [140, 310]));
+    const palmIds = [3, 8, 21, 34, 47, 55, 12, 29, 61, 73].map((sd) => scatter.proto([makePalm(sd, 0), makePalm(sd, 1), makePalm(sd, 2)], 10.5, [280, 560], [200, 460]));
     // A palm leans the way the ground falls, toward the open light over the water.
     const leanYaw = (x, z) => {
       const gx = fieldSample(world, x + 3, z) - fieldSample(world, x - 3, z), gz = fieldSample(world, x, z + 3) - fieldSample(world, x, z - 3);
       return Math.atan2(-gz, -gx) + (rnd() - 0.5) * 1.4;
     };
     const shrubIds = protoSet([5, 9, 14, 22, 27], makeShrub, 1.2);
-    const canopyIds = [6, 13, 18, 25].map((sd) => scatter.proto([makeCanopy(sd, 0), makeCanopy(sd, 1)], 2.4, [72]));
+    const canopyIds = [6, 13, 18, 25].map((sd) => scatter.proto([makeCanopy(sd, 0), makeCanopy(sd, 1)], 2.4, [110]));
     const fernIds = protoSet([7, 12, 19, 24, 30, 33], makeFern, 1.6);
-    const broadIds = [2, 15, 28, 36, 41].map((sd) => scatter.proto([makeBroad(sd, 0), makeBroad(sd, 1)], 2.8, [78]));
+    const broadIds = [2, 15, 28, 36, 41].map((sd) => scatter.proto([makeBroad(sd, 0), makeBroad(sd, 1)], 2.8, [118]));
     let palms = 0, broads = 0, shrubs = 0, rocks = 0, stacks = 0, ferns = 0, canopies = 0;
     const palmSites = [];
     const fernBudget = Math.max(72, (q.broad * 1.85) | 0);
@@ -2476,7 +2476,7 @@ async function main() {
       59, 11, 35, 41, 65, 23
     ];
     // Forest trees: longer mid/far cuts + wider dissolve band so crowns morph, not pop.
-    const treeIds = treeSeeds.map((sd) => scatter.proto([makeTree(sd, 0), makeTree(sd, 1), makeTree(sd, 2)], 7.5, [145, 310], [85, 220]));
+    const treeIds = treeSeeds.map((sd) => scatter.proto([makeTree(sd, 0), makeTree(sd, 1), makeTree(sd, 2)], 7.5, [220, 460], [130, 330]));
     let trees = 0;
     const treeSites = [];
     const treeWindIx = [];
@@ -4646,7 +4646,7 @@ async function main() {
       uf[87] = kSea;
       // Geometric grass fades before a cell stops submitting it. 0 keeps every tuft (?stream=0).
       // Float 87 is the sea-disk exponent, so the fade lives in the trailing grassFade field.
-      const grassEnd = stream.enabled ? (340 + Math.max(0, camY - 4) * 3.4) : 0;
+      const grassEnd = stream.enabled ? (640 + Math.max(0, camY - 4) * 4.2) : 0;
       uf[264] = grassEnd;
       if (stream.body) stream.body(uf, camX, camY, camZ, performance.now() * 0.001);
       // Breach splash slots sit after the body trail (float 300 = Frame.splash[0]).
@@ -4734,13 +4734,17 @@ async function main() {
         console.warn('stream', err);
       }
 
-      // Keep the island skyline filled: base reach covers the coast-to-ridge distance on foot.
+      // Keep the island skyline filled through the far shore. The old 340 m base,
+      // then the pace-1 multiply, dropped crowns while the ridge was still close.
       // Large plants get an extra leash inside collect() so distant crowns do not pop.
       // Under dyn pace, shorten far draws before touching FLIP density (Metal bandwidth).
-      const plantReachBase = Math.min(560, 340 + eyeH * 6.5);
-      const reachMul = costPace >= 3 ? 0.62 : costPace >= 2 ? 0.74 : costPace >= 1 ? 0.85 : 1;
-      const reachFloor = qName === 'lite' ? 180 : 240;
+      const plantReachBase = Math.min(1100, 720 + eyeH * 8);
+      const reachMul = costPace >= 3 ? 0.70 : costPace >= 2 ? 0.80 : costPace >= 1 ? 0.90 : 1;
+      const reachFloor = qName === 'lite' ? 320 : 480;
       const plantReach = Math.max(reachFloor, plantReachBase * reachMul);
+      // collect() measures 3D range. Add camera height so a fly or aerial eye
+      // does not spend the whole plant budget on altitude and drop the island.
+      const plantDrawReach = Math.hypot(plantReach, Math.max(0, camY));
       const reflOn = uf[86] > 0.5 ? 1 : 0;
       // Rebuild shared main/refl/near instance buffer only when the view moved enough to change cull/LOD.
       const eyeMove = Math.hypot(camX - cullKey[0], camY - cullKey[1], camZ - cullKey[2]);
@@ -4755,11 +4759,11 @@ async function main() {
       const tCull0 = performance.now();
       if (needCull) {
         scatter.pxw = uf[63] * 2 / viewH;
-        mainDraws = scatter.collect(instArr, 0, uf, camX, camY, camZ, plantReach, 0);
+        mainDraws = scatter.collect(instArr, 0, uf, camX, camY, camZ, plantDrawReach, 0);
         instEnd = mainDraws.end;
         if (reflOn) {
           // Half-res mirror: one LOD coarser; still far enough that reflected trees do not blink.
-          reflDraws = scatter.collect(instArr, instEnd, RVP, camX, -camY, camZ, Math.min(380, plantReach * 0.75), 1);
+          reflDraws = scatter.collect(instArr, instEnd, RVP, camX, -camY, camZ, Math.hypot(Math.min(780, plantReach * 0.75), Math.max(0, camY)), 1);
           instEnd = reflDraws.end;
         } else {
           reflDraws = bugDrawsEmpty;

@@ -83,9 +83,11 @@ test('SSFR efficiency follows dyn pace without particle cuts', () => {
 
 test('dyn pace shortens plant reach and near-shadow cadence under floor', () => {
   assert.match(app, /plantReachBase/);
-  assert.match(app, /reachMul = costPace >= 3 \? 0\.62/);
-  assert.match(app, /reachFloor = qName === 'lite' \? 180 : 240/);
+  assert.match(app, /reachMul = costPace >= 3 \? 0\.70/);
+  assert.match(app, /reachFloor = qName === 'lite' \? 320 : 480/);
+  assert.match(app, /Math\.min\(1100, 720 \+ eyeH \* 8\)/);
   assert.match(app, /Math\.max\(reachFloor, plantReachBase \* reachMul\)/);
+  assert.match(app, /Math\.hypot\(plantReach, Math\.max\(0, camY\)\)/);
   assert.match(app, /period = costPace >= 3 \? 6/);
   assert.match(app, /costPace < 1/);
   assert.match(app, /dpr: 2, maxPx: 8294400/);

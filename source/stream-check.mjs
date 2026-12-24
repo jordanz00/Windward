@@ -62,6 +62,7 @@ const s = new WorldStream({ enabled: true, maxLive: 96 });
 check('systems stay global', s.systems.ocean === 'global' && s.systems.clouds === 'global' && s.systems.shore === 'local');
 check('grass is a cell subsystem', s.systems.grass === 'cell' && s.systems.terrain === 'cell');
 s.bindTerrain(n, extent, pos);
+check('bind records ridge height before a cell is prepared', s.recAt(0, 0).maxY > 2 && s.recAt(400, 400).maxY < 0);
 s.prepMs = 1e9;
 s.uploads = 1000;
 for (const rec of s.recs) { rec.ring = 2; s.enqueue(rec); }
@@ -113,6 +114,8 @@ s.camX = 0; s.camZ = 0;
 s.update(0, 0, 2, 0.016, 1, 0, null);
 const home = s.recAt(0, 0);
 check('camera cell is hot', home.ring === 0);
+const foot = s.radii(2);
+check('on-foot warm ring keeps the island past the old two-cell band', foot[1] >= 4 && foot[2] >= 6);
 s.update(40, 0, 2, 0.016, 1, 0, null);
 const ahead = s.recAt(40 + 112 * 2, 0);
 check('motion leads the predict ring', ahead.ring <= 2);
@@ -157,6 +160,8 @@ check('lagoon-level eye (Key 4) keeps the full deep grid', s.stats.drawCoarse ==
 s.eyeY = 40;
 s.patches();
 check('high aerial eye may coarse the distant deep floor', s.stats.drawCoarse > 0);
+s.eyeY = 200;
+check('fly and aerial eyes draw the full island mesh', s.patches() === null && s.stats.fallback === 1);
 
 const off = new WorldStream({ enabled: false });
 off.update(0, 0, 2, 0.016, 1, 0, null);

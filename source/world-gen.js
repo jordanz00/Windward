@@ -1622,7 +1622,10 @@ Scatter.prototype.collect = function (out, at, vp, ex, ey, ez, reach, coarser, i
               // The mirrored view (coarser) is seen only in moving water: small plants far off are not in it.
               // In the view itself a plant under a pixel and a half across is left out, whatever the
               // size of the canvas: drawn, it is a dot that comes and goes as the eye turns.
-              ok = cw > -hr && Math.abs(cxi) < cw + hr * 2.8 && Math.abs(cv) < cw + hr * 2.8 && hr > dist * (coarser ? 0.03 : Math.max(0.0016, (this.pxw || 0) * 1.5));
+              // From a fly or aerial eye the 3D range is mostly height. Size against
+              // ground distance so looking down does not erase the island canopy.
+              const sizeDist = ey > 48 ? distXZ : dist;
+              ok = cw > -hr && Math.abs(cxi) < cw + hr * 2.8 && Math.abs(cv) < cw + hr * 2.8 && hr > sizeDist * (coarser ? 0.03 : Math.max(0.0016, (this.pxw || 0) * 1.5));
             }
             if (ok) {
               // Near-shadow collectors stay on the coarser caster list. A hard

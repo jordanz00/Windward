@@ -88,9 +88,11 @@ WorldStream.prototype.recAt = function (x, z) {
 
 WorldStream.prototype.radii = function (eyeY) {
   const y = eyeY > 0 ? eyeY : 0;
-  const hot = 1 + (y > 80 ? 1 : 0) + (y > 220 ? 1 : 0);
-  const warm = hot + 1 + (y > 40 ? 1 : 0);
-  const predict = warm + 1 + (y > 30 ? 1 : 0);
+  // Warm cells stay drawn even off-frustum. The old on-foot warm ring was two
+  // 112 m cells, so the island mesh dropped while the far ridge was still close.
+  const hot = 2 + (y > 80 ? 1 : 0) + (y > 220 ? 1 : 0);
+  const warm = hot + 2 + (y > 40 ? 1 : 0);
+  const predict = warm + 2 + (y > 30 ? 1 : 0);
   return [hot, warm, predict];
 };
 
@@ -141,6 +143,27 @@ WorldStream.prototype.bindTerrain = function (n, extent, pos) {
     rec.quadIJ = list.length ? new Uint16Array(list) : null;
     rec.empty = !list.length;
     rec.idx0 = null;
+    // Height bounds before the cell is prepared. Distant ridges otherwise test
+    // as a flat box at y = 0 and drop out of the view while still on screen.
+    if (list.length) {
+      let minY = 1e9, maxY = -1e9;
+      for (let k = 0; k < list.length; k += 2) {
+        const gi = list[k], gj = list[k + 1];
+        const a = gj * n + gi;
+        const c0 = pos[a * 3 + 1], c1 = pos[(a + 1) * 3 + 1];
+        const c2 = pos[(a + n) * 3 + 1], c3 = pos[(a + n + 1) * 3 + 1];
+        if (c0 < minY) minY = c0;
+        if (c1 < minY) minY = c1;
+        if (c2 < minY) minY = c2;
+        if (c3 < minY) minY = c3;
+        if (c0 > maxY) maxY = c0;
+        if (c1 > maxY) maxY = c1;
+        if (c2 > maxY) maxY = c2;
+        if (c3 > maxY) maxY = c3;
+      }
+      rec.minY = minY;
+      rec.maxY = maxY;
+    }
   }
   this.terrainBound = true;
 };
@@ -632,6 +655,15 @@ WorldStream.prototype.tick = function (x, z, y, dt, fx, fz, vp, device) {
 // so a cell that is not on the GPU yet cannot open a hole.
 WorldStream.prototype.patches = function () {
     if (!this.enabled || !this.terrainBound || !this.sharedVB) {
+    this.stats.fallback = 1;
+    this.stats.draw = 0;
+    this.stats.drawCoarse = 0;
+    this.patchN = 0;
+    return null;
+  }
+  // Aerial and fly cameras see the whole island. Cell rings and the view test
+  // are for walking the coast; from above, one full mesh cannot drop the land.
+  if (this.eyeY > 48) {
     this.stats.fallback = 1;
     this.stats.draw = 0;
     this.stats.drawCoarse = 0;

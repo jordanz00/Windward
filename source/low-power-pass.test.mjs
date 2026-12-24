@@ -34,7 +34,7 @@ test('boot drop ladder includes lite; fluid defaults softer on lite', () => {
   assert.match(app, /\['high', 'med', 'low', 'lite'\]/);
   assert.match(app, /fluidDefault = qName === 'lite' \? 'low'/);
   assert.match(app, /qName === 'lite'[\s\S]*?scaleCtl\.pace = 2/);
-  assert.match(app, /reachFloor = qName === 'lite' \? 180/);
+  assert.match(app, /reachFloor = qName === 'lite' \? 320/);
   assert.match(app, /NEAR_RES = qName === 'lite' \? 1024 : 2048/);
 });
 
