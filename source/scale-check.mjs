@@ -53,6 +53,12 @@ assert(fresh.scale === 1 && fresh.pace === 0 && fresh.lock === 0 && fresh.ceil =
 
 {
   const s = wwScaleCreate();
+  wwScaleStep(s, 16, 1000);
+  assert(s.pace === 1 && s.resize === 1 && near(s.scale, 0.50) && s.reason === 'scale-down', 'a deep stall sheds a pass and cuts pixels together');
+}
+
+{
+  const s = wwScaleCreate();
   s.pace = 3;
   wwScaleStep(s, 25, 1000);
   const cut = s.scale;
@@ -90,13 +96,21 @@ assert(fresh.scale === 1 && fresh.pace === 0 && fresh.lock === 0 && fresh.ceil =
   const s = wwScaleCreate();
   s.pace = 2;
   wwScaleStep(s, 55, 1000);
-  assert(s.reason === 'pace-up' && s.pace === 1 && s.undoPace === 2 && s.resize === 0, 'a fast second gives one pass back as a trial');
-  wwScaleStep(s, 30, 2000);
+  wwScaleStep(s, 55, 2000);
+  assert(s.pace === 2 && s.reason === 'pace-hold', 'two fast seconds hold the shed pass');
+  wwScaleStep(s, 55, 3000);
+  assert(s.reason === 'pace-up' && s.pace === 1 && s.undoPace === 2 && s.resize === 0, 'a third fast second gives one pass back as a trial');
+  wwScaleStep(s, 30, 4000);
   assert(s.reason === 'pace-restore' && s.pace === 2 && s.floor === 2, 'a trial that falls under 34 is put back and floored');
-  wwScaleStep(s, 50, 3000);
-  assert(s.pace === 2 && s.reason === '', 'the floor holds the pass while the rate is only 50');
-  wwScaleStep(s, 60, 4000);
-  assert(s.floor === 0 && s.reason === 'pace-up' && s.pace === 1, '60 fps clears the floor and gives the pass back');
+  wwScaleStep(s, 50, 5000);
+  wwScaleStep(s, 50, 6000);
+  wwScaleStep(s, 50, 7000);
+  assert(s.pace === 2 && s.floor === 2, 'the floor holds the pass while the rate is only 50');
+  wwScaleStep(s, 60, 8000);
+  wwScaleStep(s, 60, 9000);
+  assert(s.floor === 0 && s.pace === 2 && s.reason === 'pace-hold', '60 fps clears the floor and still waits');
+  wwScaleStep(s, 60, 10000);
+  assert(s.reason === 'pace-up' && s.pace === 1, 'a third 60 fps window gives the pass back');
 }
 
 {

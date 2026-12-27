@@ -858,6 +858,8 @@ fn birdPlace(in: MeshIn) -> BirdAt {
 @fragment fn fsBird(in: BirdV) -> @location(0) vec4<f32> {
   let below = step(F.camPos.y, in.world.y);
   let col = mix(in.col, in.col * vec3<f32>(0.92, 0.93, 0.95), below * 0.55);
-  return vec4<f32>(shade(in.world, normalize(in.nrm + vec3<f32>(0.0, 0.2, 0.0)), col, 0.15, 0.0) * (1.0 - 0.22 * below), 1.0);
+  let n = normalize(in.nrm + vec3<f32>(0.0, 0.2, 0.0));
+  landSpecRoughAA(n);
+  return vec4<f32>(shade(in.world, n, col, 0.15, 0.0) * (1.0 - 0.22 * below), 1.0);
 }
 `;

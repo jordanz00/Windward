@@ -162,6 +162,9 @@ s.patches();
 check('high aerial eye may coarse the distant deep floor', s.stats.drawCoarse > 0);
 s.eyeY = 200;
 check('fly and aerial eyes draw the full island mesh', s.patches() === null && s.stats.fallback === 1);
+s.update(900, 40, 3.2, 0.016, -1, 0, null);
+s.eyeY = 3.2;
+check('a low camera past the coast still draws the full island mesh', s.patches() === null && s.stats.fallback === 1);
 
 const off = new WorldStream({ enabled: false });
 off.update(0, 0, 2, 0.016, 1, 0, null);

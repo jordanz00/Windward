@@ -1678,6 +1678,7 @@ Scatter.prototype.finish = function () {
   this.cellStart = hist;
   this.cellOrder = order;
   this.seenGen = new Int32Array(this.n);
+  this.hits = new Int32Array(this.n);
   this.epoch = 1;
 };
 // Cull, pick a level of detail, and group by mesh. Writes instances into out at
@@ -1685,7 +1686,8 @@ Scatter.prototype.finish = function () {
 // into: optional persistent draw list (required for lists kept across frames).
 Scatter.prototype.collect = function (out, at, vp, ex, ey, ez, reach, coarser, into) {
   const d = this.data, counts = this.counts, starts = this.starts, slotOf = this.slotOf;
-  const order = this.cellOrder, cellStart = this.cellStart, seenGen = this.seenGen;
+  const order = this.cellOrder, cellStart = this.cellStart, seenGen = this.seenGen, hits = this.hits;
+  let hitN = 0;
   const cap = (out.length / ISTRIDE) | 0;
   const fadeQ = this.fadeQ;
   counts.fill(0);
@@ -1717,7 +1719,9 @@ Scatter.prototype.collect = function (out, at, vp, ex, ey, ez, reach, coarser, i
         const x = d[o], y = d[o + 1], z = d[o + 2], sc = d[o + 4], r = p.r * sc;
         const dx = x - ex, dz = z - ez;
         const reachI = reach + Math.min(220, r * 12);
-        const distXZ = Math.hypot(dx, dz);
+        const limXZ = reachI + r;
+        // Hypot decides reach. A squared length skips plants that are clearly outside.
+        const distXZ = dx * dx + dz * dz > (limXZ + 0.02) * (limXZ + 0.02) ? limXZ : Math.hypot(dx, dz);
         let slot = -1, q = 0;
         if (distXZ - r < reachI) {
           const dy = y - ey;
@@ -1791,6 +1795,7 @@ Scatter.prototype.collect = function (out, at, vp, ex, ey, ez, reach, coarser, i
         fadeQ[i] = q;
         slotOf[i] = slot;
         seenGen[i] = epoch;
+        if (slot >= 0) hits[hitN++] = i;
       }
     }
   }
@@ -1807,28 +1812,21 @@ Scatter.prototype.collect = function (out, at, vp, ex, ey, ez, reach, coarser, i
   const cursor = this.cursor;
   cursor.set(starts);
   // Manual copy — avoids per-instance TypedArray.subarray allocations (GC spikes).
-  for (let cz = z0; cz <= z1; cz++) {
-    for (let cx = x0; cx <= x1; cx++) {
-      const cell = cx + cz * SC_N;
-      const a0 = cellStart[cell], a1 = cellStart[cell + 1];
-      for (let k = a0; k < a1; k++) {
-        const i = order[k];
-        if (seenGen[i] !== epoch) continue;
-        const s = slotOf[i];
-        if (s < 0) continue;
-        // A plant between two levels goes into both, with the finer one's share packed above
-        // the wind exposure (which is under 2): 1..63 on the finer copy, 64 more on the coarser.
-        const q = fadeQ[i], o = i * ISTRIDE;
-        for (let b = q ? 1 : 0; b >= 0; b--) {
-          const dst = cursor[s + b];
-          if (dst >= starts[s + b] + counts[s + b]) continue;
-          cursor[s + b] = dst + 1;
-          const t = dst * ISTRIDE;
-          out[t] = d[o]; out[t + 1] = d[o + 1]; out[t + 2] = d[o + 2]; out[t + 3] = d[o + 3];
-          out[t + 4] = d[o + 4]; out[t + 5] = d[o + 5]; out[t + 6] = d[o + 6] + (q ? 2 * (q + b * 64) : 0); out[t + 7] = d[o + 7];
-          out[t + 8] = d[o + 8]; out[t + 9] = d[o + 9]; out[t + 10] = d[o + 10]; out[t + 11] = d[o + 11];
-        }
-      }
+  // Pack only the plants the first walk kept, in that same cell order.
+  for (let h = 0; h < hitN; h++) {
+    const i = hits[h];
+    const s = slotOf[i];
+    // A plant between two levels goes into both, with the finer one's share packed above
+    // the wind exposure (which is under 2): 1..63 on the finer copy, 64 more on the coarser.
+    const q = fadeQ[i], o = i * ISTRIDE;
+    for (let b = q ? 1 : 0; b >= 0; b--) {
+      const dst = cursor[s + b];
+      if (dst >= starts[s + b] + counts[s + b]) continue;
+      cursor[s + b] = dst + 1;
+      const t = dst * ISTRIDE;
+      out[t] = d[o]; out[t + 1] = d[o + 1]; out[t + 2] = d[o + 2]; out[t + 3] = d[o + 3];
+      out[t + 4] = d[o + 4]; out[t + 5] = d[o + 5]; out[t + 6] = d[o + 6] + (q ? 2 * (q + b * 64) : 0); out[t + 7] = d[o + 7];
+      out[t + 8] = d[o + 8]; out[t + 9] = d[o + 9]; out[t + 10] = d[o + 10]; out[t + 11] = d[o + 11];
     }
   }
   draws.end = run;

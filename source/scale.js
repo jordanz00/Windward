@@ -1,10 +1,13 @@
 // Measured picture scaler aimed at a hard ≥30 fps floor.
 // Starts at the preset's full picture (or a restored session settle).
-// A slow window sheds a pass, then pixels; the two never move together.
+// A slow window sheds a pass, then pixels. A deep stall may cut pixels in the
+// same window, because waiting out three pace steps leaves the frame under 30.
 // A pixel cut that does not lift a rate already at 30 is undone and locked:
 // the frame was not fill-bound — unless the rate stays below the floor, in
 // which case the lock yields so the floor can still be defended.
 // A cut within 6 s of a rise sets the ceiling so a failed climb is not retried.
+// A pass returns only after three healthy windows, so one fast second cannot
+// bounce the frame back under 30.
 // Thresholds are frame-loop heuristics, not a measured GPU budget.
 // SwiftShader does not time the shaders.
 
@@ -22,6 +25,7 @@ function wwScaleCreate() {
     pace: 0,
     floor: 0,
     undoPace: -1,
+    paceGood: 0,
     resize: 0,
     reason: '',
     sampleMs: 1000
@@ -34,6 +38,20 @@ function wwScaleSampleMs(fps) {
   if (fps < WW_FPS_TARGET) return 300;
   if (fps < 34) return 600;
   return 1000;
+}
+
+function wwScaleCut(s, fps, now) {
+  if (!(fps < 32) || !(s.scale > 0.40) || s.lock) return 0;
+  s.prev = fps;
+  s.undoScale = s.scale;
+  // Deeper cuts once the stall is well under the floor so the settle lands faster.
+  const cut = fps < 18 ? 0.50 : fps < 24 ? 0.62 : fps < WW_FPS_TARGET ? 0.74 : 0.84;
+  s.scale = Math.max(0.40, s.scale * cut);
+  if (now - s.upAt < 6000) s.ceil = s.scale;
+  s.good = 0;
+  s.resize = 1;
+  s.reason = 'scale-down';
+  return 1;
 }
 
 function wwScaleStep(s, fps, now) {
@@ -56,22 +74,36 @@ function wwScaleStep(s, fps, now) {
       s.reason = 'pace-restore';
     }
     s.undoPace = -1;
+    s.paceGood = 0;
     changedPace = 1;
   // Prefer shedding pass cadence before pixels (keep mesh/FLIP fidelity).
-  // Pace as soon as the window is under the 30 floor; restore only when healthy.
+  // Pace as soon as the window is under the 30 floor.
   } else if (fps < WW_FPS_TARGET && s.pace < 3) {
     s.pace++;
+    s.paceGood = 0;
     changedPace = 1;
     s.reason = 'pace-down';
-  } else if (fps > 45 && s.pace > s.floor) {
-    // Restore quality sooner once above the floor with headroom (was 50).
-    s.undoPace = s.pace;
-    s.pace--;
-    changedPace = 1;
-    s.reason = 'pace-up';
+    // Well under the floor: shed a pass and cut pixels together.
+    if (fps < 22 && wwScaleCut(s, fps, now)) s.reason = 'scale-down';
+  } else if (fps > 40 && s.pace > s.floor) {
+    // One window above 40 is not enough. Three keep a brief spike from restoring cost.
+    s.paceGood = (s.paceGood || 0) + 1;
+    if (s.paceGood >= 3) {
+      s.undoPace = s.pace;
+      s.pace--;
+      s.paceGood = 0;
+      changedPace = 1;
+      s.reason = 'pace-up';
+    } else {
+      s.reason = 'pace-hold';
+      s.prev = 0;
+      return s;
+    }
+  } else {
+    s.paceGood = 0;
   }
   if (changedPace) {
-    s.prev = 0;
+    s.prev = s.resize ? s.prev : 0;
     s.good = 0;
     s.sampleMs = wwScaleSampleMs(fps);
     return s;
@@ -89,18 +121,7 @@ function wwScaleStep(s, fps, now) {
   // Pixel cuts after pace is exhausted, or while still under the floor.
   // Cut when under 32 so the settle lands at ≥30 with a little margin.
   // Showcase floor: allow down to 0.40 so M1 can hold ≥30 before content cuts.
-  if (fps < 32 && s.scale > 0.40 && !s.lock) {
-    s.prev = fps;
-    s.undoScale = s.scale;
-    // Slightly deeper cuts once pace is exhausted so M1 High settles ≥30 faster.
-    const cut = fps < 18 ? 0.50 : fps < 24 ? 0.62 : fps < WW_FPS_TARGET ? 0.74 : 0.84;
-    s.scale = Math.max(0.40, s.scale * cut);
-    if (now - s.upAt < 6000) s.ceil = s.scale;
-    s.good = 0;
-    s.resize = 1;
-    s.reason = 'scale-down';
-    return s;
-  }
+  if (wwScaleCut(s, fps, now)) return s;
   // Climb only with clear headroom and every pass live — never chase 60 at the
   // cost of dipping back under 30.
   if (fps > 42 && s.scale < s.ceil && s.pace === 0) {

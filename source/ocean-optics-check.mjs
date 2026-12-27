@@ -46,11 +46,13 @@ function transAt(metres, bedK) {
 
 assert(shaderSrc.includes('fn present(linear: vec3<f32>, frag: vec2<f32>) -> vec3<f32>'), 'present() is the production display grade');
 assert(shaderSrc.includes('hdr += hdr * sat((hi - 1.28) * 0.55) * 0.13'), 'present() cine shoulder knee');
-assert(shaderSrc.includes('var linear = airOver(lit, in.clip.xy) + bloomAdd(px, sceneCol);'), 'blit still adds AA and bloom before present()');
+assert(shaderSrc.includes('linear = airOver(linear, in.clip.xy);'), 'blit still blooms and fogs before the present pass');
 assert(shaderSrc.includes('fn reflectStack('), 'shared reflectStack resolves sky → planar → SSR');
 assert(shaderSrc.includes('reflectStack(in.world, Rdir, rough, foam)'), 'FFT sheet uses reflectStack (one model with SSFR)');
 assert(shaderSrc.includes('ssrHit(world, R, rough)'), 'reflectStack still mixes SSR into planar reflections');
-assert(shaderSrc.includes('var graded = present(linear, in.clip.xy);'), 'blit still finishes in present()');
+assert(shaderSrc.includes('fn fsPresent('), 'present() runs once after the linear composite');
+assert(shaderSrc.includes('if (F.uwDebug > 0.5) { return vec4<f32>(linear, 1.0); }'), 'debug views skip the present grade');
+assert(shaderSrc.includes('return vec4<f32>(present(linear, in.clip.xy), 1.0);'), 'the present pass is the display grade');
 assert(shaderSrc.includes('No 25 m floor()'), 'the 25 m fog-tile ban stays written next to the integral');
 assert(shaderSrc.includes('return 0.02 + 0.98 * pow(1.0 - n, p) / (1.0 + 22.7 * pow(sigma, 1.5));'), 'open-sea waterFresnel is Cox–Munk / Vapor RMS slope');
 

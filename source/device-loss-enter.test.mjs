@@ -45,6 +45,7 @@ test('health-gate runs device-loss-enter test', () => {
 
 test('early dyn will not destroy live GPU targets', () => {
   assert.match(app, /queueDynResize/);
-  assert.match(app, /scale-defer/);
+  assert.match(app, /keep-resolution/);
+  assert.match(app, /keep-fidelity/);
   assert.match(app, /applyShoreEfficiency/);
 });

@@ -989,9 +989,13 @@ fn copyWet(@builtin(global_invocation_id) id: vec3<u32>) {
 `;
 }
 
-function fluidSsfrWgsl(msaaSamples) {
+function fluidSsfrWgsl(msaaSamples, acesOn) {
   const depthType = msaaSamples > 1 ? 'texture_depth_multisampled_2d' : 'texture_depth_2d';
+  const aces = !!acesOn;
   return `
+// AgX stays the spray display curve. ?aces=1 compiles the Hill fit in beside it.
+const ACES_ON: bool = ${aces ? 'true' : 'false'};
+
 struct FrameMin {
   viewProj: mat4x4<f32>,
   invViewProj: mat4x4<f32>,
@@ -1293,6 +1297,23 @@ fn agxTonemap(color: vec3<f32>) -> vec3<f32> {
   mapped = rec709 * pow(max(outset * mapped, vec3<f32>(0.0)), vec3<f32>(2.2));
   return clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0));
 }
+// Hill fit of ACES (BakingLab). Matches acesHill() in the island shader.
+fn acesHill(color: vec3<f32>) -> vec3<f32> {
+  let acesIn = mat3x3<f32>(
+    vec3<f32>(0.59719, 0.07600, 0.02840),
+    vec3<f32>(0.35458, 0.90834, 0.13383),
+    vec3<f32>(0.04823, 0.01566, 0.83777)
+  );
+  let acesOut = mat3x3<f32>(
+    vec3<f32>(1.60475, -0.10208, -0.00327),
+    vec3<f32>(-0.53108, 1.10813, -0.07276),
+    vec3<f32>(-0.07367, -0.00605, 1.07602)
+  );
+  let v = acesIn * max(color, vec3<f32>(0.0));
+  let num = v * (v + vec3<f32>(0.0245786)) - vec3<f32>(0.000090537);
+  let den = v * (vec3<f32>(0.983729) * v + vec3<f32>(0.4329510)) + vec3<f32>(0.238081);
+  return clamp(acesOut * (num / den), vec3<f32>(0.0), vec3<f32>(1.0));
+}
 
 @fragment fn fsSpray(in: SprayV) -> @location(0) vec4<f32> {
   let r2 = dot(in.uv, in.uv);
@@ -1309,11 +1330,9 @@ fn agxTonemap(color: vec3<f32>) -> vec3<f32> {
   let skyFill = F.horiz * mix(0.68, 0.58, in.foam) * (0.55 + 0.45 * sunVis);
   let sunLit = F.sunCol * (0.48 + mie * mix(0.65, 1.05, in.foam)) * sunVis;
   let tint = mix(vec3<f32>(0.88, 0.95, 0.96), vec3<f32>(0.96, 0.98, 0.99), in.foam);
-  let hdr = (skyFill + sunLit * 0.72) * tint * F.exposure;
-  // AgX display matching tonemap(). Spray stays on the same shoulder as the island.
-  let mapped = agxTonemap(hdr);
-  let col = pow(mapped, vec3<f32>(0.4545));
-  return vec4<f32>(col, clamp(core * in.alpha, 0.0, 0.88));
+  // Linear HDR. The frame is graded once after spray is in the composite.
+  let hdr = (skyFill + sunLit * 0.72) * tint;
+  return vec4<f32>(hdr, clamp(core * in.alpha, 0.0, 0.88));
 }
 
 // Free droplets. The body of the water stays the one mesh. These are the
@@ -1489,7 +1508,8 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
   let oldSeaX = seaX, oldSeaZ = seaZ;
 
   const msaa = (opts && opts.msaa) || 1;
-  const swapFmt = (opts && opts.swapFormat) || 'bgra8unorm';
+  // Spray lands on the linear scene target, not the swapchain. The display grade runs after.
+  const swapFmt = (opts && opts.swapFormat) || 'rgba16float';
   const geoLayout = opts && opts.geoLayout;
   const coastFluid = opts && opts.coastFluid;
   if (!coastFluid) throw new Error('createShore requires coastFluid (world shoreline flow)');
@@ -1616,7 +1636,8 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
   const shoreUBuf = device.createBuffer({ size: 144, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
   const simMod = device.createShaderModule({ code: fluidSimWgsl() });
-  const ssfrMod = device.createShaderModule({ code: fluidSsfrWgsl(msaa) });
+  const acesOn = typeof location !== 'undefined' && new URLSearchParams(location.search).get('aces') === '1';
+  const ssfrMod = device.createShaderModule({ code: fluidSsfrWgsl(msaa, acesOn) });
   const blurMod = device.createShaderModule({ code: fluidBlurWgsl() });
 
   for (const [label, mod] of [['fluidSim', simMod], ['fluidSsfr', ssfrMod], ['fluidBlur', blurMod]]) {
@@ -1800,6 +1821,16 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
   const shF = new Float32Array(36);
   const bH1 = new Int32Array(8), bV1 = new Int32Array(8);
   const bH2 = new Int32Array(8), bV2 = new Int32Array(8);
+  // WAVES is a constant table. Normalize the four shore axes once.
+  const waveAxis = new Float32Array(16);
+  for (let i = 0; i < 4; i++) {
+    const w = WAVES[i];
+    const L = Math.hypot(w[0], w[1]) || 1;
+    waveAxis[i * 4] = w[0] / L;
+    waveAxis[i * 4 + 1] = w[1] / L;
+    waveAxis[i * 4 + 2] = w[2];
+    waveAxis[i * 4 + 3] = w[3];
+  }
 
   function allocateSSFR(viewW, viewH, sceneDepthView) {
     lastViewW = viewW;
@@ -1984,11 +2015,9 @@ async function createShore(device, world, anchor, oceanArrView, rocks, opts) {
     // SH.pad: 0 = fluid off (or 4.0 if cov debug with off), 1 = normal, 2 = depth dbg, 3 = pos dbg, 4 = coverage overlay
     shF[15] = debugMode === 3 ? 4.0 : (preset.particles > 0 ? (debugMode ? (1.0 + debugMode) : 1.0) : 0.0);
     for (let i = 0; i < 4; i++) {
-      const w = WAVES[i];
-      const L = Math.hypot(w[0], w[1]) || 1;
-      shF[16 + i * 4] = w[0] / L; shF[17 + i * 4] = w[1] / L;
-      shF[18 + i * 4] = w[2]; shF[19 + i * 4] = w[3];
-      shF[32 + i] = w[4];
+      shF[16 + i * 4] = waveAxis[i * 4]; shF[17 + i * 4] = waveAxis[i * 4 + 1];
+      shF[18 + i * 4] = waveAxis[i * 4 + 2]; shF[19 + i * 4] = waveAxis[i * 4 + 3];
+      shF[32 + i] = WAVES[i][4];
     }
     device.queue.writeBuffer(shoreUBuf, 0, shF);
   }

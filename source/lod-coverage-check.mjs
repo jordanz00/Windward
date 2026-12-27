@@ -6,7 +6,11 @@ import { readFileSync } from 'node:fs';
 const shader = readFileSync(new URL('./shaders.js', import.meta.url), 'utf8');
 assert.ok(!shader.includes('fn lodBayer'), 'ordered Bayer LOD dissolve must stay removed');
 assert.ok(shader.includes('if (coarse) { mask = 15u ^ mask; }'), '4× coverage complements the same mask');
-assert.ok(shader.includes('if (coarse == fine) { discard; }'), '1× coverage complements the same decision');
+assert.ok(
+  shader.includes('if (coarse == fine) { discard; }')
+    || (shader.includes('lodCull = coarse == fine') && shader.includes('if (lodCull) { discard; }')),
+  '1× coverage complements the same decision',
+);
 assert.match(shader, /let fine = share >= 0\.5;/);
 assert.match(shader, /mask = sampleSet\(u32\(clamp\(share \* 4\.0 \+ 0\.5, 0\.0, 4\.0\)\)\);/);
 assert.match(shader, /mask = mask & sampleSet\(min\(nCov, 4u\)\)/, 'the leaf edge still masks coverage separately');

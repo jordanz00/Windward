@@ -26,6 +26,7 @@ check('app.js no longer owns the mesh or audio constructors', !app.includes('fun
 check('placement and the sea height stay in app.js', app.includes('new Scatter(') && app.includes('function waveY(') && app.includes('makePalm('));
 check('vsShore and vsBreaker are still not compiled', app.includes('vsShore / vsBreaker stay in the shader') && !app.includes("entryPoint: 'vsShore'") && !app.includes("entryPoint: 'vsBreaker'"));
 check('plant compact holds 512 draws and scatters with an atomic slot', app.includes('PLANT_DRAW_CAP = 512') && app.includes('atomicAdd(&slots[d], 1u)'));
+check('plant culls test the mesh sphere, not the root point', app.includes('plantSeen(CULL.viewProj') && app.includes('plantSeen(CU.viewProj') && !app.includes('1.8 * clip.w'));
 
 function mix(h, n) {
   const prime = 0x100000001b3n;

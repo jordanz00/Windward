@@ -817,7 +817,7 @@ fn bugTurn(in: BugIn, v0: vec3<f32>, place: f32) -> vec3<f32> {
     let ha = exp(-r * r * 3.2) * in.glow.x * 0.45 * sat(1.0 - r);
     if (ha < 0.008) { discard; }
     let warm = vec3<f32>(0.72, 0.95, 0.22) * (0.18 + 0.85 * exp(-r * r * 9.0));
-    return vec4<f32>(present(warm / max(F.exposure, 1.0), in.clip.xy), ha);
+    return vec4<f32>(warm / max(F.exposure, 1.0), ha);
   } else if (k == 4) {
     col += vec3<f32>(0.7, 0.95, 0.28) * in.glow.x * 5.5 / max(F.exposure, 1.0);
   } else if (k == 2) {
@@ -878,6 +878,6 @@ fn bugTurn(in: BugIn, v0: vec3<f32>, place: f32) -> vec3<f32> {
   let tiny = 1.0 - in.glow.y;
   if (tiny > 0.01) { col = mix(col, F.sunCol * sh * (0.1 + 1.8 * pow(0.5 - 0.5 * dot(V, F.sunDir), 5.0)) + F.amb.rgb * 0.25, tiny * 0.8); }
   if (a < 0.02) { discard; }
-  return vec4<f32>(present(applyFog(col, in.world), in.clip.xy), a);
+  return vec4<f32>(applyFog(col, in.world), a);
 }
 `;

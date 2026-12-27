@@ -543,6 +543,8 @@ function createSpectralOcean(device, oceanMod, oceanLayout, pipes) {
       { binding: 9, resource: foamSrcView(srcLayer) }
     ]
   });
+  // Foam only ping-pongs two layer pairs. Build both groups once.
+  const foamBGs = [foamBG(6, 8, 9), foamBG(8, 6, 7)];
   const momBG = device.createBindGroup({
     layout: momPipe.getBindGroupLayout(0),
     entries: [
@@ -553,6 +555,19 @@ function createSpectralOcean(device, oceanMod, oceanLayout, pipes) {
       { binding: 6, resource: layerView(12, 0) }
     ]
   });
+  // Moment mips read a fixed cascade texture. Cache each downsample bind group.
+  const momDownBGs = [];
+  for (let layer = 10; layer <= 12; layer++) {
+    for (let mip = 1; mip < OCEAN_MIPS; mip++) {
+      momDownBGs.push(device.createBindGroup({
+        layout: downPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 7, resource: layerView(layer, mip - 1) },
+          { binding: 8, resource: layerView(layer, mip) }
+        ]
+      }));
+    }
+  }
   const u = new Float32Array(4);
   function encode(enc, time, ampScale, chopScale, tsWrites, efficiency) {
     const amp = Math.max(0.15, ampScale || 1.0);
@@ -597,27 +612,21 @@ function createSpectralOcean(device, oceanMod, oceanLayout, pipes) {
     device.queue.writeBuffer(histU, 0, histF);
     const hp = enc.beginComputePass();
     hp.setPipeline(foamPipe);
-    hp.setBindGroup(0, foamBG(srcNear, dstNear, dstNear + 1));
+    hp.setBindGroup(0, foamBGs[foamFlip]);
     hp.dispatchWorkgroups(OCEAN_N / 8, OCEAN_N / 8);
     hp.setPipeline(momPipe);
     hp.setBindGroup(0, momBG);
     hp.dispatchWorkgroups(OCEAN_N / 8, OCEAN_N / 8);
     hp.end();
-    // Moment mips. Each level reads the level above through a sampled view.
+    // Moment mips. Each level reads the level above through a cached bind group.
+    let momDownI = 0;
     for (let layer = 10; layer <= 12; layer++) {
       let dim = OCEAN_N;
       for (let mip = 1; mip < OCEAN_MIPS; mip++) {
         dim = Math.max(1, dim >> 1);
-        // momentDown reads only the two texture views. Auto layout has no binding 0.
         const dp = enc.beginComputePass();
         dp.setPipeline(downPipe);
-        dp.setBindGroup(0, device.createBindGroup({
-          layout: downPipe.getBindGroupLayout(0),
-          entries: [
-            { binding: 7, resource: layerView(layer, mip - 1) },
-            { binding: 8, resource: layerView(layer, mip) }
-          ]
-        }));
+        dp.setBindGroup(0, momDownBGs[momDownI++]);
         dp.dispatchWorkgroups(Math.ceil(dim / 8), Math.ceil(dim / 8));
         dp.end();
       }

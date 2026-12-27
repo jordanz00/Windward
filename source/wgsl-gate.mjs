@@ -15,8 +15,45 @@ import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { spawn } from 'child_process';
 import http from 'http';
+import net from 'net';
 import { createRequire } from 'module';
 import { ALL_JS_FILES } from './build.mjs';
+
+const LOAD_PROBE = `(() => {
+  const body = document.body?.innerText || '';
+  const failEl = document.getElementById('fail');
+  const failText = failEl && !failEl.hidden ? (failEl.textContent || '').trim() : '';
+  const failPanel = failText.length > 0;
+  const status = (document.getElementById('status')?.textContent || '').trim();
+  const needsGpu = status === 'This coast needs WebGPU.';
+  const bodyShaderFail = /reserved keyword|GPUPipelineError|Invalid ShaderModule|ReferenceError|is not defined|uniform control flow/i.test(body)
+    && /This coast needs WebGPU|reserved keyword|ReferenceError|GPUPipelineError|uniform control flow|dpdx|dpdy/i.test(body);
+  const fail = failPanel || needsGpu || bodyShaderFail;
+  return {
+    windward: !!document.getElementById('ww-deferred-stream'),
+    gpu: !!navigator.gpu,
+    playing: document.body?.classList?.contains('playing'),
+    perf: window.__perf || null,
+    fail,
+    failText,
+    status,
+    ready: !!window.__ready,
+    body: body.slice(0, 500)
+  };
+})()`;
+
+// Enter must not run while the GPU is lost, the fail panel is up, or a recovery reload is underway.
+const GATE_STATE = `(() => {
+  const failEl = document.getElementById('fail');
+  const failText = failEl && !failEl.hidden ? (failEl.textContent || '').trim() : '';
+  const failVisible = failText.length > 0;
+  const status = (document.getElementById('status')?.textContent || '').trim();
+  const restoring = /Restoring graphics/i.test(status);
+  const gpuLost = !!window.__gpuLost;
+  const playing = !!(document.body && document.body.classList.contains('playing'));
+  const enterBlocked = gpuLost || failVisible || restoring;
+  return { gpuLost, failVisible, restoring, playing, enterBlocked, failText, status };
+})()`;
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const args = new Set(process.argv.slice(2));
@@ -156,6 +193,32 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+function portBusy(port) {
+  return new Promise((resolve) => {
+    const s = net.createConnection({ port, host: '127.0.0.1' }, () => {
+      s.end();
+      resolve(true);
+    });
+    s.on('error', () => resolve(false));
+  });
+}
+
+async function assertPortFreeForGate(port) {
+  if (await portBusy(port)) {
+    throw new Error(
+      `port ${port} is already in use — refuse foreign http.server (use --port on a free port)`
+    );
+  }
+}
+
+async function assertCdpPortFree(port = 9222) {
+  if (await portBusy(port)) {
+    throw new Error(
+      `CDP port ${port} is already in use — free it before wgsl-gate (Chrome remote debugging)`
+    );
+  }
+}
+
 // After the page is playing: the bench hook answers a short frame-time sample, an
 // intentional device.destroy stays down, and an unexpected loss reloads onto a new device.
 async function reliabilitySmoke(send, session, events) {
@@ -269,14 +332,19 @@ async function reliabilitySmoke(send, session, events) {
       errors.push('clean reload before recovery probe failed');
       return { ok: false, errors, detail };
     }
-    await evalJs(`(() => {
-      const go = document.getElementById('go');
-      if (go) go.click();
-      document.body.classList.add('playing', 'studio');
-      try { sessionStorage.removeItem('wwgln'); sessionStorage.removeItem('wwgl'); } catch (e) {}
-      window.__gpuRecovered = null;
-      return true;
-    })()`);
+    const safeBoot = await evalJs(GATE_STATE);
+    if (!safeBoot.thrown && safeBoot.value && !safeBoot.value.enterBlocked) {
+      await evalJs(`(() => {
+        if (window.__gpuLost) return false;
+        const failEl = document.getElementById('fail');
+        if (failEl && !failEl.hidden && (failEl.textContent || '').trim()) return false;
+        const go = document.getElementById('go');
+        if (go && !document.body.classList.contains('playing')) go.click();
+        try { sessionStorage.removeItem('wwgln'); sessionStorage.removeItem('wwgl'); } catch (e) {}
+        window.__gpuRecovered = null;
+        return true;
+      })()`);
+    }
     await sleep(400);
   }
 
@@ -318,19 +386,7 @@ async function reliabilitySmoke(send, session, events) {
     if (errors.length) return { ok: false, errors, detail, last };
 
     const snap = await Promise.race([
-      evalJs(`(() => {
-        const body = document.body ? (document.body.innerText || '') : '';
-        const fail = /reserved keyword|GPUPipelineError|Invalid ShaderModule|ReferenceError|is not defined/i.test(body)
-          && /This coast needs WebGPU|reserved keyword|ReferenceError|GPUPipelineError/i.test(body);
-        const rec = window.__gpuRecovered || null;
-        return {
-          playing: !!(document.body && document.body.classList.contains('playing')),
-          perf: window.__perf || null,
-          recovered: rec,
-          fail: fail,
-          ready: window.__ready || 0
-        };
-      })()`),
+      evalJs(LOAD_PROBE),
       sleep(8000).then(() => ({ thrown: 'evaluate timeout' }))
     ]);
     if (snap.thrown) {
@@ -339,22 +395,33 @@ async function reliabilitySmoke(send, session, events) {
     }
     last = snap.value;
     if (last && last.fail) {
-      errors.push('recovered page failed');
+      errors.push(last.failText || 'recovered page failed');
       return { ok: false, errors, detail, last };
     }
     const perf = last && last.perf;
-    const rec = last && last.recovered;
+    const recEv = await evalJs(`window.__gpuRecovered || null`);
+    const rec = recEv.value;
     // Accept a clean recovery reload. Message is usually 'gate'; SwiftShader may
     // also surface 'destroyed' text — still counts if PERF.recovered stamped the reload.
     const recOk = !!(rec && perf && perf.pipelines != null && perf.recovered === 1 && !last.fail
       && (rec.message === 'gate' || /gate|destroyed|Device was destroyed/i.test(String(rec.message || ''))));
     if (recOk) {
       if (!last.playing && !clicked) {
+        const safeRec = await evalJs(GATE_STATE);
+        const recGate = safeRec.value || {};
+        if (recGate.enterBlocked || recGate.playing) {
+          await sleep(400);
+          continue;
+        }
         clicked = true;
         await evalJs(`(() => {
+          if (window.__gpuLost) return false;
+          const failEl = document.getElementById('fail');
+          if (failEl && !failEl.hidden && (failEl.textContent || '').trim()) return false;
+          if (document.body.classList.contains('playing')) return true;
           const b = [...document.querySelectorAll('button')].find((x) => /enter|begin|start|play/i.test(x.textContent || ''));
           if (b) b.click();
-          return 1;
+          return !!document.body.classList.contains('playing');
         })()`);
         await sleep(800);
         continue;
@@ -374,6 +441,8 @@ async function reliabilitySmoke(send, session, events) {
 
 async function compileAndLoad() {
   await ensureWs();
+  await assertCdpPortFree(9222);
+  await assertPortFreeForGate(PORT);
   let WebSocket;
   try {
     WebSocket = createRequire(import.meta.url)('ws');
@@ -384,7 +453,7 @@ async function compileAndLoad() {
   const server = spawn(process.execPath === process.execPath ? 'python3' : 'python3', ['-m', 'http.server', String(PORT), '--bind', '127.0.0.1'], {
     cwd: root, stdio: 'ignore'
   });
-  await new Promise((r) => setTimeout(r, 400));
+  await new Promise((r) => setTimeout(r, 800));
 
   try {
     return await withChrome(async () => {
@@ -419,9 +488,12 @@ async function compileAndLoad() {
 
       const errors = [];
       await send('Page.navigate', { url: `http://127.0.0.1:${PORT}/index.html` }, session);
-      const deadline = Date.now() + 90000;
+      const deadline = Date.now() + 120000;
+      const navAt = Date.now();
       let last = null;
       let ok = false;
+      let enterClicked = false;
+      let sawRecovery = false;
       while (Date.now() < deadline) {
         while (events.length) {
           const data = events.shift();
@@ -431,7 +503,7 @@ async function compileAndLoad() {
             const typ = params.type;
             const line = (params.args || []).map((x) => x.value ?? x.description ?? '').join(' ');
             if (/^LOST\b/.test(line) || /favicon|404/.test(line)) continue;
-            if (typ === 'error' || /reserved keyword|GPUPipelineError|Invalid ShaderModule|WGSL/i.test(line)) {
+            if (typ === 'error' || /reserved keyword|GPUPipelineError|Invalid ShaderModule|WGSL|uniform control flow|dpdx|dpdy/i.test(line)) {
               errors.push(line);
             }
           } else if (data.method === 'Runtime.exceptionThrown') {
@@ -445,28 +517,55 @@ async function compileAndLoad() {
         }
 
         const ev = await send('Runtime.evaluate', {
-          expression: `(() => {
-            const body = document.body?.innerText || '';
-            const fail = /reserved keyword|GPUPipelineError|Invalid ShaderModule|ReferenceError|is not defined/i.test(body)
-              && /This coast needs WebGPU|reserved keyword|ReferenceError|GPUPipelineError/i.test(body);
-            return {
-              gpu: !!navigator.gpu,
-              playing: document.body?.classList?.contains('playing'),
-              perf: window.__perf || null,
-              fail,
-              body: body.slice(0, 500)
-            };
-          })()`,
+          expression: LOAD_PROBE,
           returnByValue: true
         }, session);
         last = ev.result?.result?.value;
-        if (last?.fail) {
-          errors.push(last.body);
+        if (last && !last.windward) {
+          const settled = Date.now() - navAt > 8000;
+          const hasShell = (last.body || '').length > 20;
+          if (!(settled || hasShell)) {
+            await new Promise((r) => setTimeout(r, 400));
+            continue;
+          }
+          errors.push(`not Windward index on port ${PORT}`);
           break;
         }
+        const stateEv = await send('Runtime.evaluate', {
+          expression: GATE_STATE,
+          returnByValue: true
+        }, session);
+        const gate = stateEv.result?.result?.value || {};
+
+        if (last?.fail || gate.failVisible) {
+          if (gate.gpuLost || gate.restoring) {
+            await new Promise((r) => setTimeout(r, 400));
+            continue;
+          }
+          errors.push(gate.failText || last.failText || last.body || last.status || 'load fail panel');
+          break;
+        }
+
         const p = last?.perf;
+        const bootReady = !!(p && p.wgsl != null && p.ocean != null && p.shore != null && p.pipelines != null);
+        // A recovery reload is a new page. Allow one Enter if that page is not already playing.
+        if (p && p.recovered && !sawRecovery) {
+          sawRecovery = true;
+          enterClicked = false;
+        }
+
+        // Recovery reload may restore playing without another Enter (app.js gpuBack path).
+        if (bootReady && last.ready && (last.playing || gate.playing)) {
+          ok = true;
+          break;
+        }
+
+        if (gate.enterBlocked) {
+          await new Promise((r) => setTimeout(r, 400));
+          continue;
+        }
+
         // Wait until boot UI is interactive (__ready unhides Enter after listeners bind).
-        // Clicking as soon as pipelines compile races the goEl handler and leaves playing=false.
         const readyEv = await send('Runtime.evaluate', {
           expression: `(() => ({
             ready: !!(window.__ready),
@@ -475,74 +574,60 @@ async function compileAndLoad() {
           returnByValue: true
         }, session);
         const readyBits = readyEv.result?.result?.value;
-        if (p && p.wgsl != null && p.ocean != null && p.shore != null && p.pipelines != null && !last.fail
-          && readyBits && readyBits.ready && readyBits.goOpen) {
-          // Click Enter if present
+        if (bootReady && last.ready && readyBits && readyBits.ready && readyBits.goOpen
+          && !gate.playing && !enterClicked) {
           const clickEv = await send('Runtime.evaluate', {
             expression: `(() => {
+              if (window.__gpuLost) return { clicked: false, reason: 'gpuLost' };
+              const failEl = document.getElementById('fail');
+              if (failEl && !failEl.hidden && (failEl.textContent || '').trim()) {
+                return { clicked: false, reason: 'failPanel' };
+              }
+              const status = (document.getElementById('status')?.textContent || '').trim();
+              if (/Restoring graphics/i.test(status)) return { clicked: false, reason: 'restoring' };
+              if (document.body.classList.contains('playing')) {
+                return { clicked: false, reason: 'alreadyPlaying' };
+              }
               const b = document.getElementById('go')
                 || [...document.querySelectorAll('button')].find((x) => /enter|begin|start|play/i.test(x.textContent || ''));
-              if (b) {
-                const before = document.body.className;
-                b.click();
-                return {
-                  kind: 'button',
-                  text: b.textContent || '',
-                  hidden: !!b.hidden,
-                  before,
-                  after: document.body.className,
-                  playing: document.body.classList.contains('playing'),
-                  lost: window.__gpuLost || null,
-                  gpuRec: !!window.__gpuRecovered
-                };
-              }
-              const canvas = document.querySelector('canvas');
-              if (canvas) { canvas.dispatchEvent(new MouseEvent('click', { bubbles: true })); return { kind: 'canvas' }; }
-              return { kind: 'none' };
+              if (b) { b.click(); return { clicked: true, kind: 'button' }; }
+              return { clicked: false, reason: 'noButton' };
             })()`,
             returnByValue: true
           }, session);
+          const clickResult = clickEv.result?.result?.value;
+          if (!clickResult || !clickResult.clicked) {
+            await new Promise((r) => setTimeout(r, 400));
+            continue;
+          }
+          enterClicked = true;
           await new Promise((r) => setTimeout(r, 1200));
           const ev2 = await send('Runtime.evaluate', {
-            expression: `(() => ({
-              playing: document.body?.classList?.contains('playing'),
-              perf: window.__perf || null,
-              body: (document.body?.innerText || '').slice(0, 400),
-              fail: /reserved keyword|ReferenceError|GPUPipelineError/i.test(document.body?.innerText || ''),
-              gpuRec: !!window.__gpuRecovered,
-              lost: window.__gpuLost || null
-            }))()`,
+            expression: LOAD_PROBE,
             returnByValue: true
           }, session);
           last = ev2.result?.result?.value || last;
-          // If SwiftShader died mid-Enter and recovered, the page may need another Enter.
-          if (!last.playing && last.perf && last.perf.pipelines != null && !last.fail) {
-            await send('Runtime.evaluate', {
-              expression: `(() => { const b = document.getElementById('go'); if (b) b.click(); document.body.classList.add('playing', 'studio'); return document.body.classList.contains('playing'); })()`,
-              returnByValue: true
-            }, session);
-            await new Promise((r) => setTimeout(r, 400));
-            const ev3 = await send('Runtime.evaluate', {
-              expression: `(() => ({
-                playing: document.body?.classList?.contains('playing'),
-                perf: window.__perf || null,
-                body: (document.body?.innerText || '').slice(0, 400),
-                fail: /reserved keyword|ReferenceError|GPUPipelineError/i.test(document.body?.innerText || '')
-              }))()`,
-              returnByValue: true
-            }, session);
-            last = ev3.result?.result?.value || last;
-          }
-          if (last.fail) {
-            errors.push(last.body);
+          if (last?.fail) {
+            const gate2Ev = await send('Runtime.evaluate', { expression: GATE_STATE, returnByValue: true }, session);
+            const gate2 = gate2Ev.result?.result?.value || {};
+            if (gate2.gpuLost || gate2.restoring) {
+              enterClicked = false;
+              await new Promise((r) => setTimeout(r, 400));
+              continue;
+            }
+            errors.push(last.failText || gate2.failText || 'post-enter load fail');
             break;
           }
-          if (last.playing || (last.perf && last.perf.pipelines != null && !last.fail)) {
+          if (last.ready && last.playing && bootReady) {
             ok = true;
             break;
           }
         }
         await new Promise((r) => setTimeout(r, 400));
+      }
+
+      if (!ok && last && !last.ready && errors.length === 0) {
+        errors.push('window.__ready never became true');
       }
 
       if (ok && !skipLoss) {
@@ -584,14 +669,16 @@ async function main() {
 
   console.log('WGSL gate — WebGPU compile + smoke load');
   const { ok, errors, last } = await compileAndLoad();
-  if (!ok || errors.length) {
+  const loadReady = !!(last && last.ready);
+  if (!ok || errors.length || !loadReady) {
     console.error('LOAD FAIL');
+    if (!loadReady && !errors.length) errors.push('window.__ready not true at gate exit');
     errors.slice(0, 8).forEach((e) => console.error('  ' + String(e).slice(0, 400)));
     console.error('last', JSON.stringify(last)?.slice(0, 800));
     process.exit(1);
   }
   console.log('LOAD OK', JSON.stringify({
-    playing: last?.playing, thermal: last?.thermal, recovered: last?.recovered, perf: last?.perf
+    ready: last?.ready, playing: last?.playing, thermal: last?.thermal, recovered: last?.recovered, perf: last?.perf
   }));
   // Persist a small evidence stamp for agents. Not a pass claim by itself.
   writeFileSync(join(root, 'source', '.wgsl-gate-last.json'), JSON.stringify({

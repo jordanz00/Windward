@@ -35,8 +35,9 @@ test('dyn pace does not destroy SSFR mid-stream; pixel resize is deferred', () =
   assert.match(app, /function refreshWaterBinds/);
   assert.match(app, /function applyShoreEfficiency/);
   assert.match(app, /queueDynResize/);
-  assert.match(app, /frames >= 90/);
-  assert.match(app, /scale-defer/);
+  assert.match(app, /keep-resolution/);
+  assert.match(app, /keep-fidelity/);
+  assert.match(app, /Resolution stays at the preset/);
   assert.match(shore, /Do NOT reallocate SSFR here/);
   // setEfficiency must keep polish off and must not reallocate SSFR.
   const eff = shore.slice(shore.indexOf('function setEfficiency'), shore.indexOf('function syncCamera'));

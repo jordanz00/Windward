@@ -67,8 +67,9 @@ test('preserve: one ocean mesh, FLIP, SSFR sharp, tight bloom, splash spheres of
   assert.match(shaders, /Spatial bloom is on by default as a tight 4-tap glow/);
   assert.match(shaders, /const edgeGain = 0\.0;/);
   assert.match(shaders, /textureLoad\(airTex, p, 0\)/);
+  assert.match(shaders, /fn fsPresent/);
   assert.match(app, /Shore splash spheres stay off/);
   assert.equal(app.includes("entryPoint: 'vsShore'"), false);
   assert.equal(app.includes("entryPoint: 'vsBreaker'"), false);
-  assert.match(app, /High stays at full preset pixels/);
+  assert.match(app, /High boots at full preset pixels/);
 });

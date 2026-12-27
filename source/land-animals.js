@@ -429,6 +429,7 @@ fn landSkin(uv: vec2<f32>, col: vec3<f32>, nrm: vec3<f32>, sp: f32, seed: f32, d
   let alb = landSkin(in.uv, in.col, normalize(in.nrm), in.who.x, in.who.y, dist);
   let gloss = select(0.08, 0.22, in.who.x < 2.5);
   var n = normalize(in.nrm + vec3<f32>(0.0, 0.12, 0.0));
+  landSpecRoughAA(n);
   let lit = shade(in.world, n, alb, 0.0, gloss);
   let V = normalize(F.camPos - in.world);
   let rim = pow(sat(1.0 - abs(dot(n, V))), 3.0);

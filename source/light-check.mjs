@@ -174,7 +174,17 @@ assert(Math.abs(tZenith - (1 - r0)) < 1e-12, `zenith transmission is ${(tZenith 
 // Tip also has NON-PRODUCTION tonemap-only / raw-linear uwDebug exits — inventory locked below.
 assert(shaderSrc.includes('fn present(linear: vec3<f32>, frag: vec2<f32>) -> vec3<f32>'), 'present() is the production display grade');
 assert(shaderSrc.includes('PRODUCTION display grade'), 'present() is labeled as the production display grade');
-assert(shaderSrc.includes('var linear = airOver(lit, in.clip.xy) + bloomAdd(px, sceneCol);'), 'blit adds AA and bloom in linear light');
+assert(shaderSrc.includes('var linear = lit + bloomAdd(px, lit);'), 'blit blooms the lit scene');
+assert(shaderSrc.includes('linear = airOver(linear, in.clip.xy);'), 'blit then adds the marched air');
+assert(!shaderSrc.includes('linear = applyFog(linear'), 'blit does not call applyFog');
+assert(shaderSrc.includes('var lit = taaResolve(px, sceneCol, dep);'), 'TAA resolves the raw lit scene that history stores');
+assert(shaderSrc.includes('lit = smaaApply(px, lit);'), 'SMAA runs on the lit scene before air');
+assert(shaderSrc.includes('lit = fxaaApply(px, lit);'), 'FXAA runs on the lit scene before air');
+assert(shaderSrc.includes('!postBit(1u) && !postBit(8u)'), 'SMAA and FXAA stay off while TAA or denoise history is on');
+assert(!shaderSrc.includes('graded = fxaaApply(px, graded);'), 'FXAA does not remix the raw scene into the graded pixel');
+assert(!shaderSrc.includes('silhouetteAA(px, lit)'), 'silhouette neighbor mix is not called');
+assert(shaderSrc.includes('fn histSample('), 'TAA samples history between texels');
+assert(shaderSrc.includes('mix(0.84, 0.18, sat(motion * 0.20))'), 'TAA drops history as the camera moves');
 assert(shaderSrc.includes('fn gtao('), 'GTAO runs on scene depth in blit');
 assert(shaderSrc.includes('fn giGather('), 'SSGI gathers bounce with GTAO');
 assert(shaderSrc.includes('fn ssShadow('), 'screen-space contact shadows along the sun');
@@ -188,7 +198,10 @@ assert(shaderSrc.includes('for (var s = 0; s < 2; s++)'), 'giGather uses two spu
 assert(appSrc.includes('function jitterProjection('), 'Karis Halton jitter helper remains (display jitter is currently a no-op)');
 assert(appSrc.includes('Display projection stays unjittered when TAA is turned off'), 'Halton display jitter stops when TAA is turned off');
 assert(!appSrc.includes('Math.sin(time * 1.55)'), 'idle present breathing sway is removed');
-assert(shaderSrc.includes('var graded = present(linear, in.clip.xy);'), 'blit still finishes in present()');
+assert(shaderSrc.includes('return vec4<f32>(linear, 1.0);'), 'blit leaves the frame linear for water and insects');
+assert(shaderSrc.includes('fn fsPresent('), 'present() runs once after the linear composite');
+assert(shaderSrc.includes('if (F.uwDebug > 0.5) { return vec4<f32>(linear, 1.0); }'), 'debug views skip the present grade');
+assert(shaderSrc.includes('return vec4<f32>(present(linear, in.clip.xy), 1.0);'), 'the present pass is the display grade');
 assert(shaderSrc.includes('vec3<f32>(0.007)'), 'leaf F0 stays 0.007');
 assert(shaderSrc.includes('No 25 m floor()'), 'the 25 m fog-tile ban stays written next to the integral');
 

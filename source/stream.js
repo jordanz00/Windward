@@ -663,7 +663,9 @@ WorldStream.prototype.patches = function () {
   }
   // Aerial and fly cameras see the whole island. Cell rings and the view test
   // are for walking the coast; from above, one full mesh cannot drop the land.
-  if (this.eyeY > 48) {
+  // A low camera past the coast is the same case: the island is far, and a
+  // missed cell would leave open water where the land should stay drawn.
+  if (this.eyeY > 48 || Math.hypot(this.camX, this.camZ) > 520) {
     this.stats.fallback = 1;
     this.stats.draw = 0;
     this.stats.drawCoarse = 0;

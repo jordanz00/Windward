@@ -71,7 +71,7 @@ test('ocean floor life, one ocean mesh, sharpness, and shoreline FLIP stay intac
   assert.match(shore, /particles: 262144/);
   assert.match(shore, /skipPolishBlur = true/);
   assert.match(shore, /blurRad: 1/);
-  assert.match(app, /High stays at full preset pixels/);
+  assert.match(app, /High boots at full preset pixels/);
   assert.match(app, /dpr: 2, maxPx: 8294400/);
   assert.match(shaders, /const edgeGain = 0\.0;/);
   assert.match(shaders, /Spatial bloom is on by default as a tight 4-tap glow/);

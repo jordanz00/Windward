@@ -23,6 +23,7 @@ const read = (rel) => readFileSync(join(root, rel), 'utf8');
 const skySrc = read('source/sky.js');
 const envSrc = read('source/env.js');
 const shaderSrc = read('source/shaders.js');
+const appSrc = read('source/app.js');
 
 let failed = 0;
 function fail(msg) {
@@ -154,6 +155,15 @@ for (const row of rays) {
   assert(kd < 1e-3, `framed afternoon ground colour stays [${want.join(', ')}] (d ${kd.toExponential(1)})`);
   assert(Math.abs(grab('env.sun[1]') - sunY) < 1e-6, 'ENV_H0 still places the framed sun');
   ok(`framed sun cosine ${sunY.toFixed(4)}`);
+  // Blue hour and night: the sun is down, and the shadow key stays up. The sky bake
+  // has to follow the sun, or those hours stay lit as if the light were still high.
+  grab('env.hour = 18.55; env.haze = 0; envLight(0);');
+  assert(grab('env.sun[1]') < -0.1, `blue hour sun is below the horizon (${grab('env.sun[1]').toFixed(3)})`);
+  assert(grab('env.key[1]') >= 0.2 - 1e-6, `blue hour shadow key stays lifted (${grab('env.key[1]').toFixed(3)})`);
+  grab('env.hour = 22.5; env.haze = 0; envLight(0);');
+  assert(grab('env.sun[1]') < -0.5, `night sun is well below the horizon (${grab('env.sun[1]').toFixed(3)})`);
+  assert(grab('env.key[1]') >= 0.2 - 1e-6, `night shadow key stays lifted (${grab('env.key[1]').toFixed(3)})`);
+  grab('env.hour = ENV_H0; env.haze = 0; envLight(0);');
 }
 
 // Cloud self-shadow column. Analytic sine slab, no noise texture.
@@ -167,6 +177,8 @@ assert(skySrc.slice(skySrc.indexOf('function skyWGSL')).includes('fn transUV(h: 
 assert(skySrc.includes('sunTLut(p.y, sy)'), 'panorama clouds use the transmittance LUT');
 assert(shaderSrc.includes('sunTLut(pm.y, F.sunTrue.y)'), 'volume clouds use the transmittance LUT');
 assert(skySrc.includes('0.08, 3.2'), 'light march length is clamped');
+assert(appSrc.includes('sky.encode(enc, pipes, bgUB, uf[192], uf[193], uf[194], camY)'), 'sky LUTs bake from the true sun');
+assert(!appSrc.includes('sky.encode(enc, pipes, bgUB, uf[52], uf[53], uf[54], camY)'), 'sky LUTs do not bake from the lifted shadow key');
 
 function slab(y, y0, y1) {
   if (y <= y0 || y >= y1) return 0;

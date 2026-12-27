@@ -39,7 +39,7 @@ assert(shaderSrc.includes('fn materialF0(m: Material)'), 'materialF0 wraps diele
 assert(shaderSrc.includes('fn materialAlbedo(m: Material)'), 'materialAlbedo wraps lookAlbedo');
 assert(shaderSrc.includes('fn evalBRDF('), 'evalBRDF exists');
 assert(shaderSrc.includes('fn shadeMaterial('), 'shadeMaterial entry exists');
-assert(shaderSrc.includes('var col = evalBRDF(n, V, Lw, m, light, sunR, sh, skyVis, nl);'), 'shade() routes through evalBRDF');
+assert(shaderSrc.includes('var col = evalBRDF(n, V, Lw, m, light, sunR, sh, skyVis, nl, slab);'), 'shade() routes through evalBRDF');
 assert(shaderSrc.includes('Kulla–Conty-style GGX leftover energy'), 'evalBRDF applies GGX energy compensation');
 assert(shaderSrc.includes('fn eonDiffuseCos('), 'solids use EON rough diffuse');
 assert(shaderSrc.includes('roughness-aware env (split-sum without a probe)'), 'evalBRDF uses roughness-aware environment specular');

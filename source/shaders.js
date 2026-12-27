@@ -4,6 +4,7 @@ function shaderCode(res, span, wgrid, samples, opts) {
   // and softened every silhouette. Keep the one-sample path sharp.
   const edgeGain = 0.0;
   const deferred = !!(opts && opts.deferred);
+  const aces = !!(opts && opts.aces);
   return `// Photorealism P0-A lighting contract (docs/photorealism-rendering-audit.md §10).
 // Photorealism Phase 1 — unified dielectric Material + presets (docs/photorealism-material-library.md).
 // Frame lighting units — linear HDR scene energy unless noted. Written by envWrite + fillCam.
@@ -147,6 +148,13 @@ const TEXEL: f32 = ${texel.toFixed(5)};
 const PI: f32 = 3.14159265;
 const G: f32 = 9.81;
 const DEFERRED: bool = ${deferred ? 'true' : 'false'};
+// AgX stays the display curve. ?aces=1 compiles the Hill fit in beside it.
+const ACES_ON: bool = ${aces ? 'true' : 'false'};
+// Sky and the cleared buffer write depth 1. near 0.08 / far 36000 puts the
+// aerial place (~420 m) at depth ~0.99981. A 0.9995 cut is only ~159 m, so
+// deferred lighting returned the sky copy and the island vanished.
+// Geometry stays geometry out through the fly ceiling.
+const SKY_DEPTH: f32 = 0.999999;
 // F.postFlags bits: 1 TAA, 2 FXAA, 4 bloom, 8 temporal denoise, 16 FSR, 32 SMAA, 64 Hi-Z SSR. Default on; ?taa=0 and the matching flags clear a bit.
 fn postBit(bit: u32) -> bool {
   return (u32(F.postFlags + 0.5) & bit) != 0u;
@@ -197,6 +205,14 @@ fn screenVel(world: vec3<f32>, prevWorld: vec3<f32>) -> vec4<f32> {
 }
 // Vertex sway reads this clock. Fragments leave it unset and keep F.time.
 var<private> windClock: f32 = -1.0;
+// Screen-space normal variance; set by landSpecRoughAA() before discard / early return.
+var<private> specRoughAdd: f32 = 0.0;
+fn landSpecRoughAA(nrm: vec3<f32>) {
+  let n = normalize(nrm);
+  let nDx = dpdx(n);
+  let nDy = dpdy(n);
+  specRoughAdd = min(0.5 * (dot(nDx, nDx) + dot(nDy, nDy)), 0.18);
+}
 fn windTime() -> f32 {
   return select(F.time, windClock, windClock >= 0.0);
 }
@@ -431,14 +447,35 @@ fn agxTonemap(color: vec3<f32>) -> vec3<f32> {
   mapped = rec709 * pow(max(outset * mapped, vec3<f32>(0.0)), vec3<f32>(2.2));
   return clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0));
 }
+// Hill fit of ACES (BakingLab). Columns are the published row matrices.
+// Used only when ACES_ON. AgX remains the default curve.
+fn acesHill(color: vec3<f32>) -> vec3<f32> {
+  let acesIn = mat3x3<f32>(
+    vec3<f32>(0.59719, 0.07600, 0.02840),
+    vec3<f32>(0.35458, 0.90834, 0.13383),
+    vec3<f32>(0.04823, 0.01566, 0.83777)
+  );
+  let acesOut = mat3x3<f32>(
+    vec3<f32>(1.60475, -0.10208, -0.00327),
+    vec3<f32>(-0.53108, 1.10813, -0.07276),
+    vec3<f32>(-0.07367, -0.00605, 1.07602)
+  );
+  let v = acesIn * max(color, vec3<f32>(0.0));
+  let num = v * (v + vec3<f32>(0.0245786)) - vec3<f32>(0.000090537);
+  let den = v * (vec3<f32>(0.983729) * v + vec3<f32>(0.4329510)) + vec3<f32>(0.238081);
+  return clamp(acesOut * (num / den), vec3<f32>(0.0), vec3<f32>(1.0));
+}
 // AgX shoulder + cine split. Exposure = F.exposure. Not a Look PASS.
 fn tonemap(c: vec3<f32>) -> vec3<f32> {
   let x = max(c, vec3<f32>(0.0)) * F.exposure;
   var soft = agxTonemap(x);
+  if (ACES_ON) { soft = acesHill(x); }
   if (F.day.w > 0.0) {
     let m = max(max(x.r, x.g), max(x.b, 1e-5));
     // Preserve golden-hour chroma through the shoulder (BB-G01 intent).
-    soft = mix(soft, x * (agxTonemap(vec3<f32>(m)).x / m), 0.42 * F.day.w);
+    var shoulder = agxTonemap(vec3<f32>(m)).x;
+    if (ACES_ON) { shoulder = acesHill(vec3<f32>(m)).x; }
+    soft = mix(soft, x * (shoulder / m), 0.42 * F.day.w);
   }
   let luma = dot(soft, vec3<f32>(0.2126, 0.7152, 0.0722));
   // Split toning: warm crushed shadows / cooler highlights (cinematographer print).
@@ -451,7 +488,7 @@ fn tonemap(c: vec3<f32>) -> vec3<f32> {
   return pow(clamp(photo, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(0.4545));
 }
 // PRODUCTION display grade. Linear HDR in → display-referred out (vignette / mid sat / UW).
-// Production swapchain exits must call present(). Debug uwDebug bands may use tonemap-only
+// Production swapchain exits must call present() once, in fsPresent. Debug uwDebug bands may use tonemap-only
 // or raw linear — those call sites are labeled NON-PRODUCTION so the grade cannot silently drift.
 fn present(linear: vec3<f32>, frag: vec2<f32>) -> vec3<f32> {
   // Photorealism P0-C: UW HDR lift stays modest (0.11) so caustic peak * present()
@@ -719,7 +756,7 @@ fn shadeFarBed(wp: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
 }
 
 // Image pipeline after the production grade. Silhouette AA and bloom stay in linear
-// light; production blit finishes in present() once. Shadows keep their resolution.
+// light; production present() runs once after water and insects. Shadows keep their resolution.
 // Debug uwDebug exits may bypass present() — labeled NON-PRODUCTION at those returns.
 fn disc8(i: i32, rot: f32) -> vec2<f32> {
   let a = f32(i) * 2.39996323 + rot;
@@ -736,13 +773,14 @@ fn pcf8(tex: texture_depth_2d, uv: vec2<f32>, z: f32, texels: f32, rot: f32) -> 
   return s / 8.0;
 }
 // Mean gap, in shadow-map NDC, of texels closer to the light than the receiver.
+// Eight rotated taps. The penumbra formula that reads this gap is unchanged.
 fn blockerDz(tex: texture_depth_2d, uv: vec2<f32>, z: f32) -> f32 {
   let dimF = vec2<f32>(textureDimensions(tex));
+  let rot = fract(dot(uv, vec2<f32>(12.9898, 78.233))) * 6.2831853;
   var sum = 0.0;
   var n = 0.0;
-  for (var i = 0; i < 4; i++) {
-    let a = f32(i) * 1.5707963 + 0.785398;
-    let off = vec2<f32>(cos(a), sin(a)) * 4.0;
+  for (var i = 0; i < 8; i++) {
+    let off = disc8(i, rot) * 4.0;
     let coord = vec2<i32>(clamp(uv * dimF + off, vec2<f32>(0.0), dimF - 1.0));
     let d = textureLoad(tex, coord, 0);
     if (d < z - 0.00015) {
@@ -814,6 +852,27 @@ fn sunShadowN(p: vec3<f32>, nrm: vec3<f32>) -> f32 {
 
 fn sunShadow(p: vec3<f32>) -> f32 {
   return sunShadowN(p, vec3<f32>(0.0, 1.0, 0.0));
+}
+// Near-shadow thickness for a leaf. Smaller stored depth is closer to the light.
+// A leaf that is the first surface keeps its transmission. A thicker stack loses it.
+// Outside the near map the scale stays 1 so distant crowns keep the crown cap.
+fn leafSlabK(p: vec3<f32>, nrm: vec3<f32>) -> f32 {
+  let floorK = sat(1.0 - max(p.y - sampleField(p.xz).x, 0.0) * 2.2);
+  let ns = select(-nrm, nrm, dot(nrm, F.sunDir) >= 0.0);
+  let ndl = sat(dot(ns, F.sunDir));
+  let sinA = sqrt(max(1.0 - ndl * ndl, 0.0));
+  let nOff = mix(0.014, 0.004, floorK) + mix(0.030, 0.008, floorK) * sinA;
+  let recvNear = ns * nOff + F.sunDir * mix(0.008, 0.0018, floorK);
+  let cn = F.nearVP * vec4<f32>(p + recvNear, 1.0);
+  let un = clamp(vec2<f32>(cn.x * 0.5 + 0.5, 0.5 - cn.y * 0.5), vec2<f32>(0.001), vec2<f32>(0.999));
+  let zn = clamp(cn.z - mix(0.00028, 0.00006, floorK), 0.0, 1.0);
+  let dimN = vec2<f32>(textureDimensions(shadowNear));
+  let coord = vec2<i32>(clamp(un * dimN, vec2<f32>(0.0), dimN - 1.0));
+  let d = textureLoad(shadowNear, coord, 0);
+  let gapM = max(zn - d, 0.0) * 239.0;
+  let thin = exp(-gapM * 3.2);
+  let wn = 1.0 - smoothstep(0.62, 0.94, max(abs(cn.x), abs(cn.y)));
+  return mix(1.0, thin, wn);
 }
 
 // Portsmouth / Kutz / Hill 2024 EON (JCGT 14.1; OpenPBR rough diffuse).
@@ -957,11 +1016,14 @@ fn evalBRDF(
   sunR: vec3<f32>,
   sh: f32,
   skyVis: f32,
-  nl: f32
+  nl: f32,
+  leafSlab: f32
 ) -> vec3<f32> {
   let leaf = m.leaf;
   let leafK = sat(leaf);
-  let rough = materialRough(m);
+  // Geometric specular AA. specRoughAdd was taken from the shading normal before branches.
+  let rough0 = materialRough(m);
+  let rough = min(sqrt(rough0 * rough0 + specRoughAdd), 1.0);
   let F0 = materialF0(m);
   let alb = materialAlbedo(m);
   let nv = dot(N, V);
@@ -976,7 +1038,7 @@ fn evalBRDF(
   let backLit = max(-nl, 0.0);
   let viewThru = sat(dot(V, L));
   // Transmission / edge-leak capped so dense tropical crowns do not glow a soft halo.
-  let Tamt = leafK * backLit * (0.18 + 0.42 * viewThru);
+  let Tamt = leafK * backLit * (0.18 + 0.42 * viewThru) * leafSlab;
   let frontKeep = mix(1.0, mix(1.0, 0.78, 1.0 - sat((Tr.x + Tr.y + Tr.z) * 0.333)), leafK);
   var col = alb * (1.0 - Fs) * light * frontKeep;
   let specGain = select(mix(2.15, 0.04, leafK), 1.05, leaf < 0.05);
@@ -1141,7 +1203,8 @@ fn shadeWet(world: vec3<f32>, nrm: vec3<f32>, albedo: vec3<f32>, leaf: f32, glos
       }
     }
   }
-  var col = evalBRDF(n, V, Lw, m, light, sunR, sh, skyVis, nl);
+  let slab = select(1.0, leafSlabK(world, n), leaf >= 0.05);
+  var col = evalBRDF(n, V, Lw, m, light, sunR, sh, skyVis, nl, slab);
   if (world.y > -0.08 && world.y < 0.22 && leaf < 0.05) {
     let shoreWet = smoothstep(0.2, 0.0, world.y);
     col += sunR * microSpec(n, V, Lw, 0.18, vec3<f32>(0.02)) * sh * shoreWet * 0.22;
@@ -1354,7 +1417,6 @@ struct GeoV {
   return o;
 }
 @fragment fn fsTerrain(in: GeoV) -> ${deferred ? 'GBuf' : '@location(0) vec4<f32>'} {
-  if (F.clipBelow > 0.5 && in.world.y < -0.25) { discard; }
   let fld0 = sampleField(in.world.xz);
   let outside = select(0.0, 1.0, fld0.x < -25.5);
   var n: vec3<f32>;
@@ -1368,6 +1430,8 @@ struct GeoV {
     ));
   }
   let slope = sat(1.0 - n.y);
+  let distG = length(in.world - F.camPos);
+  let foot = distG * F.tanHalf * 2.0 / max(F.res.y, 1.0);
   // On a flat floor these two noises are axis-aligned. Each cell then tilts as one
   // rounded square, and that is what is left once the sand ripples have faded.
   // Above -4 m the sample is the original one. Deeper, it is crossed and tightened.
@@ -1377,12 +1441,21 @@ struct GeoV {
   let detailQ = mix(axisQ, crossedQ, deepK);
   let detailF = mix(1.7, 3.6, deepK);
   let grainF = mix(5.5, 8.0, deepK);
+  // Fine tilts alias once a pixel covers them. Fade those and keep a metre-scale
+  // tilt, so distant sand and turf still turn with the sun instead of going flat.
+  let detailFade = sat(1.45 - foot * detailF * 1.6);
+  let grainFade = sat(1.35 - foot * grainF * 2.2);
   let b = n2(detailQ * detailF) - n2(detailQ * detailF + vec2<f32>(0.4, 0.1));
-  n = normalize(n + vec3<f32>(b, 0.0, n2(detailQ * detailF + vec2<f32>(2.0, 0.0)) - 0.5) * (0.18 + slope * 0.55));
+  n = normalize(n + vec3<f32>(b, 0.0, n2(detailQ * detailF + vec2<f32>(2.0, 0.0)) - 0.5) * (0.18 + slope * 0.55) * detailFade);
   let g0 = n2(detailQ * grainF);
   let gx = n2(detailQ * grainF + vec2<f32>(0.18, 0.0)) - g0;
   let gz = n2(detailQ * grainF + vec2<f32>(0.0, 0.18)) - g0;
-  n = normalize(n + vec3<f32>(gx, 0.0, gz) * (1.0 - slope) * 0.55);
+  n = normalize(n + vec3<f32>(gx, 0.0, gz) * (1.0 - slope) * 0.55 * grainFade);
+  let mesoQ = in.world.xz * 0.38;
+  let meso0 = n2(mesoQ);
+  let mesoX = n2(mesoQ + vec2<f32>(0.14, 0.0)) - meso0;
+  let mesoZ = n2(mesoQ + vec2<f32>(0.0, 0.14)) - meso0;
+  n = normalize(n + vec3<f32>(-mesoX, 0.0, -mesoZ) * 0.28);
   if (slope > 0.32) {
     let rq = in.world.xz * 2.7 + vec2<f32>(in.world.y * 0.9, 0.0);
     let c0 = n2(rq);
@@ -1401,8 +1474,6 @@ struct GeoV {
     let jph2 = dot(in.world.xz, jdir2) * 0.41 + warpB * 0.8;
     n = normalize(n + vec3<f32>(jdir2.x, 0.0, jdir2.y) * cos(jph2 * 6.283185) * slope * 0.18);
   }
-  let distG = length(in.world - F.camPos);
-  let foot = distG * F.tanHalf * 2.0 / max(F.res.y, 1.0);
   let line = dampLine(in.world.xz);
   let sandy = smoothstep(3.4, 2.2, in.world.y) * (1.0 - smoothstep(0.1, 0.3, slope)) * step(-0.05, in.world.y);
   let dry = smoothstep(line - 0.02, line + 0.22, in.world.y) * sandy;
@@ -1491,6 +1562,12 @@ struct GeoV {
     alb = mix(alb, alb * vec3<f32>(0.55, 0.5, 0.42), smoothstep(0.16, 0.02, shell) * reachS * 0.38);
     alb *= 1.0 + sin(dot(in.world.xz, vec2<f32>(1.65, 0.42)) * 2.8 + n2(in.world.xz * 0.33) * 6.0) * 0.05 * sat(1.6 - foot * 3.5);
   }
+  // Metre-scale breakup stays after grain and turf have filtered out, so distant
+  // sand, forest floor, and rock keep a surface instead of a flat wash.
+  let coarseA = n2(in.world.xz * 0.37);
+  let coarseB = n2(in.world.xz * 0.11 + vec2<f32>(4.2, 1.7));
+  let coarse = coarseA * 0.55 + coarseB * 0.45;
+  alb *= 0.93 + 0.14 * coarse;
   let coastT = sampleCoast(in.world.xz);
   // Photorealism P0-B: shoreline silhouette / wet-sand meso (no PBR textures).
   // Soft cliff-toe normals + shore-following wet-sand cusp microrelief. Continuous — no hard water/shore cut.
@@ -1608,6 +1685,8 @@ struct GeoV {
   let matGloss = max(gloss, smoothstep(0.55, 0.88, slope) * 0.04 * (1.0 - sandy));
   var seabedRough = 0.85;
   var usedSeabed = 0.0;
+  var uwSeabedDbg = vec3<f32>(0.0);
+  var uwSeabedDbgOn = 0.0;
   if (in.world.y < 0.12) {
     let sb = uwSeabedShade(in.world, n, slope, foot, alb);
     alb = sb.alb;
@@ -1615,7 +1694,8 @@ struct GeoV {
     seabedRough = sb.rough;
     usedSeabed = 1.0;
     if (F.uwDebug > 3.5 && F.uwDebug < 4.5) {
-      ${deferred ? 'return gbufLit(sb.dbg);' : 'return vec4<f32>(sb.dbg, 1.0);'}
+      uwSeabedDbg = sb.dbg;
+      uwSeabedDbgOn = 1.0;
     }
   }
   if ((washDamp > 0.02 || washFilm > 0.02) && underK() < 0.5) {
@@ -1651,8 +1731,12 @@ struct GeoV {
       terrainMat = matPresetRock(alb, matGloss);
     }
   }
-  ${deferred ? 'return gbufOf(terrainMat.albedo, n, terrainMat.leaf, terrainMat.gloss, terrainMat.wet);' : ''}
-  var col = shadeMaterial(in.world, n, terrainMat);
+  landSpecRoughAA(n);
+  if (uwSeabedDbgOn > 0.5) {
+    ${deferred ? 'return gbufLit(uwSeabedDbg);' : 'return vec4<f32>(uwSeabedDbg, 1.0);'}
+  }
+  if (F.clipBelow > 0.5 && in.world.y < -0.25) { discard; }
+  ${deferred ? 'return gbufOf(terrainMat.albedo, n, terrainMat.leaf, terrainMat.gloss, terrainMat.wet);' : `var col = shadeMaterial(in.world, n, terrainMat);
   let Vt = normalize(F.camPos - in.world);
   if (tideGloss > 0.01 && underK() < 0.5) {
     let nw = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), 0.72));
@@ -1705,7 +1789,7 @@ struct GeoV {
       && (min(min(abs(pu), abs(pu - plu)), min(abs(pv), abs(pv - plv))) < 0.75);
     if (onBox) { col = vec3<f32>(1.0, 0.12, 0.92); }
   }
-  ${deferred ? 'return gbufLit(col);' : 'return vec4<f32>(col, 1.0);'}
+  return vec4<f32>(col, 1.0);`}
 }
 
 struct MeshV {
@@ -2109,8 +2193,10 @@ struct MeshOut {
   @builtin(sample_mask) mask: u32,
 }
 @fragment fn fsMesh(in: MeshV) -> MeshOut {
-  if (F.clipBelow > 0.5 && in.world.y < -0.2) { discard; }
+  var n = normalize(in.nrm);
   var mask = 15u;
+  var lodCull = false;
+  var meshLeafCov = 1.0;
   if (in.fade > 0.5) {
     let coarse = in.fade > 64.5;
     let share = (in.fade - select(0.0, 64.0, coarse)) / 64.0;
@@ -2119,13 +2205,11 @@ struct MeshOut {
     if (${samples} > 1) {
       mask = sampleSet(u32(clamp(share * 4.0 + 0.5, 0.0, 4.0)));
       if (coarse) { mask = 15u ^ mask; }
-      if (mask == 0u) { discard; }
     } else {
       let fine = share >= 0.5;
-      if (coarse == fine) { discard; }
+      lodCull = coarse == fine;
     }
   }
-  var n = normalize(in.nrm);
   var alb = in.col;
   let Vv = normalize(F.camPos - in.world);
   let kind = i32(in.kind + 0.5);
@@ -2213,12 +2297,10 @@ struct MeshOut {
     if (in.world.y < -0.1) {
       leafAlpha *= mix(1.0, 0.88, tipA);
     }
+    meshLeafCov = leafAlpha;
     if (${samples} > 1) {
       let nCov = u32(leafAlpha * 4.0 + 0.5);
       mask = mask & sampleSet(min(nCov, 4u));
-      if (mask == 0u) { discard; }
-    } else if (leafAlpha < 0.55) {
-      discard;
     }
   } else {
     if (dot(n, Vv) < 0.0) { n = -n; }
@@ -2433,12 +2515,19 @@ struct MeshOut {
       meshMat = matPresetRock(alb, meshGloss);
     }
   }
+  landSpecRoughAA(n);
+  if (F.clipBelow > 0.5 && in.world.y < -0.2) { discard; }
+  if (lodCull) { discard; }
+  if (${samples} > 1) {
+    if (mask == 0u) { discard; }
+  } else if (kind == 2 && meshLeafCov < 0.55) {
+    discard;
+  }
   ${deferred ? `{
     var gb = gbufOf(meshMat.albedo, n, meshMat.leaf, meshMat.gloss, meshMat.wet);
     gb.vel = screenVel(in.world, in.prevWorld);
     return MeshOut(gb.albedo, gb.nrm, gb.vel, mask);
-  }` : ''}
-  var col = shadeMaterial(in.world, n, meshMat);
+  }` : `var col = shadeMaterial(in.world, n, meshMat);
   // kind==3: no grazing rim add — it read as a green haze halo around branch tips.
   // TideGlass sea cave tags 40..43 — wet rock chamber + oculus skylight fill.
   {
@@ -2628,7 +2717,7 @@ struct MeshOut {
     let bladeFoot = select(1.0, mix(0.58, 1.0, smoothstep(0.0, 0.48, sat(in.uv.y))), leaf > 0.4);
     col *= mix(1.0, floorK * bladeFoot, select(1.0, 0.9, leaf > 0.4));
   }
-  ${deferred ? 'return MeshOut(vec4<f32>(col, 1.0), vec4<f32>(0.5, 0.5, 0.0, -1.0), screenVel(in.world, in.prevWorld), mask);' : 'return MeshOut(vec4<f32>(col, 1.0), mask);'}
+  return MeshOut(vec4<f32>(col, 1.0), mask);`}
 }
 
 struct GrassV {
@@ -2722,6 +2811,7 @@ struct GrassV {
   return o;
 }
 @fragment fn fsGrass(in: GrassV) -> ${deferred ? 'GBuf' : '@location(0) vec4<f32>'} {
+  landSpecRoughAA(in.nrm);
   if (in.uv.y < 0.0) { discard; }
   let ground = sampleField(in.world.xz).x;
   let mott = n2(in.world.xz * 0.35);
@@ -2764,8 +2854,7 @@ struct GrassV {
   if (leafAlpha < 0.55) { discard; }
   // Phase 1: grass / weed blades share the Material preset path.
   let grassMat = matPresetGrass(col, leafAmt);
-  ${deferred ? '{ var gb = gbufOf(grassMat.albedo, in.nrm, grassMat.leaf, grassMat.gloss, grassMat.wet); gb.vel = screenVel(in.world, in.prevWorld); return gb; }' : ''}
-  ${deferred ? 'return gbufLit(shadeMaterial(in.world, in.nrm, grassMat));' : 'return vec4<f32>(shadeMaterial(in.world, in.nrm, grassMat), 1.0);'}
+  ${deferred ? '{ var gb = gbufOf(grassMat.albedo, in.nrm, grassMat.leaf, grassMat.gloss, grassMat.wet); gb.vel = screenVel(in.world, in.prevWorld); return gb; }' : 'return vec4<f32>(shadeMaterial(in.world, in.nrm, grassMat), 1.0);'}
 }
 
 ${typeof UNDERWATER_WGSL === 'string' ? UNDERWATER_WGSL : ''}
@@ -3725,7 +3814,7 @@ fn clipPx(clip: vec4<f32>) -> vec2<f32> {
 // Jimenez GTAO + screen-space bounce (SSGI). Horizon cosine on both sides of
 // each slice (XeGTAO scalar, no spatial denoise — denoise would soften High).
 fn giGather(px: vec2<i32>, dep: f32) -> vec4<f32> {
-  if (dep >= 0.9995) { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
+  if (dep >= SKY_DEPTH) { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
   let origin = worldAt(vec2<f32>(px) + 0.5, dep);
   let n = depthNormal(px, dep);
   let viewV = normalize(F.camPos - origin);
@@ -3746,7 +3835,7 @@ fn giGather(px: vec2<i32>, dep: f32) -> vec4<f32> {
       let stepPx = dir * f32(k) * 5.5;
       let spP = clamp(vec2<i32>(vec2<f32>(px) + stepPx), vec2<i32>(0), lim);
       let sdP = textureLoad(sceneDepth, spP, 0);
-      if (sdP < 0.9995) {
+      if (sdP < SKY_DEPTH) {
         let swP = worldAt(vec2<f32>(spP) + 0.5, sdP);
         let vP = swP - origin;
         let distP = length(vP);
@@ -3758,7 +3847,7 @@ fn giGather(px: vec2<i32>, dep: f32) -> vec4<f32> {
       }
       let spN = clamp(vec2<i32>(vec2<f32>(px) - stepPx), vec2<i32>(0), lim);
       let sdN = textureLoad(sceneDepth, spN, 0);
-      if (sdN < 0.9995) {
+      if (sdN < SKY_DEPTH) {
         let swN = worldAt(vec2<f32>(spN) + 0.5, sdN);
         let vN = swN - origin;
         let distN = length(vN);
@@ -3786,7 +3875,7 @@ fn gtao(px: vec2<i32>, dep: f32) -> f32 {
 
 // Depth-only bent normal for GTSO. Same two spun slices as giGather, no bounce fetch.
 fn bentFromDepth(px: vec2<i32>, dep: f32) -> vec3<f32> {
-  if (dep >= 0.9995) { return vec3<f32>(0.0, 1.0, 0.0); }
+  if (dep >= SKY_DEPTH) { return vec3<f32>(0.0, 1.0, 0.0); }
   let origin = worldAt(vec2<f32>(px) + 0.5, dep);
   let n = depthNormal(px, dep);
   let viewV = normalize(F.camPos - origin);
@@ -3802,14 +3891,14 @@ fn bentFromDepth(px: vec2<i32>, dep: f32) -> vec3<f32> {
       let stepPx = dir * f32(k) * 5.5;
       let spP = clamp(vec2<i32>(vec2<f32>(px) + stepPx), vec2<i32>(0), lim);
       let sdP = textureLoad(sceneDepth, spP, 0);
-      if (sdP < 0.9995) {
+      if (sdP < SKY_DEPTH) {
         let dirP = normalize(worldAt(vec2<f32>(spP) + 0.5, sdP) - origin);
         hPos = max(hPos, dot(dirP, viewV));
         bent += dirP * sat(1.0 - max(hPos, 0.0));
       }
       let spN = clamp(vec2<i32>(vec2<f32>(px) - stepPx), vec2<i32>(0), lim);
       let sdN = textureLoad(sceneDepth, spN, 0);
-      if (sdN < 0.9995) {
+      if (sdN < SKY_DEPTH) {
         let dirN = normalize(worldAt(vec2<f32>(spN) + 0.5, sdN) - origin);
         hNeg = max(hNeg, dot(dirN, viewV));
         bent += dirN * sat(1.0 - max(hNeg, 0.0));
@@ -3835,7 +3924,7 @@ fn gtsoCone(n: vec3<f32>, bentN: vec3<f32>, V: vec3<f32>, rough: f32, ao: f32) -
 }
 
 fn gtsoAt(px: vec2<i32>, dep: f32, n: vec3<f32>, V: vec3<f32>, rough: f32) -> f32 {
-  if (dep >= 0.9995 || F.dynPace >= 1.0) { return 1.0; }
+  if (dep >= SKY_DEPTH || F.dynPace >= 1.0) { return 1.0; }
   let bentN = bentFromDepth(px, dep);
   let ao = sat(dot(bentN, normalize(n)) * 0.5 + 0.5);
   return gtsoCone(n, bentN, V, rough, ao);
@@ -3844,7 +3933,7 @@ fn gtsoAt(px: vec2<i32>, dep: f32, n: vec3<f32>, V: vec3<f32>, rough: f32) -> f3
 // Screen-space contact shadows along the sun. Pixel DDA (McGuire/Mara) so thin
 // leaflets stay on the projected ray. Same four-step budget as the world march.
 fn ssShadow(px: vec2<i32>, dep: f32) -> f32 {
-  if (dep >= 0.9995 || F.sunDir.y < 0.02) { return 1.0; }
+  if (dep >= SKY_DEPTH || F.sunDir.y < 0.02) { return 1.0; }
   let origin = worldAt(vec2<f32>(px) + 0.5, dep);
   let lim = vec2<i32>(F.res) - vec2<i32>(1);
   let start = origin + F.sunDir * 0.07;
@@ -3862,7 +3951,7 @@ fn ssShadow(px: vec2<i32>, dep: f32) -> f32 {
     if (min(uv.x, uv.y) < 0.002 || max(uv.x, uv.y) > 0.998) { break; }
     let sp = clamp(vec2<i32>(pix), vec2<i32>(0), lim);
     let sd = textureLoad(sceneDepth, sp, 0);
-    if (sd >= 0.9995) { continue; }
+    if (sd >= SKY_DEPTH) { continue; }
     let rayP = mix(start, finish, t);
     let sw = worldAt(vec2<f32>(sp) + 0.5, sd);
     let along = dot(sw - origin, F.sunDir);
@@ -3877,8 +3966,12 @@ fn ssShadow(px: vec2<i32>, dep: f32) -> f32 {
 
 // Karis TAA: reproject with prevVP, neighborhood-clamp history. Sky/stars skip (WPR-02 opaque).
 // Default on. ?taa=0 clears postFlags bit 1 and stops Halton jitter.
+// History is the previous lit scene. Resolve that same signal, before air and bloom,
+// or the previous frame shows through as a second offset island.
 fn taaResolve(px: vec2<i32>, col: vec3<f32>, dep: f32) -> vec3<f32> {
   if (!postBit(1u) && !postBit(8u)) { return col; }
+  // Cleared sky is depth 1. Reconstructing it puts history on the far plane and doubles the skyline.
+  if (dep >= SKY_DEPTH) { return col; }
   let world = worldAt(vec2<f32>(px) + 0.5, dep);
   let prev = F.prevVP * vec4<f32>(world, 1.0);
   if (prev.w <= 1e-4) { return col; }
@@ -3901,7 +3994,7 @@ fn taaResolve(px: vec2<i32>, col: vec3<f32>, dep: f32) -> vec3<f32> {
     }
   }
   if (min(huv.x, huv.y) < 0.002 || max(huv.x, huv.y) > 0.998) { return col; }
-  let hist = textureLoad(histTex, vec2<i32>(huv * F.res), 0).rgb;
+  let hist = histSample(huv);
   let lim = vec2<i32>(F.res) - vec2<i32>(1);
   var mn = col;
   var mx = col;
@@ -3915,9 +4008,23 @@ fn taaResolve(px: vec2<i32>, col: vec3<f32>, dep: f32) -> vec3<f32> {
   }
   let clamped = clamp(hist, mn, mx);
   let motion = length((huv - (vec2<f32>(px) + 0.5) / F.res) * F.res);
-  let keep = mix(0.88, 0.62, sat(motion * 0.08));
+  // A moving camera used to keep 62% of last frame even after the island had slid.
+  let keep = mix(0.84, 0.18, sat(motion * 0.20));
   let mixK = select(keep, 0.72, postBit(8u) && !postBit(1u));
   return mix(col, clamped, mixK);
+}
+
+fn histSample(uv: vec2<f32>) -> vec3<f32> {
+  let dim = vec2<f32>(textureDimensions(histTex));
+  let p = uv * dim - vec2<f32>(0.5);
+  let base = vec2<i32>(floor(p));
+  let f = fract(p);
+  let lim = vec2<i32>(dim) - vec2<i32>(1);
+  let c00 = textureLoad(histTex, clamp(base, vec2<i32>(0), lim), 0).rgb;
+  let c10 = textureLoad(histTex, clamp(base + vec2<i32>(1, 0), vec2<i32>(0), lim), 0).rgb;
+  let c01 = textureLoad(histTex, clamp(base + vec2<i32>(0, 1), vec2<i32>(0), lim), 0).rgb;
+  let c11 = textureLoad(histTex, clamp(base + vec2<i32>(1, 1), vec2<i32>(0), lim), 0).rgb;
+  return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
 }
 
 // Screen-space DDA SSR (McGuire/Mara, Babylon linear SSR without glossy blur).
@@ -3969,11 +4076,11 @@ fn ssrHit(origin: vec3<f32>, R: vec3<f32>, rough: f32) -> vec4<f32> {
       let cell = hizCell(sp, lod);
       let rc = F.viewProj * vec4<f32>(rayP, 1.0);
       let rayD = rc.z / max(rc.w, 1e-5);
-      if (cell.x >= 0.9995) { prevT = t; continue; }
+      if (cell.x >= SKY_DEPTH) { prevT = t; continue; }
       if (rayD + 0.0004 < cell.x) { prevT = t; continue; }
     }
     let sd = textureLoad(sceneDepth, sp, 0);
-    if (sd >= 0.9995) { prevT = t; continue; }
+    if (sd >= SKY_DEPTH) { prevT = t; continue; }
     let sw = worldAt(vec2<f32>(sp) + 0.5, sd);
     let along = dot(sw - origin, Rd);
     if (along < 0.08) { prevT = t; continue; }
@@ -3995,7 +4102,7 @@ fn ssrHit(origin: vec3<f32>, R: vec3<f32>, rough: f32) -> vec4<f32> {
     let pix = mix(pxA, pxB, mid);
     let sp = clamp(vec2<i32>(pix), vec2<i32>(0), lim);
     let sd = textureLoad(sceneDepth, sp, 0);
-    if (sd >= 0.9995) { lo = mid; continue; }
+    if (sd >= SKY_DEPTH) { lo = mid; continue; }
     let rayP = mix(start, finish, mid);
     let sw = worldAt(vec2<f32>(sp) + 0.5, sd);
     let rayZ = length(rayP - F.camPos);
@@ -4018,9 +4125,12 @@ fn reflectStack(world: vec3<f32>, R: vec3<f32>, rough: f32, foamGate: f32) -> ve
       sat(0.5 - dot(R, F.upv) * 0.5)
     );
     ruv = clamp(ruv, vec2<f32>(0.004), vec2<f32>(0.996));
-    let rdim = vec2<i32>(textureDimensions(reflTex));
-    let rp = clamp(vec2<i32>(ruv * vec2<f32>(rdim)), vec2<i32>(0), rdim - vec2<i32>(1));
-    let rs = textureLoad(reflTex, rp, 0);
+    // Rough water and distant water read a coarser mirror mip. Calm near water stays on mip 0.
+    let levels = f32(textureNumLevels(reflTex));
+    let lodMax = max(levels - 1.0, 0.0);
+    let distR = length(world - F.camPos);
+    let lod = clamp(rough * 18.0 + smoothstep(24.0, 180.0, distR) * 1.4, 0.0, lodMax);
+    let rs = textureSampleLevel(reflTex, reflSamp, ruv, lod);
     let reflConf = sat(rs.a) * (1.0 - foamGate * 0.7);
     reflCol = mix(reflCol, rs.rgb / max(rs.a, 1e-3), reflConf * 0.55);
     let ssr = ssrHit(world, R, rough);
@@ -4040,7 +4150,7 @@ fn reflectStack(world: vec3<f32>, R: vec3<f32>, rough: f32, foamGate: f32) -> ve
   let uv = vec2<f32>(in.ndc.x * 0.5 + 0.5, 0.5 - in.ndc.y * 0.5);
   let px = vec2<i32>(clamp(uv * F.res, vec2<f32>(0.0), F.res - 1.0));
   let dep = textureLoad(sceneDepth, px, 0);
-  if (dep < 0.9995) { discard; }
+  if (dep < SKY_DEPTH) { discard; }
   return vec4<f32>(boltMarch(rd), 1.0);
 }
 
@@ -4343,13 +4453,13 @@ const DROP_BREACH: u32 = 90000u;
     let n = n2(in.uv * 1.7 + vec2<f32>(in.seed * 31.0, in.seed * 17.0)) * 0.6 + n2(in.uv * 4.3 + vec2<f32>(in.seed * 7.0, 3.0)) * 0.4;
     a *= smoothstep(1.0, 0.28, r) * smoothstep(0.28, 0.82, n) * 0.72;
     let dep = textureLoad(sceneDepth, vec2<i32>(in.clip.xy), 0);
-    if (dep < 0.99999) { a *= sat((length(worldAt(in.clip.xy, dep) - F.camPos) - in.dist) / 0.8 + 0.3); }
+    if (dep < SKY_DEPTH) { a *= sat((length(worldAt(in.clip.xy, dep) - F.camPos) - in.dist) / 0.8 + 0.3); }
   } else {
     // Rising bubble: bright rim, soft core.
     a *= smoothstep(1.0, 0.55, r) * (0.35 + 0.65 * smoothstep(0.15, 0.55, r));
   }
   if (a < 0.003) { discard; }
-  return vec4<f32>(present(in.col.rgb, in.clip.xy), a);
+  return vec4<f32>(in.col.rgb, a);
 }
 
 fn sunVis(p: vec3<f32>) -> f32 {
@@ -4410,7 +4520,7 @@ fn motes(p: vec3<f32>, fld: vec2<f32>) -> f32 {
   let px = vec2<i32>(clamp(uv * F.res, vec2<f32>(0.0), F.res - 1.0));
   let dep = textureLoad(sceneDepth, px, 0);
   var far = 4000.0;
-  if (dep < 0.99999) { far = length(worldAt(vec2<f32>(px) + 0.5, dep) - F.camPos); }
+  if (dep < SKY_DEPTH) { far = length(worldAt(vec2<f32>(px) + 0.5, dep) - F.camPos); }
   let jit = fract(52.9829189 * fract(dot(in.clip.xy, vec2<f32>(0.06711056, 0.00583715))));
   let mu = dot(rd, F.sunDir);
   var L = vec3<f32>(0.0);
@@ -4554,7 +4664,7 @@ fn volMarch(rd: vec3<f32>, tA: f32, tB: f32, nNear: i32, nFar: i32, nLight: i32,
   let px = vec2<i32>(clamp(uv * F.res, vec2<f32>(0.0), F.res - 1.0));
   let dep = textureLoad(sceneDepth, px, 0);
   var farM = 24000.0;
-  if (dep < 0.99999) { farM = length(worldAt(vec2<f32>(px) + 0.5, dep) - F.camPos); }
+  if (dep < SKY_DEPTH) { farM = length(worldAt(vec2<f32>(px) + 0.5, dep) - F.camPos); }
   let cq = clamp(F.cloudOct, 1.0, 3.0);
   let nNear = i32(10.0 + 7.0 * cq);
   let nFar = i32(5.0 + 3.0 * cq);
@@ -4596,18 +4706,35 @@ fn volMarch(rd: vec3<f32>, tA: f32, tB: f32, nNear: i32, nFar: i32, nLight: i32,
 }
 
 fn airOver(col: vec3<f32>, frag: vec2<f32>) -> vec3<f32> {
-  // Nearest half-res air. Bilinear upsample plus the old 4-tap mix smeared
-  // sky onto tree silhouettes and softened the whole frame.
+  // Half-res air, bilinear, but a tap whose transmittance disagrees with the
+  // centre is dropped. A plain bilinear mix painted sky air onto tree edges.
   let uv = frag / F.res;
   let dim = vec2<i32>(textureDimensions(airTex));
-  let p = clamp(vec2<i32>(uv * vec2<f32>(dim)), vec2<i32>(0), dim - vec2<i32>(1));
-  let air = textureLoad(airTex, p, 0);
+  let src = uv * vec2<f32>(dim) - vec2<f32>(0.5);
+  let base = vec2<i32>(floor(src));
+  let f = fract(src);
+  let lim = dim - vec2<i32>(1);
+  let p = clamp(vec2<i32>(uv * vec2<f32>(dim)), vec2<i32>(0), lim);
+  let centre = textureLoad(airTex, p, 0);
+  var acc = vec4<f32>(0.0);
+  var wsum = 0.0;
+  for (var oy = 0; oy <= 1; oy++) {
+    for (var ox = 0; ox <= 1; ox++) {
+      let tap = textureLoad(airTex, clamp(base + vec2<i32>(ox, oy), vec2<i32>(0), lim), 0);
+      let bw = mix(1.0 - f.x, f.x, f32(ox)) * mix(1.0 - f.y, f.y, f32(oy));
+      let agree = exp(-abs(tap.a - centre.a) * 10.0);
+      let w = bw * agree;
+      acc += tap * w;
+      wsum += w;
+    }
+  }
+  let air = select(centre, acc / max(wsum, 1e-4), wsum > 1e-3);
   return col * air.a + air.rgb;
 }
 // One pixel of the farther neighbor, only where the depth jumps. Flat sand is left alone.
 fn silhouetteAA(px: vec2<i32>, col: vec3<f32>) -> vec3<f32> {
   let d0 = textureLoad(sceneDepth, px, 0);
-  if (d0 > 0.999) { return col; }
+  if (d0 >= SKY_DEPTH) { return col; }
   let lim = vec2<i32>(F.res) - vec2<i32>(1);
   let pxR = min(px + vec2<i32>(1, 0), lim);
   let pxL = max(px - vec2<i32>(1, 0), vec2<i32>(0));
@@ -4701,14 +4828,20 @@ fn fxaaApply(px: vec2<i32>, col: vec3<f32>) -> vec3<f32> {
   }
   let sceneCol = textureLoad(sceneTex, px, 0).rgb;
   let dep = textureLoad(sceneDepth, px, 0);
+  // History stores the raw lit scene. Resolve that same signal before air, bloom,
+  // or a neighbor filter. SMAA and FXAA read sceneTex; mixing them into a TAA'd
+  // pixel pastes a second island, and that paste slides when the camera moves.
+  // Silhouette neighbor mix stays off (edgeGain 0) and is not called.
+  var lit = taaResolve(px, sceneCol, dep);
+  if (dep < SKY_DEPTH && !postBit(1u) && !postBit(8u)) {
+    lit = smaaApply(px, lit);
+    lit = fxaaApply(px, lit);
+  }
   // Sky / far depth: skip GTAO + contact-shadow marches (same result as their early-outs,
   // without walking depthNormal / sun strides on every empty pixel — big on M1 fill).
-  var lit = sceneCol;
-  if (dep < 0.9995) {
-    lit = silhouetteAA(px, sceneCol);
-    // M1 ≥30: High boots at pace 1 — GTAO/SSGI must shed there (was still on at <1.5).
-    // Healthy pace 0 keeps full AO + contact. Pace ≥1: cheap sky-facing fill so solids
-    // do not go flat without the march.
+  if (dep < SKY_DEPTH) {
+    // Pace 0 keeps full AO + contact. Pace ≥1: cheap sky-facing fill so solids
+    // do not go flat without the march. High stays at pace 0.
     if (F.dynPace < 1.0) {
       let gi = giGather(px, dep);
       // Multi-bounce AO (three.js r188 / Jimenez): bright surfaces keep more indirect light.
@@ -4721,12 +4854,20 @@ fn fxaaApply(px: vec2<i32>, col: vec3<f32>) -> vec3<f32> {
       lit *= mix(0.90, 1.0, sat(nFast.y * 0.55 + 0.45));
     }
   }
-  var linear = airOver(lit, in.clip.xy) + bloomAdd(px, sceneCol);
-  linear = taaResolve(px, linear, dep);
-  linear = smaaApply(px, linear);
-  var graded = present(linear, in.clip.xy);
-  graded = fxaaApply(px, graded);
-  return vec4<f32>(graded, 1.0);
+  // Bloom the lit neighbors, then add marched air. Distance haze already sits
+  // in the lit scene; blit cannot call applyFog, which reads the geo bindings.
+  var linear = lit + bloomAdd(px, lit);
+  linear = airOver(linear, in.clip.xy);
+  // The display grade waits until water, spray, and insects are in the same linear frame.
+  return vec4<f32>(linear, 1.0);
+}
+
+@fragment fn fsPresent(in: SkyV) -> @location(0) vec4<f32> {
+  let px = vec2<i32>(in.clip.xy);
+  let linear = textureLoad(sceneTex, px, 0).rgb;
+  // NON-PRODUCTION debug exit: blit and water already wrote the debug color.
+  if (F.uwDebug > 0.5) { return vec4<f32>(linear, 1.0); }
+  return vec4<f32>(present(linear, in.clip.xy), 1.0);
 }
 
 @fragment fn fsDeferredLit(in: SkyV) -> @location(0) vec4<f32> {
@@ -4734,14 +4875,18 @@ fn fxaaApply(px: vec2<i32>, col: vec3<f32>) -> vec3<f32> {
   // and dropped every default-on frame, which left the canvas black.
   let px = vec2<i32>(in.clip.xy);
   let dep = textureLoad(sceneDepth, px, 0);
-  if (dep >= 0.9995) {
+  let g0 = textureLoad(gAlbedoTex, px, 0);
+  let g1 = textureLoad(gNrmTex, px, 0);
+  let nLit = octDecode(g1.xy);
+  landSpecRoughAA(nLit);
+  // Cleared sky is depth 1. Land past ~159 m is still land; returning the sky
+  // copy here erased the island from aerial and fly cameras.
+  if (dep >= SKY_DEPTH) {
     return vec4<f32>(textureLoad(sceneTex, px, 0).rgb, 1.0);
   }
-  let g0 = textureLoad(gAlbedoTex, px, 0);
   if (g0.a < -0.5) { return vec4<f32>(g0.rgb, 1.0); }
-  let g1 = textureLoad(gNrmTex, px, 0);
   let world = worldAt(vec2<f32>(px) + 0.5, dep);
-  let n = octDecode(g1.xy);
+  let n = nLit;
   var lit = shadeWet(world, n, g0.rgb, g0.a, g1.z, g1.w);
   // GTSO on the specular share only. Diffuse stays on the existing GTAO path in blit.
   let V = normalize(F.camPos - world);
@@ -4983,7 +5128,7 @@ fn hidden(clip: vec4<f32>) -> bool {
         // NON-PRODUCTION debug exit: tonemap-only (skips present vignette/sat).
         return vec4<f32>(tonemap(airOver(vec3<f32>(0.0), in.clip.xy) * 2.2), 1.0);
       }
-      return vec4<f32>(present(airOver(colU, in.clip.xy), in.clip.xy), 1.0);
+      return vec4<f32>(airOver(colU, in.clip.xy), 1.0);
     }
   }
 
@@ -5009,7 +5154,7 @@ fn hidden(clip: vec4<f32>) -> bool {
   let sunLit = lit * cloudShade(in.xz0, 0.0);
   let wb = waterBody(sunLit);
   var base = wb.deep;
-  if (dep < 0.99999) {
+  if (dep < SKY_DEPTH) {
     var look = in.clip.xy;
     var sp = worldAt(look, dep);
     var d = in.world.y - sp.y;
@@ -5019,7 +5164,7 @@ fn hidden(clip: vec4<f32>) -> bool {
       let bend = N.xz * clamp(d, 0.0, 3.0) * bendScale;
       let shifted = clamp(look + bend, vec2<f32>(1.0), F.res - vec2<f32>(1.0));
       let rd = textureLoad(sceneDepth, vec2<i32>(shifted), 0);
-      if (rd < 0.99999) {
+      if (rd < SKY_DEPTH) {
         let rw = worldAt(shifted, rd);
         if (rw.y < in.world.y - 0.02 && rw.y < F.camPos.y + 2.0) { look = shifted; sp = rw; d = in.world.y - rw.y; }
       }
@@ -5047,7 +5192,7 @@ fn hidden(clip: vec4<f32>) -> bool {
   base = mix(base, wb.deep, smoothstep(0.56, 0.78, max(abs(fu.x), abs(fu.y)) * 2.0));
 
   var film = 1.0;
-  if (dep < 0.99999) {
+  if (dep < SKY_DEPTH) {
     film = smoothstep(0.0, 0.09, in.world.y - worldAt(in.clip.xy, dep).y);
   }
   let foamCol = foamShade(N, foam, sunLit, wb.hemi);
@@ -5055,7 +5200,7 @@ fn hidden(clip: vec4<f32>) -> bool {
   // meet terrain wet film (P0-B) without a hard water/sand cut. FFT η / FLIP solvers untouched.
   var fresShore = fres;
   var bedPath = 0.12;
-  if (dep < 0.99999) {
+  if (dep < SKY_DEPTH) {
     let bedY = worldAt(in.clip.xy, dep).y;
     let thinSand = smoothstep(0.32, 0.05, in.world.y - bedY) * smoothstep(-0.1, 0.08, bedY);
     fresShore = mix(fres, 0.02 + (fres - 0.02) * 0.38, thinSand * 0.7);
@@ -5101,7 +5246,7 @@ fn hidden(clip: vec4<f32>) -> bool {
     let onBox = (pu >= -0.6 && pu <= plu + 0.6 && pv >= -0.6 && pv <= plv + 0.6)
       && (min(min(abs(pu), abs(pu - plu)), min(abs(pv), abs(pv - plv))) < 0.75);
     if (onBox) { ov = vec3<f32>(1.0, 0.12, 0.92); }
-    let covT = mix(present(airOver(col, in.clip.xy), in.clip.xy), ov, 0.68);
+    let covT = mix(airOver(col, in.clip.xy), ov, 0.68);
     return vec4<f32>(covT, clear);
   }
   // WPR-07: runup (in.wash) holds the sheet on wet sand; thinSand still lowers Fresnel.
@@ -5111,9 +5256,9 @@ fn hidden(clip: vec4<f32>) -> bool {
   // The mesh stays opaque over open water. Fading it here used to open a hole for a second sheet.
   let alpha = clear * mix(lineA, flowingLine, in.live) * buriedA;
   if (alpha < 0.006 && !haveU) { discard; }
-  let aboveT = present(airOver(col, in.clip.xy), in.clip.xy);
+  let aboveT = airOver(col, in.clip.xy);
   if (haveU) {
-    let underT = present(airOver(colU, in.clip.xy), in.clip.xy);
+    let underT = airOver(colU, in.clip.xy);
     return vec4<f32>(mix(aboveT, underT, ukSurf), mix(max(alpha, 0.006), 1.0, ukSurf));
   }
   return vec4<f32>(aboveT, alpha);
@@ -5333,7 +5478,7 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   // Phase A: trigger earlier / wider so the tip dies into damp sand before glass-bead silhouette.
   let thinSwash = smoothstep(0.58, 0.05, thick) * smoothstep(-0.12, 0.18, bedY) * smoothstep(0.68, 0.05, aboveBed);
   var base = wb.deep;
-  if (dep < 0.99999) {
+  if (dep < SKY_DEPTH) {
     let bend = N.xz * clamp(optPath, 0.02, 1.6) * 6.5 * F.mat.z;
     var look = clamp(in.clip.xy + bend, vec2<f32>(1.0), F.res - vec2<f32>(1.0));
     var rd = textureLoad(sceneDepth, vec2<i32>(look), 0);
@@ -5418,7 +5563,7 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   let bodyAlpha = mix(0.90, 1.0, smoothstep(thickFloor, thickCeil + 0.22, thick));
   let alpha = sat(sheetAlpha * bodyAlpha * edgeFade * clear * mix(1.0, sandFade, onDrySand) * underFade);
   if (alpha < 0.015) { discard; }
-  return vec4<f32>(present(airOver(col, in.clip.xy), in.clip.xy), alpha);
+  return vec4<f32>(airOver(col, in.clip.xy), alpha);
 }
 
 `;

@@ -19,7 +19,7 @@ test('cine tonemap: AgX shoulder, split toning, deeper contrast', () => {
   assert.match(shaders, /0\.010, 0\.005, -0\.012/);
   assert.match(shaders, /0\.012, 0\.006, -0\.016/);
   assert.match(shaders, /mix\(lift, lift \* lift \* \(3\.0 - 2\.0 \* lift\), 0\.18\)/);
-  assert.match(shore, /let mapped = agxTonemap\(hdr\)/);
+  assert.match(shore, /Linear HDR\. The frame is graded once after spray is in the composite/);
   assert.match(shore, /fn agxTonemap/);
 });
 
