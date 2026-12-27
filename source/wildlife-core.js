@@ -99,9 +99,14 @@ function wwSimScale(frame, id, band) {
 // `opt` is a reused species-family object. `skipNeighbors` keeps the centre pull and drops the
 // O(n) scan, which is the mid-distance bird band. Returns how many neighbours were averaged.
 let wwFlockIters = 0, wwFlockCalls = 0, wwFlockSkips = 0, wwFlockPotential = 0;
+const wwFlockStatsOut = { iters: 0, calls: 0, skips: 0, potential: 0 };
 function wwFlockStats(reset) {
   if (reset) { wwFlockIters = 0; wwFlockCalls = 0; wwFlockSkips = 0; wwFlockPotential = 0; }
-  return { iters: wwFlockIters, calls: wwFlockCalls, skips: wwFlockSkips, potential: wwFlockPotential };
+  wwFlockStatsOut.iters = wwFlockIters;
+  wwFlockStatsOut.calls = wwFlockCalls;
+  wwFlockStatsOut.skips = wwFlockSkips;
+  wwFlockStatsOut.potential = wwFlockPotential;
+  return wwFlockStatsOut;
 }
 function wwFlockStep(a, mates, lo, hi, group, dt, opt) {
   wwFlockCalls++;
@@ -244,8 +249,8 @@ function wwBreachBallistic(st, dt, g) {
   st.x += st.vx * step;
   st.y += st.vy * step;
   st.z += st.vz * step;
-  return {
-    crossedUp: y0 <= 0.02 && st.y > 0.02,
-    crossedDown: y0 >= -0.02 && st.y < -0.02,
-  };
+  wwBreachHit.crossedUp = y0 <= 0.02 && st.y > 0.02;
+  wwBreachHit.crossedDown = y0 >= -0.02 && st.y < -0.02;
+  return wwBreachHit;
 }
+const wwBreachHit = { crossedUp: false, crossedDown: false };

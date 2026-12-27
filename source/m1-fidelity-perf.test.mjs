@@ -6,10 +6,10 @@ import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const app = readFileSync(join(root, 'source/app.js'), 'utf8');
-const shore = readFileSync(join(root, 'source/shore.js'), 'utf8');
+const app = ['terrain-mesh.js','wave.js','ui.js','walk.js','input.js','places.js','app.js'].map((file) => readFileSync(join(root, 'source', file), 'utf8')).join('\n');
+const shore = ['shore-wgsl.js','shore.js'].map((file) => readFileSync(join(root, 'source', file), 'utf8')).join('\n');
 const coast = readFileSync(join(root, 'source/coast-fluid.js'), 'utf8');
-const shaders = readFileSync(join(root, 'source/shaders.js'), 'utf8');
+const shaders = ['shader-lib.js','shader-geo.js','shader-air.js','shader-water.js','shaders.js'].map((name) => readFileSync(join(root, 'source', name), 'utf8')).join('\n');
 const scale = readFileSync(join(root, 'source/scale.js'), 'utf8');
 
 test('FLIP high particle / crash-zone density targets stay intact', () => {
@@ -139,7 +139,7 @@ test('resolution, MSAA 4x, and march counts stay; hot GPU objects are cached', (
   assert.match(app, /reflDownBGs\[mip\]/);
   assert.match(shore, /waveAxis/);
   assert.match(app, /keep-fidelity/);
-  const world = readFileSync(join(root, 'source/world-gen.js'), 'utf8');
+  const world = ['plant-mesh.js','world-gen.js'].map((file) => readFileSync(join(root, 'source', file), 'utf8')).join('\n');
   assert.match(world, /hits\[hitN\+\+\] = i/);
   assert.match(world, /for \(let h = 0; h < hitN; h\+\+\)/);
   assert.match(app, /uwVegReady/);

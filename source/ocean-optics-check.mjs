@@ -14,9 +14,9 @@ import { fileURLToPath } from 'url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
-const shaderSrc = read('source/shaders.js');
+const shaderSrc = ['shader-lib.js','shader-geo.js','shader-air.js','shader-water.js','shaders.js'].map((name) => read('source/' + name)).join('\n');
 const oceanSrc = read('source/ocean.js');
-const shoreSrc = read('source/shore.js');
+const shoreSrc = ['shore-wgsl.js','shore.js'].map((file) => read('source/' + file)).join('\n');
 
 let failed = 0;
 function fail(msg) {
@@ -58,7 +58,7 @@ assert(shaderSrc.includes('return 0.02 + 0.98 * pow(1.0 - n, p) / (1.0 + 22.7 * 
 
 // Photorealism P0-C water optics coherence (audit §10). Caustic energy vs present() / Fresnel.
 {
-  const uwSrc = read('source/underwater.js');
+  const uwSrc = ['underwater-wgsl.js','underwater.js'].map((file) => read('source/' + file)).join('\n');
   assert(shaderSrc.includes('Photorealism P0-C: UW HDR lift stays modest'), 'P0-C present() UW lift is documented');
   assert(shaderSrc.includes('1.0 + 0.11 * F.under'), 'P0-C present() UW lift is 0.11');
   assert(shaderSrc.includes('Photorealism P0-C: primary caustic fades as underK rises'), 'P0-C shade caustic ownership is labeled');

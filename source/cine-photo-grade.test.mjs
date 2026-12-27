@@ -7,9 +7,9 @@ import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const shaders = readFileSync(join(root, 'source/shaders.js'), 'utf8');
-const shore = readFileSync(join(root, 'source/shore.js'), 'utf8');
-const sky = readFileSync(join(root, 'source/sky.js'), 'utf8');
+const shaders = ['shader-lib.js','shader-geo.js','shader-air.js','shader-water.js','shaders.js'].map((name) => readFileSync(join(root, 'source', name), 'utf8')).join('\n');
+const shore = ['shore-wgsl.js','shore.js'].map((file) => readFileSync(join(root, 'source', file), 'utf8')).join('\n');
+const sky = ['sky-lut.js','sky.js','sky-wgsl.js'].map((file) => readFileSync(join(root, 'source', file), 'utf8')).join('\n');
 const env = readFileSync(join(root, 'source/env.js'), 'utf8');
 const health = readFileSync(join(root, 'source/health-gate.mjs'), 'utf8');
 

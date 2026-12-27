@@ -50,8 +50,11 @@ function wwLookDelta(dx, dy, fine) {
 }
 
 // One touch sample. Look never returns a wish. Move never returns a turn.
+const wwTouchLook = { x: 0, z: 0, sprint: 0, yaw: 0, pitch: 0, mag: 0 };
+const wwTouchMove = { x: 0, z: 0, sprint: 0, yaw: 0, pitch: 0, mag: 0 };
 function wwTouchSample(zone, dx, dy) {
-  const o = { x: 0, z: 0, sprint: 0, yaw: 0, pitch: 0, mag: 0 };
+  const o = zone === 'look' ? wwTouchLook : wwTouchMove;
+  o.x = 0; o.z = 0; o.sprint = 0; o.yaw = 0; o.pitch = 0; o.mag = 0;
   if (zone === 'look') {
     const d = wwLookDelta(dx, dy, false);
     o.yaw = d.yaw;
@@ -103,23 +106,24 @@ function wwApproach(vel, target, rate, dt) {
   return vel + (target - vel) * (1 - Math.exp(-rate * dt));
 }
 
+function wwShortTurn(d) {
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
 // Same closed form as wwApproach, but the shortest signed turn (±π).
 function wwApproachAng(cur, target, rate, dt) {
   if (!Number.isFinite(cur)) cur = 0;
   if (!Number.isFinite(target) || !(dt > 0) || !(rate > 0)) return cur;
-  let d = target - cur;
-  while (d > Math.PI) d -= Math.PI * 2;
-  while (d < -Math.PI) d += Math.PI * 2;
-  return cur + d * (1 - Math.exp(-rate * dt));
+  return cur + wwShortTurn(target - cur) * (1 - Math.exp(-rate * dt));
 }
 
 // Look rate that stays soft on micro-aims and catches up on a hard flick.
 function wwLookRate(cur, target, base) {
   const b = Number.isFinite(base) && base > 0 ? base : WW_LOOK_SMOOTH;
   if (!Number.isFinite(cur) || !Number.isFinite(target)) return b;
-  let d = target - cur;
-  while (d > Math.PI) d -= Math.PI * 2;
-  while (d < -Math.PI) d += Math.PI * 2;
+  const d = wwShortTurn(target - cur);
   const u = Math.min(1, Math.abs(d) / WW_LOOK_BOOST_ERR);
   return b * (1 + WW_LOOK_BOOST * u * u);
 }

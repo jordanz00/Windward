@@ -7,8 +7,10 @@ function astroStarRGB(bv) {
   const g = t < 0.2 ? 0.86 + t * 0.25 : astroClamp(0.98 - (t - 0.2) * 0.28, 0.45, 1);
   const b = t < 0 ? 1 : astroClamp(1 - t * 0.48, 0.38, 1);
   const m = Math.max(r, g, b);
-  return [r / m, g / m, b / m];
+  astroRgbOut[0] = r / m; astroRgbOut[1] = g / m; astroRgbOut[2] = b / m;
+  return astroRgbOut;
 }
+const astroRgbOut = [0, 0, 0];
 function astroHash(n) {
   let x = (Math.imul(n, 747796405) + 2891336453) >>> 0;
   x = Math.imul(x ^ (x >>> 16), 2246822519) >>> 0;
@@ -32,7 +34,8 @@ function astroSplat(acc, W, H, ra, dec, rgb, amp) {
       const d2 = ddx * ddx + ddy * ddy;
       const w = Math.exp(-d2 / sCore) + 0.18 * Math.exp(-d2 / sHalo);
       if (w < 0.025) continue;
-      const i = ((cx + dx) % W + W) % W;
+      let i = (cx + dx) % W;
+      if (i < 0) i += W;
       const o = (j * W + i) * 3;
       acc[o] += rgb[0] * amp * w;
       acc[o + 1] += rgb[1] * amp * w;

@@ -24,9 +24,9 @@ import { fileURLToPath } from 'url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
-const uw = read('source/underwater.js');
-const shaderSrc = read('source/shaders.js');
-const appSrc = read('source/app.js');
+const uw = ['underwater-wgsl.js','underwater.js'].map((file) => read('source/' + file)).join('\n');
+const shaderSrc = ['shader-lib.js','shader-geo.js','shader-air.js','shader-water.js','shaders.js'].map((name) => read('source/' + name)).join('\n');
+const appSrc = ['terrain-mesh.js','wave.js','ui.js','walk.js','input.js','places.js','app.js'].map((file) => read('source/' + file)).join('\n');
 
 const TAU = Math.PI * 2;
 const K28 = TAU / 28;

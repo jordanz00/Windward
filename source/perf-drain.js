@@ -5,12 +5,18 @@ const WW_PERF_DRAIN_CAP_MS = 750;
 
 // resolved is true only when onSubmittedWorkDone fulfilled.
 // waitedMs is the wall time until that fulfillment. The cap is the hang bound.
+const wwPerfWaitOut = { state: 'timeout', waitMs: 0 };
 function wwPerfWait(resolved, waitedMs, capMs) {
   const cap = capMs > 0 ? capMs : WW_PERF_DRAIN_CAP_MS;
-  if (resolved === true && waitedMs >= 0 && waitedMs < cap) {
-    return { state: 'resolved', waitMs: waitedMs };
+  const waited = waitedMs;
+  if (resolved === true && waited >= 0 && waited < cap) {
+    wwPerfWaitOut.state = 'resolved';
+    wwPerfWaitOut.waitMs = waited;
+    return wwPerfWaitOut;
   }
-  return { state: 'timeout', waitMs: 0 };
+  wwPerfWaitOut.state = 'timeout';
+  wwPerfWaitOut.waitMs = 0;
+  return wwPerfWaitOut;
 }
 
 // Nanoseconds from a timestamp query pair. Null is not 0 ms of GPU work.
@@ -24,8 +30,10 @@ function wwPassMs(deltaNs) {
 
 // names[i] pairs with deltas[i] (end minus begin). All-null is unresolved,
 // never a frame that cost nothing.
+const wwPassReadOut = { passes: {}, state: 'idle' };
 function wwPassReads(names, deltas) {
-  const passes = {};
+  const passes = wwPassReadOut.passes;
+  for (const k in passes) delete passes[k];
   let unresolved = 0;
   const n = names.length;
   for (let i = 0; i < n; i++) {
@@ -35,5 +43,6 @@ function wwPassReads(names, deltas) {
   }
   let state = 'idle';
   if (n > 0) state = unresolved === n ? 'unresolved' : (unresolved ? 'partial' : 'resolved');
-  return { passes, state };
+  wwPassReadOut.state = state;
+  return wwPassReadOut;
 }

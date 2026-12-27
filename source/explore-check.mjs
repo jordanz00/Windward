@@ -36,7 +36,7 @@ function check(name, cond, detail) {
   }
 }
 
-const app = readFileSync(new URL('./app.js', import.meta.url), 'utf8');
+const app = ['terrain-mesh.js','wave.js','ui.js','walk.js','input.js','places.js','app.js'].map((file) => readFileSync(new URL('./' + file, import.meta.url), 'utf8')).join('\n');
 const css = readFileSync(new URL('./ui.css', import.meta.url), 'utf8');
 const build = readFileSync(new URL('./build.mjs', import.meta.url), 'utf8');
 

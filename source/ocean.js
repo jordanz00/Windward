@@ -263,8 +263,10 @@ fn foamStep(@builtin(global_invocation_id) id: vec3<u32>) {
   let nearPrev = foamTap(0, vec2<f32>(ip) - wind * H.dt / 2.0);
   let farPrev = foamTap(1, vec2<f32>(ip) - wind * H.dt / 8.0);
   // Cascades are stored in the rotated ocean frame. The foam map itself stays in world xz.
-  let nearInj = max(foldAt(3, oceanSpace(nearXZ), 28.0), foldAt(5, oceanSpace(nearXZ), 4.5));
-  let farInj = max(foldAt(1, oceanSpace(farXZ), 180.0), foldAt(3, oceanSpace(farXZ), 28.0) * 0.65);
+  let nearSp = oceanSpace(nearXZ);
+  let farSp = oceanSpace(farXZ);
+  let nearInj = max(foldAt(3, nearSp, 28.0), foldAt(5, nearSp, 4.5));
+  let farInj = max(foldAt(1, farSp, 180.0), foldAt(3, farSp, 28.0) * 0.65);
   let decay = exp(-H.dt / 1.9);
   let nearFoam = max(nearPrev * decay, smoothstep(0.18, 0.72, nearInj));
   let farFoam = max(farPrev * decay, smoothstep(0.22, 0.78, farInj));
@@ -569,6 +571,9 @@ function createSpectralOcean(device, oceanMod, oceanLayout, pipes) {
     }
   }
   const u = new Float32Array(4);
+  const evolvePass = { timestampWrites: undefined };
+  const foamPass = {};
+  const mipPass = {};
   function encode(enc, time, ampScale, chopScale, tsWrites, efficiency) {
     const amp = Math.max(0.15, ampScale || 1.0);
     const ch = chopScale != null ? chopScale : 1.0;
@@ -577,7 +582,9 @@ function createSpectralOcean(device, oceanMod, oceanLayout, pipes) {
     // Cascade index 2 = 4.5 m chop. Under dyn pace ≥1, alternate that cascade;
     // 180 m / 28 m stay every frame so the open sea does not go glassy.
     const skipShort = pace >= 1 && (frame & 1) === 1;
-    const p = enc.beginComputePass(tsWrites ? { timestampWrites: tsWrites } : undefined);
+    let p;
+    if (tsWrites) { evolvePass.timestampWrites = tsWrites; p = enc.beginComputePass(evolvePass); }
+    else p = enc.beginComputePass();
     for (let i = 0; i < cascades.length; i++) {
       if (skipShort && i === 2) continue;
       const c = cascades[i];
@@ -607,30 +614,32 @@ function createSpectralOcean(device, oceanMod, oceanLayout, pipes) {
     const ang = (efficiency && efficiency.ang) || 0;
     const srcNear = foamFlip ? 8 : 6;
     const dstNear = foamFlip ? 6 : 8;
+    const foamWG = OCEAN_N / 8;
     histF[0] = time; histF[1] = dt; histF[2] = windX; histF[3] = windZ;
     histF[4] = srcNear; histF[5] = dstNear; histF[6] = ang; histF[7] = 0;
     device.queue.writeBuffer(histU, 0, histF);
-    const hp = enc.beginComputePass();
+    const hp = enc.beginComputePass(foamPass);
     hp.setPipeline(foamPipe);
     hp.setBindGroup(0, foamBGs[foamFlip]);
-    hp.dispatchWorkgroups(OCEAN_N / 8, OCEAN_N / 8);
+    hp.dispatchWorkgroups(foamWG, foamWG);
     hp.setPipeline(momPipe);
     hp.setBindGroup(0, momBG);
-    hp.dispatchWorkgroups(OCEAN_N / 8, OCEAN_N / 8);
+    hp.dispatchWorkgroups(foamWG, foamWG);
     hp.end();
-    // Moment mips. Each level reads the level above through a cached bind group.
+    // Moment mips. Each level reads the level above. One pass keeps that order
+    // and avoids opening a compute pass per mip.
     let momDownI = 0;
+    const dp = enc.beginComputePass(mipPass);
+    dp.setPipeline(downPipe);
     for (let layer = 10; layer <= 12; layer++) {
       let dim = OCEAN_N;
       for (let mip = 1; mip < OCEAN_MIPS; mip++) {
         dim = Math.max(1, dim >> 1);
-        const dp = enc.beginComputePass();
-        dp.setPipeline(downPipe);
         dp.setBindGroup(0, momDownBGs[momDownI++]);
         dp.dispatchWorkgroups(Math.ceil(dim / 8), Math.ceil(dim / 8));
-        dp.end();
       }
     }
+    dp.end();
     foamFlip = 1 - foamFlip;
   }
   return {

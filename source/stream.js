@@ -93,15 +93,16 @@ WorldStream.prototype.radii = function (eyeY) {
   const hot = 2 + (y > 80 ? 1 : 0) + (y > 220 ? 1 : 0);
   const warm = hot + 2 + (y > 40 ? 1 : 0);
   const predict = warm + 2 + (y > 30 ? 1 : 0);
-  return [hot, warm, predict];
+  const rad = this.radBuf || (this.radBuf = [0, 0, 0]);
+  rad[0] = hot; rad[1] = warm; rad[2] = predict;
+  return rad;
 };
 
 // True when the box is completely outside one clip plane (WebGPU z is 0..1).
 WorldStream.prototype.boxOut = function (vp, x0, y0, z0, x1, y1, z1) {
   let mask = 63;
-  const xs = [x0, x1], ys = [y0, y1], zs = [z0, z1];
   for (let k = 0; k < 8; k++) {
-    const x = xs[k & 1], y = ys[(k >> 1) & 1], z = zs[k >> 2];
+    const x = (k & 1) ? x1 : x0, y = (k & 2) ? y1 : y0, z = (k & 4) ? z1 : z0;
     const cw = vp[3] * x + vp[7] * y + vp[11] * z + vp[15];
     const cx = vp[0] * x + vp[4] * y + vp[8] * z + vp[12];
     const cy = vp[1] * x + vp[5] * y + vp[9] * z + vp[13];
@@ -235,6 +236,7 @@ WorldStream.prototype.gatherGrass = function (out, x, z, end) {
 // kept. Fills out and returns the count, or -1 when nothing changed since the last call.
 WorldStream.prototype.lawn = function (cx, cz, sow, out, dc) {
   const cells = this.lawnCells || (this.lawnCells = new Map());
+  const lawnId = (i, j) => (i + 4096) * 8192 + (j + 4096);
   let off = this.lawnOff;
   if (!off) {
     off = this.lawnOff = [];
@@ -242,11 +244,14 @@ WorldStream.prototype.lawn = function (cx, cz, sow, out, dc) {
     off.sort((a, b) => Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]));
   }
   const ci = Math.floor(cx / dc), cj = Math.floor(cz / dc);
+  // Same lawn cell, and every nearby cell already sown: the tuft list is unchanged.
+  if (this.lawnReady && ci === this.lawnCi && cj === this.lawnCj) return -1;
   const quick = !(Math.hypot(cx - this.lawnX, cz - this.lawnZ) <= 20) || !this.lawnN;
   const stop = performance.now() + (quick ? 30 : 2.5);
   let fresh = 0;
-  for (const o of off) {
-    const id = (ci + o[0]) + ',' + (cj + o[1]);
+  for (let oi = 0; oi < off.length; oi++) {
+    const o = off[oi];
+    const id = lawnId(ci + o[0], cj + o[1]);
     if (cells.has(id)) continue;
     if (performance.now() > stop) break;
     cells.set(id, sow(ci + o[0], cj + o[1]));
@@ -256,19 +261,32 @@ WorldStream.prototype.lawn = function (cx, cz, sow, out, dc) {
   if (!fresh && key === this.lawnKey) return -1;
   this.lawnKey = key; this.lawnX = cx; this.lawnZ = cz;
   let n = 0;
-  for (const o of off) {
-    const a = cells.get((ci + o[0]) + ',' + (cj + o[1]));
+  for (let oi = 0; oi < off.length; oi++) {
+    const o = off[oi];
+    const a = cells.get(lawnId(ci + o[0], cj + o[1]));
     if (!a || (n + a.length / 4) * 4 > out.length) continue;
     out.set(a, n * 4);
     n += a.length / 4;
   }
   if (cells.size > 420) {
-    for (const id of cells.keys()) {
-      const p = id.split(',');
-      if (Math.abs(p[0] - ci) > 9 || Math.abs(p[1] - cj) > 9) cells.delete(id);
-    }
+    const drop = this._lawnDrop || (this._lawnDrop = []);
+    drop.length = 0;
+    cells.forEach((cell, id) => {
+      const i = ((id / 8192) | 0) - 4096;
+      const j = id - (i + 4096) * 8192 - 4096;
+      if (Math.abs(i - ci) > 9 || Math.abs(j - cj) > 9) drop.push(id);
+    });
+    for (let di = 0; di < drop.length; di++) cells.delete(drop[di]);
   }
   this.lawnN = n;
+  this.lawnCi = ci;
+  this.lawnCj = cj;
+  let ready = true;
+  for (let oi = 0; oi < off.length; oi++) {
+    const o = off[oi];
+    if (!cells.has(lawnId(ci + o[0], cj + o[1]))) { ready = false; break; }
+  }
+  this.lawnReady = ready;
   return n;
 };
 
@@ -276,14 +294,25 @@ WorldStream.prototype.lawn = function (cx, cz, sow, out, dc) {
 // stood a moment ago. The newest are pressed hardest and spring back as they age.
 WorldStream.prototype.body = function (arr, x, y, z, t) {
   const trail = this.trail || (this.trail = []);
+  const pool = this.trailPool || (this.trailPool = []);
   const l = trail[trail.length - 1];
   const mv = l ? Math.hypot(l.x - x, l.z - z) : 99;
-  if (mv > 14) trail.length = 0;
-  if (mv > 14 || !l || (t - l.t > 0.3 && mv > 0.35)) { trail.push({ x, y, z, t }); if (trail.length > 7) trail.shift(); }
-  arr.set([x, y, z, 1], 268);
+  if (mv > 14) { while (trail.length) pool.push(trail.pop()); }
+  if (mv > 14 || !l || (t - l.t > 0.3 && mv > 0.35)) {
+    const slot = pool.pop() || { x: 0, y: 0, z: 0, t: 0 };
+    slot.x = x; slot.y = y; slot.z = z; slot.t = t;
+    trail.push(slot);
+    if (trail.length > 7) pool.push(trail.shift());
+  }
+  arr[268] = x; arr[269] = y; arr[270] = z; arr[271] = 1;
   for (let i = 0; i < 7; i++) {
-    const p = trail[trail.length - 1 - i], a = p ? Math.exp((p.t - t) * 0.9) : 0;
-    arr.set(p ? [p.x, p.y, p.z, a > 0.1 ? a : 0] : [0, 0, 0, 0], 272 + i * 4);
+    const p = trail[trail.length - 1 - i], o = 272 + i * 4;
+    if (p) {
+      const a = Math.exp((p.t - t) * 0.9);
+      arr[o] = p.x; arr[o + 1] = p.y; arr[o + 2] = p.z; arr[o + 3] = a > 0.1 ? a : 0;
+    } else {
+      arr[o] = 0; arr[o + 1] = 0; arr[o + 2] = 0; arr[o + 3] = 0;
+    }
   }
 };
 
@@ -499,7 +528,8 @@ WorldStream.prototype.dropFine = function (rec) {
 // Far cells leave the GPU. The camera cell never does. Fine index buffers stay
 // cached until the byte budget says otherwise, so turning around does not rebuild.
 WorldStream.prototype.enforceCap = function () {
-  const live = [];
+  const live = this.liveBuf || (this.liveBuf = []);
+  live.length = 0;
   for (let i = 0; i < this.recs.length; i++) {
     const rec = this.recs[i];
     if (rec.st === ST_LIVE) live.push(rec);

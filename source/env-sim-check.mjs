@@ -108,10 +108,10 @@ check('post-mutate capture cover/speed/sea track',
 check('post-mutate capture sunY tracks', snap2.sunY === 0.33 && snap2.sunY === sim.sunY);
 check('post-mutate tempC matches live', Math.abs(snap2.tempC - sim.tempC) < 1e-12);
 
-const appSrc = read('source/app.js');
+const appSrc = ['terrain-mesh.js','wave.js','ui.js','walk.js','input.js','places.js','app.js'].map((file) => read('source/' + file)).join('\n');
 const birdsSrc = read('source/birds.js');
 const insectsSrc = read('source/insects.js');
-const fishSrc = read('source/fish.js');
+const fishSrc = ['fish-mesh.js','fish.js','fish-wgsl.js'].map((file) => read('source/' + file)).join('\n');
 const buildSrc = read('source/build.mjs');
 const envSimSrc = read('source/env-sim.js');
 

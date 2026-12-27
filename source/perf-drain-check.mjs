@@ -16,7 +16,7 @@ import { fileURLToPath } from 'url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
 const drain = read('source/perf-drain.js');
-const app = read('source/app.js');
+const app = ['terrain-mesh.js','wave.js','ui.js','walk.js','input.js','places.js','app.js'].map((file) => read('source/' + file)).join('\n');
 
 let failed = 0;
 function fail(msg) { failed++; console.error('FAIL', msg); }

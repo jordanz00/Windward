@@ -7,9 +7,9 @@ import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const shaders = readFileSync(join(root, 'source/shaders.js'), 'utf8');
+const shaders = ['shader-lib.js','shader-geo.js','shader-air.js','shader-water.js','shaders.js'].map((name) => readFileSync(join(root, 'source', name), 'utf8')).join('\n');
 const health = readFileSync(join(root, 'source/health-gate.mjs'), 'utf8');
-const shore = readFileSync(join(root, 'source/shore.js'), 'utf8');
+const shore = ['shore-wgsl.js','shore.js'].map((file) => readFileSync(join(root, 'source', file), 'utf8')).join('\n');
 
 test('crash geometry headroom from #235 stack is present', () => {
   assert.match(shore, /FLUID_Y1 = 2\.60/);

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const shader = readFileSync(new URL('./shaders.js', import.meta.url), 'utf8');
+const shader = ['shader-lib.js','shader-geo.js','shader-air.js','shader-water.js','shaders.js'].map((name) => readFileSync(new URL('./' + name, import.meta.url), 'utf8')).join('\n');
 assert.ok(!shader.includes('fn lodBayer'), 'ordered Bayer LOD dissolve must stay removed');
 assert.ok(shader.includes('if (coarse) { mask = 15u ^ mask; }'), '4× coverage complements the same mask');
 assert.ok(

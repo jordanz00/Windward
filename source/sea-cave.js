@@ -3,7 +3,6 @@
 // stay in scope. Heightfield alone cannot overhang; this mesh + camera volume is the pocket.
 (function (g) {
   const ROCK = 4;
-  const SOLID = 0;
   // East-shore pocket — aligned with island.js lip (~210) / oculus (~204.5).
   // Local +X faces seaward (open ocean / reef wall). Mouth world X ≈ CX + MOUTH_X ≈ 210.2.
   const CX = 202;
@@ -337,9 +336,11 @@
     };
 
     const c = Math.cos(yaw), s = Math.sin(yaw);
+    let locX = 0, locZ = 0;
     function toLocal(wx, wz) {
       const dx = wx - x, dz = wz - z;
-      return [dx * c + dz * s, -dx * s + dz * c];
+      locX = dx * c + dz * s;
+      locZ = -dx * s + dz * c;
     }
 
     g.__seaCave = {
@@ -347,26 +348,30 @@
       halfW: HALF_W, depth: DEPTH, mouthX: MOUTH_X, ceilY: CEIL_Y, floorY: FLOOR_Y,
       throat: THROAT,
       approach: approach, beauty: beauty, interior: interior,
-      oculi: OCULI.map(function (o) { return { x: o.x, z: o.z, r: o.r }; }),
+      oculi: (function () {
+        const list = [];
+        for (let i = 0; i < OCULI.length; i++) list.push({ x: OCULI[i].x, z: OCULI[i].z, r: OCULI[i].r });
+        return list;
+      })(),
       splash: { x: mouthWorld[0], z: mouthWorld[1], r: 5.4 },
       interiorSplash: { x: oculusSplash[0], z: oculusSplash[1], r: 3.4 },
       contains: function (wx, wz) {
-        const L = toLocal(wx, wz);
-        return floorAtLocal(L[0], L[1]) != null;
+        toLocal(wx, wz);
+        return floorAtLocal(locX, locZ) != null;
       },
       floorAt: function (wx, wz) {
-        const L = toLocal(wx, wz);
-        const f = floorAtLocal(L[0], L[1]);
+        toLocal(wx, wz);
+        const f = floorAtLocal(locX, locZ);
         return f == null ? null : y + f;
       },
       ceilAt: function (wx, wz) {
-        const L = toLocal(wx, wz);
-        const cY = ceilAtLocal(L[0], L[1]);
+        toLocal(wx, wz);
+        const cY = ceilAtLocal(locX, locZ);
         return cY == null ? null : y + cY;
       },
       inMouthWash: function (wx, wz) {
-        const L = toLocal(wx, wz);
-        return L[0] > MOUTH_X - THROAT - 0.5 && L[0] < MOUTH_X + 5 && Math.abs(L[1]) < HALF_W * 0.85;
+        toLocal(wx, wz);
+        return locX > MOUTH_X - THROAT - 0.5 && locX < MOUTH_X + 5 && Math.abs(locZ) < HALF_W * 0.85;
       }
     };
     return g.__seaCave;

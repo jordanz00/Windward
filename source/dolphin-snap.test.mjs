@@ -4,9 +4,9 @@
 import { readFileSync } from 'fs';
 import vm from 'vm';
 
-const fish = readFileSync(new URL('./fish.js', import.meta.url), 'utf8');
-const app = readFileSync(new URL('./app.js', import.meta.url), 'utf8');
-const shaders = readFileSync(new URL('./shaders.js', import.meta.url), 'utf8');
+const fish = ['fish-mesh.js','fish.js','fish-wgsl.js'].map((file) => readFileSync(new URL('./' + file, import.meta.url), 'utf8')).join('\n');
+const app = ['terrain-mesh.js','wave.js','ui.js','walk.js','input.js','places.js','app.js'].map((file) => readFileSync(new URL('./' + file, import.meta.url), 'utf8')).join('\n');
+const shaders = ['shader-lib.js','shader-geo.js','shader-air.js','shader-water.js','shaders.js'].map((name) => readFileSync(new URL('./' + name, import.meta.url), 'utf8')).join('\n');
 let failed = 0;
 function check(name, cond, detail) {
   if (cond) console.log('ok  ' + name);

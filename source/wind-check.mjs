@@ -77,7 +77,7 @@ check('the swell remains when the crest is dropped', Math.hypot(far[0], far[1]) 
 const later = ctx.envCrownShift(0, 0, 8, 1, 0.8, 1, t + 4, 0.2);
 check('the gust moves', Math.hypot(later[0] - here[0], later[2] - here[2]) > 0.01);
 
-const wgsl = readFileSync(new URL('./shaders.js', import.meta.url), 'utf8');
+const wgsl = ['shader-lib.js','shader-geo.js','shader-air.js','shader-water.js','shaders.js'].map((name) => readFileSync(new URL('./' + name, import.meta.url), 'utf8')).join('\n');
 check('leaf F0 stays 0.007', wgsl.includes('vec3<f32>(0.007)'));
 check('leaf spec stays 0.04', wgsl.includes('mix(2.15, 0.04, leafK)'));
 check('crown gloss stays off', wgsl.includes('crownGloss = 0.0'));

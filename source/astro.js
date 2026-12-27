@@ -340,7 +340,7 @@ function astroGalactic(ra, dec) {
 function astroB64(s) {
   const bin = atob(s);
   const raw = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) raw[i] = bin.charCodeAt(i);
+  for (let i = 0, n = bin.length; i < n; i++) raw[i] = bin.charCodeAt(i);
   return raw;
 }
 function astroCatalog() {
@@ -349,7 +349,9 @@ function astroCatalog() {
   try {
     const sb = astroB64(ASTRO_STARS_B64);
     const sv = new DataView(sb.buffer, sb.byteOffset, sb.byteLength);
-    for (let i = 0; i < sb.length; i += 6) {
+    const stride = typeof ASTRO_STAR_STRIDE === 'number' ? ASTRO_STAR_STRIDE : 6;
+    stars.length = 0;
+    for (let i = 0; i + stride <= sb.length; i += stride) {
       stars.push({
         ra: sv.getUint16(i, true) / 65535 * Math.PI * 2,
         dec: sv.getInt16(i + 2, true) / 32767 * 90 * Math.PI / 180,
@@ -451,22 +453,24 @@ function astroSync(env) {
   const sky = astroAt(astroDateAtLocalHour(env.hour));
   const B = sky.basis;
   let moon, sun, illum, real, rad, phase;
+  moon = env.moon && env.moon.length === 3 ? env.moon : (env.moon = [0, 0, 0]);
+  sun = env.astroSun || (env.astroSun = [0, 0, 0]);
   if (env.realMoon === false) {
     const staged = envSunAt(env.hour + 12.6);
     const len = Math.hypot(staged[0], staged[1], staged[2]) || 1;
-    moon = [staged[0] / len, staged[1] / len, staged[2] / len];
-    sun = [-moon[0], -moon[1], -moon[2]];
+    moon[0] = staged[0] / len; moon[1] = staged[1] / len; moon[2] = staged[2] / len;
+    sun[0] = -moon[0]; sun[1] = -moon[1]; sun[2] = -moon[2];
     illum = 1; real = 0; rad = 0.00465; phase = 0.5;
   } else {
-    moon = sky.moonDir; sun = sky.sunDir;
+    moon[0] = sky.moonDir[0]; moon[1] = sky.moonDir[1]; moon[2] = sky.moonDir[2];
+    sun[0] = sky.sunDir[0]; sun[1] = sky.sunDir[1]; sun[2] = sky.sunDir[2];
     illum = sky.illum; real = 1; rad = sky.rad; phase = sky.phase;
   }
   env.moon = moon;
-  env.astro = {
-    lst: sky.lst, illum: illum, rad: rad, real: real, sun: sun, moonK: 0,
-    ex: B.ex, ez: B.ez, nx: B.nx, nz: B.nz,
-    alt: Math.asin(astroClamp(moon[1], -1, 1)), az: sky.az,
-    ra: sky.ra, dec: sky.dec, dist: sky.dist, phase: phase
-  };
+  const astro = env.astro || (env.astro = {});
+  astro.lst = sky.lst; astro.illum = illum; astro.rad = rad; astro.real = real; astro.sun = sun; astro.moonK = 0;
+  astro.ex = B.ex; astro.ez = B.ez; astro.nx = B.nx; astro.nz = B.nz;
+  astro.alt = Math.asin(astroClamp(moon[1], -1, 1)); astro.az = sky.az;
+  astro.ra = sky.ra; astro.dec = sky.dec; astro.dist = sky.dist; astro.phase = phase;
   if (typeof window !== 'undefined') window.__astro = env.astro;
 }

@@ -331,14 +331,15 @@ function BugLife(world, blooms, perch) {
   if (!S.shade.length) S.shade = S.edge;
   const A = this.agents = [];
   this.first = [];
-  BUGS.forEach((B, sp) => {
+  for (let sp = 0; sp < BUGS.length; sp++) {
+    const B = BUGS[sp];
     this.first.push(A.length);
     for (let i = 0; i < B.n; i++) {
       const t = B.tints[(rnd() * B.tints.length) | 0];
       A.push({ sp: sp, on: false, seed: rnd(), sc: 0.85 + rnd() * 0.3, tint: t, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: rnd() * 6.28, pitch: 0, roll: 0,
         st: 0, t: rnd() * 3, k: 0, ph: rnd() * 6, gait: 0, wing: 0, amp: 0, sweep: 0, glow: t[3] || 0, hx: 1e9, hy: 0, hz: 0, group: (i / 30) | 0, wait: rnd() * 2 });
     }
-  });
+  }
   this.first.push(A.length);
   this.lvl = new Float32Array(BUGS.length);
   this.counts = new Int32Array(22); this.starts = new Int32Array(22);
@@ -359,7 +360,7 @@ BugLife.prototype.fly = function (a, tx, ty, tz, vmax, acc, dt) {
 };
 // Shared wind: small insects drift; larger ones compensate and only get shoved by gusts.
 BugLife.prototype.blow = function (a, k, dt) {
-  const sim = envSimHooks();
+  const sim = this.hooks || envSimHooks();
   const speed = envSimWindAt(a.x, a.z);
   const base = sim.speed * 0.35;
   const gust = Math.max(0, speed - base);
@@ -413,7 +414,7 @@ BugLife.prototype.newHome = function (a, cx, cz) {
 // How much of each kind is out, from the hour, the rain, the wind, the cloud,
 // and plant vigor at the observer (food/cover from the living field).
 BugLife.prototype.levels = function () {
-  const sim = envSimHooks();
+  const sim = this.hooks || envSimHooks();
   const sy = sim.sunY, day = smooth01(0.0, 0.25, sy), low = smooth01(0.5, 0.18, sy) * smooth01(-0.1, 0.0, sy);
   const dark = smooth01(0.08, -0.06, sy), dry = 1 - Math.min(1, sim.rain * 3), calm = 1 - smooth01(7, 12, sim.speed), bright = 1 - 0.6 * sim.cover;
   // Morning ramp: insects wake gradually after first light.
@@ -439,9 +440,16 @@ BugLife.prototype.levels = function () {
 BugLife.prototype.update = function (dt, time, cx, cy, cz) {
   if (typeof fieldHabitatAt === 'function') this.place = fieldHabitatAt(cx, cz);
   this.time = time; this.cx = cx; this.cy = cy; this.cz = cz;
+  const hooks = envSimHooks();
+  this.hooks = hooks;
+  this.rainIn = wwWeatherDrop(hooks.rain || 0, 0, 'air') > 0.55;
+  this.cover = hooks.cover;
   this.levels();
-  const rnd = this.rnd, heard = this.heard = {};
-  for (const a of this.agents) {
+  const rnd = this.rnd, heard = this.heard;
+  for (const k in heard) delete heard[k];
+  const agents = this.agents;
+  for (let i = 0; i < agents.length; i++) {
+    const a = agents[i];
     const B = BUGS[a.sp], out = a.seed < this.lvl[a.sp] * 1.02;
     const far = Math.hypot(a.hx - cx, a.hz - cz) > B.reach * 1.3;
     if (!out || far) {
@@ -476,10 +484,10 @@ BugLife.prototype.dragonfly = function (a, dt, B) {
     if (a.k > 0) { const s = Math.min(a.k, dt * 8); a.yaw += s * a.dir; a.k -= s; }
     else if (rnd() < dt * (slim ? 0.55 : 0.85)) { a.k = 0.4 + rnd() * (slim ? 0.9 : 1.6); a.dir = rnd() < 0.5 ? -1 : 1; }
     const gust = this.blow(a, slim ? 0.02 : 0.04, dt);
-    const rainIn = wwWeatherDrop(envSimHooks().rain || 0, 0, 'air') > 0.55;
+    const rainIn = this.rainIn;
     if (gust > 10 || rainIn) { a.st = 2; a.t = 4 + rnd() * 5; }
     else if (a.t < 0) {
-      if (rnd() < (slim ? 0.55 : 0.18) || envSimHooks().cover > 0.75) { a.st = 2; a.t = 5 + rnd() * 4; }
+      if (rnd() < (slim ? 0.55 : 0.18) || this.cover > 0.75) { a.st = 2; a.t = 5 + rnd() * 4; }
       else {
         a.st = 1; a.t = slim ? 3 + rnd() * 3 : 4 + rnd() * 4;
         for (let k = 0; k < 6; k++) {
@@ -536,7 +544,7 @@ BugLife.prototype.butterfly = function (a, dt) {
     a.x += Math.cos(a.yaw) * sp * dt; a.z += Math.sin(a.yaw) * sp * dt;
     a.y = Math.max(this.ground(a.x, a.z) + 0.05, a.by + 0.022 * Math.sin(a.ph + 1.1) * Math.min(1, d * 2.5));
     const gust = this.blow(a, 0.14, dt);
-    const rainIn = wwWeatherDrop(envSimHooks().rain || 0, 0, 'air') > 0.55;
+    const rainIn = this.rainIn;
     a.pitch = 0.25 + 0.28 * Math.sin(a.ph); a.roll = Math.max(-0.55, Math.min(0.55, -a.k * 0.18));
     a.wing = 0.32; a.amp = 0.92; a.sweep = 0;
     if ((d < 0.035 && Math.abs(a.by - a.ty) < 0.035) || (gust > 10 && d < 0.55) || (rainIn && d < 1.1)) {
@@ -563,7 +571,7 @@ BugLife.prototype.bee = function (a, dt, B) {
     const d = this.fly(a, S[i] + ox + weave * S[i + 4], S[i + 1] + 0.04 + Math.abs(weave) * 0.3, S[i + 2] + oz - weave * S[i + 3],
       a.k > 0 ? 0.85 : (moth ? 3.2 : 4.0), moth ? 11 : 14, dt);
     const gust = this.blow(a, moth ? 0.06 : 0.035, dt);
-    const rainIn = !moth && d < 0.8 && wwWeatherDrop(envSimHooks().rain || 0, 0, 'air') > 0.55;
+    const rainIn = !moth && d < 0.8 && this.rainIn;
     if (d < 0.055 || a.t < -9 || (gust > 10 && d < 0.45 && !moth) || rainIn) {
       a.st = (gust > 10 || rainIn) && !moth ? 2 : 1;
       a.t = (gust > 10 || rainIn) ? 2.5 + rnd() * 5 : 0.35 + rnd() * (moth ? 2.8 : 1.0);
@@ -593,7 +601,7 @@ BugLife.prototype.gnat = function (a, dt, B) {
     // Irregular swarm centroid — slow drift, not a perfect circle.
     cx = s.x + Math.sin(t * 0.19 + s.seed * 9) * 0.55 + Math.sin(t * 0.07 + s.seed) * 0.2;
     cz = s.z + Math.cos(t * 0.15 + s.seed * 5) * 0.55 + Math.cos(t * 0.11 + s.seed * 2) * 0.18;
-    const sim = envSimHooks();
+    const sim = this.hooks || envSimHooks();
     cy = this.ground(cx, cz) + 1.35 + 0.35 * Math.sin(t * 0.12 + s.seed * 7) + 0.15 * sim.humid;
     r = 0.24 + 0.16 * Math.sin(t * 0.27 + s.seed * 3);
     const g = envSimWindAt(cx, cz), flick = Math.max(0, g - sim.speed) * 0.08;
@@ -682,7 +690,9 @@ BugLife.prototype.firefly = function (a, dt) {
 BugLife.prototype.collect = function (out, vp, ex, ey, ez, pxw, ranges) {
   const counts = this.counts, starts = this.starts;
   counts.fill(0);
-  for (const a of this.agents) {
+  const agents = this.agents;
+  for (let i = 0; i < agents.length; i++) {
+    const a = agents[i];
     a.slot = -1;
     if (!a.on) continue;
     const B = BUGS[a.sp], L = B.len * a.sc, x = a.x, y = a.y, z = a.z, dist = Math.hypot(x - ex, y - ey, z - ez);
@@ -695,7 +705,8 @@ BugLife.prototype.collect = function (out, vp, ex, ey, ez, pxw, ranges) {
     counts[a.slot]++;
   }
   const draws = wwBuildDraws(counts, starts, ranges, this._draws || (this._draws = []), 22);
-  for (const a of this.agents) {
+  for (let i = 0; i < agents.length; i++) {
+    const a = agents[i];
     if (a.slot < 0) continue;
     const t = starts[a.slot]++ * BUG_STRIDE;
     out[t] = a.x; out[t + 1] = a.y; out[t + 2] = a.z; out[t + 3] = a.yaw;
@@ -713,7 +724,9 @@ BugLife.prototype.collect = function (out, vp, ex, ey, ez, pxw, ranges) {
 // For captures: the nearest animal of a kind, in a given state if one is asked for.
 BugLife.prototype.find = function (id, st) {
   let best = null, bd = 1e9;
-  for (const a of this.agents) {
+  const agents = this.agents;
+  for (let i = 0; i < agents.length; i++) {
+    const a = agents[i];
     if (!a.on || BUGS[a.sp].id !== id || (st != null && a.st !== st)) continue;
     const d = Math.hypot(a.x - this.cx, a.z - this.cz);
     if (d < bd) { bd = d; best = a; }

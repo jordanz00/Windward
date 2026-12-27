@@ -15,8 +15,8 @@ import { fileURLToPath } from 'url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
 const islandSrc = read('source/island.js');
-const appSrc = read('source/app.js');
-const worldSrc = read('source/world-gen.js');
+const appSrc = ['terrain-mesh.js','wave.js','ui.js','walk.js','input.js','places.js','app.js'].map((file) => read('source/' + file)).join('\n');
+const worldSrc = ['plant-mesh.js','world-gen.js'].map((file) => read('source/' + file)).join('\n');
 const buildSrc = read('source/build.mjs');
 
 let failed = 0;
@@ -408,7 +408,7 @@ assert(islandSrc.includes('H += beachDetail('), 'beach detail is applied in the 
 
 // Photorealism P0-B shoreline silhouette contract (audit §10). No Phase 1 PBR/textures.
 {
-  const shaderSrc = read('source/shaders.js');
+  const shaderSrc = ['shader-lib.js','shader-geo.js','shader-air.js','shader-water.js','shaders.js'].map((name) => read('source/' + name)).join('\n');
   assert(islandSrc.includes('function shoreSilhouette('), 'P0-B shoreSilhouette helper exists');
   assert(islandSrc.includes('H = shoreSilhouette('), 'P0-B shoreSilhouette is applied in the heightfield');
   assert(islandSrc.includes('noseToe'), 'P0-B headland nose toe fade exists');

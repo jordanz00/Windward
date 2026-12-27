@@ -7,9 +7,9 @@ import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const fish = readFileSync(join(root, 'source/fish.js'), 'utf8');
+const fish = ['fish-mesh.js','fish.js','fish-wgsl.js'].map((file) => readFileSync(join(root, 'source', file), 'utf8')).join('\n');
 const island = readFileSync(join(root, 'source/island.js'), 'utf8');
-const uw = readFileSync(join(root, 'source/underwater.js'), 'utf8');
+const uw = ['underwater-wgsl.js','underwater.js'].map((file) => readFileSync(join(root, 'source', file), 'utf8')).join('\n');
 const health = readFileSync(join(root, 'source/health-gate.mjs'), 'utf8');
 const brief = readFileSync(join(root, 'docs/agent-system/briefs/2026-12-16-tideglass-phase-d-cave.md'), 'utf8');
 

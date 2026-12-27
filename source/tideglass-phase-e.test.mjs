@@ -7,10 +7,10 @@ import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const shaders = readFileSync(join(root, 'source/shaders.js'), 'utf8');
-const sky = readFileSync(join(root, 'source/sky.js'), 'utf8');
-const app = readFileSync(join(root, 'source/app.js'), 'utf8');
-const uw = readFileSync(join(root, 'source/underwater.js'), 'utf8');
+const shaders = ['shader-lib.js','shader-geo.js','shader-air.js','shader-water.js','shaders.js'].map((name) => readFileSync(join(root, 'source', name), 'utf8')).join('\n');
+const sky = ['sky-lut.js','sky.js','sky-wgsl.js'].map((file) => readFileSync(join(root, 'source', file), 'utf8')).join('\n');
+const app = ['terrain-mesh.js','wave.js','ui.js','walk.js','input.js','places.js','app.js'].map((file) => readFileSync(join(root, 'source', file), 'utf8')).join('\n');
+const uw = ['underwater-wgsl.js','underwater.js'].map((file) => readFileSync(join(root, 'source', file), 'utf8')).join('\n');
 const health = readFileSync(join(root, 'source/health-gate.mjs'), 'utf8');
 
 test('Phase E: bloom stays a tight 4-tap, and the old star-ghost ring stays removed', () => {

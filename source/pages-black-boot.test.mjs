@@ -9,8 +9,8 @@ import { fileURLToPath } from 'url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const build = readFileSync(join(root, 'source/build.mjs'), 'utf8');
 const css = readFileSync(join(root, 'source/ui.css'), 'utf8');
-const app = readFileSync(join(root, 'source/app.js'), 'utf8');
-const shore = readFileSync(join(root, 'source/shore.js'), 'utf8');
+const app = ['terrain-mesh.js','wave.js','ui.js','walk.js','input.js','places.js','app.js'].map((file) => readFileSync(join(root, 'source', file), 'utf8')).join('\n');
+const shore = ['shore-wgsl.js','shore.js'].map((file) => readFileSync(join(root, 'source', file), 'utf8')).join('\n');
 const health = readFileSync(join(root, 'source/health-gate.mjs'), 'utf8');
 
 test('bootcover exists in shell and CSS; lifts on first present', () => {

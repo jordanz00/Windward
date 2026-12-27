@@ -16,15 +16,31 @@ const BINDING = {
 };
 // A bind group layout from a word, one letter a binding, numbered from `first`.
 function layoutOf(device, stages, word, first) {
-  return device.createBindGroupLayout({ entries: [...word].map((k, i) => BINDING[k] && { binding: (first || 0) + i, visibility: stages, ...BINDING[k] }).filter(Boolean) });
+  const entries = [];
+  const base = first || 0;
+  for (let i = 0; i < word.length; i++) {
+    const spec = BINDING[word[i]];
+    if (!spec) continue;
+    const entry = { binding: base + i, visibility: stages };
+    if (spec.buffer) entry.buffer = spec.buffer;
+    if (spec.texture) entry.texture = spec.texture;
+    if (spec.sampler) entry.sampler = spec.sampler;
+    if (spec.storageTexture) entry.storageTexture = spec.storageTexture;
+    entries.push(entry);
+  }
+  return device.createBindGroupLayout({ entries: entries });
 }
 // A bind group from its resources in binding order. A buffer is wrapped on the way, and a
 // null stands where the layout has a dash.
 function groupOf(device, layout, list, first) {
-  return device.createBindGroup({
-    layout: layout,
-    entries: list.map((r, i) => r && { binding: (first || 0) + i, resource: r instanceof GPUBuffer ? { buffer: r } : r }).filter(Boolean)
-  });
+  const entries = [];
+  const base = first || 0;
+  for (let i = 0; i < list.length; i++) {
+    const r = list[i];
+    if (!r) continue;
+    entries.push({ binding: base + i, resource: r instanceof GPUBuffer ? { buffer: r } : r });
+  }
+  return device.createBindGroup({ layout: layout, entries: entries });
 }
 // A texture to draw into. It can be read afterwards unless `usage` says otherwise, and
 // holds `samples` samples to the pixel when that is given.

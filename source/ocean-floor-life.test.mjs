@@ -10,12 +10,12 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
 
-const uw = read('source/underwater.js');
-const fish = read('source/fish.js');
-const shaders = read('source/shaders.js');
-const app = read('source/app.js');
+const uw = ['underwater-wgsl.js','underwater.js'].map((file) => read('source/' + file)).join('\n');
+const fish = ['fish-mesh.js','fish.js','fish-wgsl.js'].map((file) => read('source/' + file)).join('\n');
+const shaders = ['shader-lib.js','shader-geo.js','shader-air.js','shader-water.js','shaders.js'].map((name) => read('source/' + name)).join('\n');
+const app = ['terrain-mesh.js','wave.js','ui.js','walk.js','input.js','places.js','app.js'].map((file) => read('source/' + file)).join('\n');
 const ocean = read('source/ocean.js');
-const shore = read('source/shore.js');
+const shore = ['shore-wgsl.js','shore.js'].map((file) => read('source/' + file)).join('\n');
 
 test('full-heightfield floor cover plants beyond the east reef ring', () => {
   assert.match(uw, /Full heightfield floor cover/);

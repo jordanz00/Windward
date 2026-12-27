@@ -8,8 +8,8 @@ import { fileURLToPath } from 'url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const cave = readFileSync(join(root, 'source/sea-cave.js'), 'utf8');
-const app = readFileSync(join(root, 'source/app.js'), 'utf8');
-const shaders = readFileSync(join(root, 'source/shaders.js'), 'utf8');
+const app = ['terrain-mesh.js','wave.js','ui.js','walk.js','input.js','places.js','app.js'].map((file) => readFileSync(join(root, 'source', file), 'utf8')).join('\n');
+const shaders = ['shader-lib.js','shader-geo.js','shader-air.js','shader-water.js','shaders.js'].map((name) => readFileSync(join(root, 'source', name), 'utf8')).join('\n');
 const build = readFileSync(join(root, 'source/build.mjs'), 'utf8');
 const health = readFileSync(join(root, 'source/health-gate.mjs'), 'utf8');
 

@@ -16,9 +16,9 @@ import { fileURLToPath } from 'url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
 const oceanSrc = read('source/ocean.js');
-const shoreSrc = read('source/shore.js');
-const shaderSrc = read('source/shaders.js');
-const appSrc = read('source/app.js');
+const shoreSrc = ['shore-wgsl.js','shore.js'].map((file) => read('source/' + file)).join('\n');
+const shaderSrc = ['shader-lib.js','shader-geo.js','shader-air.js','shader-water.js','shaders.js'].map((name) => read('source/' + name)).join('\n');
+const appSrc = ['terrain-mesh.js','wave.js','ui.js','walk.js','input.js','places.js','app.js'].map((file) => read('source/' + file)).join('\n');
 const api = new Function(`${oceanSrc}\nreturn { makeOceanH0, oceanIfft2 };`)();
 
 const N = 128;

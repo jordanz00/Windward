@@ -19,8 +19,8 @@ import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const shaderSrc = readFileSync(join(root, 'source/shaders.js'), 'utf8');
-const appSrc = readFileSync(join(root, 'source/app.js'), 'utf8');
+const shaderSrc = ['shader-lib.js','shader-geo.js','shader-air.js','shader-water.js','shaders.js'].map((name) => readFileSync(join(root, 'source', name), 'utf8')).join('\n');
+const appSrc = ['terrain-mesh.js','wave.js','ui.js','walk.js','input.js','places.js','app.js'].map((file) => readFileSync(join(root, 'source', file), 'utf8')).join('\n');
 
 let failed = 0;
 function fail(msg) {

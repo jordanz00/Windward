@@ -33,12 +33,12 @@ function wwScaleCreate() {
 }
 
 // Shorter windows while under the floor so a stall sheds load before a full second.
-function wwScaleSampleMs(fps) {
+function wwScaleWindow(fps) {
   if (!(fps > 0) || fps !== fps) return 1000;
-  if (fps < WW_FPS_TARGET) return 300;
-  if (fps < 34) return 600;
-  return 1000;
+  return fps < WW_FPS_TARGET ? 300 : fps < 34 ? 600 : 1000;
 }
+function wwScaleSampleMs(fps) { return wwScaleWindow(fps); }
+function wwScaleFinite(fps) { return fps > 0 && fps === fps; }
 
 function wwScaleCut(s, fps, now) {
   if (!(fps < 32) || !(s.scale > 0.40) || s.lock) return 0;
@@ -57,8 +57,8 @@ function wwScaleCut(s, fps, now) {
 function wwScaleStep(s, fps, now) {
   s.resize = 0;
   s.reason = '';
-  s.sampleMs = wwScaleSampleMs(fps);
-  if (!(fps > 0) || fps !== fps) { s.reason = 'skip'; return s; }
+  s.sampleMs = wwScaleWindow(fps);
+  if (!wwScaleFinite(fps)) { s.reason = 'skip'; return s; }
   if (fps > 55) s.floor = 0;
   // Still below the floor after a fill-bound lock → unlock so pixels can cut again.
   if (s.lock && fps < 28) {
@@ -105,7 +105,7 @@ function wwScaleStep(s, fps, now) {
   if (changedPace) {
     s.prev = s.resize ? s.prev : 0;
     s.good = 0;
-    s.sampleMs = wwScaleSampleMs(fps);
+    s.sampleMs = wwScaleWindow(fps);
     return s;
   }
   if (s.prev && fps < s.prev * 1.04 && fps >= WW_FPS_TARGET) {

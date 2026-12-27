@@ -11,7 +11,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
 const mixSrc = read('source/audio-mix.js');
 const envSrc = read('source/env.js');
-const appSrc = read('source/app.js');
+const appSrc = ['terrain-mesh.js','wave.js','ui.js','walk.js','input.js','places.js','app.js'].map((file) => read('source/' + file)).join('\n');
 const audioSrc = read('source/audio.js');
 
 const ctx = { Math, Number, Infinity };
@@ -33,7 +33,7 @@ function near(a, b, eps) {
 }
 
 check('env sea formula still the live one', envSrc.includes('env.sea = (0.72 + 0.28 * (env.speed / 4.5)) * (1 + 0.75 * stormSea)'));
-check('frame asks wwAudioMix with dawn/cover/hour', appSrc.includes('dawn: dawnAmt, cover: sim.cover, hour: sim.hour'));
+check('frame asks wwAudioMix with dawn/cover/hour', appSrc.includes('audioMixIn.dawn = dawnAmt') && appSrc.includes('audioMixIn.cover = sim.cover') && appSrc.includes('audioMixIn.hour = sim.hour') && appSrc.includes('wwAudioMix(audioMixIn)'));
 check('frame drives setOceanMood', appSrc.includes('audio.setOceanMood(mix.oceanBright, mix.seaHear, dark)'));
 check('night music hush', appSrc.includes('musicVol * (1 - 0.42 * darkN)'));
 check('audio exposes setOceanMood', audioSrc.includes('api.setOceanMood = (bright, seaHear, dark)'));

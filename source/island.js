@@ -725,62 +725,30 @@ function buildWorldAsync(res, span, progress) {
   })();
 }
 
-function fieldSample(world, x, z) {
+// One bilinear read of a packed heightfield channel. Height, damp, coast, and
+// shore exposure share the same cell, so the four public samples stay in step.
+function fieldChannel(world, x, z, ch, outside) {
   const u = (x - world.org) / (world.span * 2) * (world.res - 1);
   const v = (z - world.org) / (world.span * 2) * (world.res - 1);
   const i = Math.floor(u), j = Math.floor(v);
-  if (i < 0 || j < 0 || i >= world.res - 1 || j >= world.res - 1) return -26;
+  if (i < 0 || j < 0 || i >= world.res - 1 || j >= world.res - 1) return outside;
   const fx = u - i, fz = v - j;
   const r = world.res;
   const d = world.data;
-  const a = d[(j * r + i) * 4], b = d[(j * r + i + 1) * 4];
-  const c = d[((j + 1) * r + i) * 4], e = d[((j + 1) * r + i + 1) * 4];
+  const a = d[(j * r + i) * 4 + ch], b = d[(j * r + i + 1) * 4 + ch];
+  const c = d[((j + 1) * r + i) * 4 + ch], e = d[((j + 1) * r + i + 1) * 4 + ch];
   return a + (b - a) * fx + (c - a) * fz + (a - b - c + e) * fx * fz;
 }
 
-function fieldDamp(world, x, z) {
-  const u = (x - world.org) / (world.span * 2) * (world.res - 1);
-  const v = (z - world.org) / (world.span * 2) * (world.res - 1);
-  const i = Math.floor(u), j = Math.floor(v);
-  if (i < 0 || j < 0 || i >= world.res - 1 || j >= world.res - 1) return 1;
-  const fx = u - i, fz = v - j;
-  const r = world.res;
-  const d = world.data;
-  const a = d[(j * r + i) * 4 + 1], b = d[(j * r + i + 1) * 4 + 1];
-  const c = d[((j + 1) * r + i) * 4 + 1], e = d[((j + 1) * r + i + 1) * 4 + 1];
-  return a + (b - a) * fx + (c - a) * fz + (a - b - c + e) * fx * fz;
-}
-
-function fieldSDist(world, x, z) {
-  const u = (x - world.org) / (world.span * 2) * (world.res - 1);
-  const v = (z - world.org) / (world.span * 2) * (world.res - 1);
-  const i = Math.floor(u), j = Math.floor(v);
-  if (i < 0 || j < 0 || i >= world.res - 1 || j >= world.res - 1) return 260;
-  const fx = u - i, fz = v - j;
-  const r = world.res;
-  const d = world.data;
-  const a = d[(j * r + i) * 4 + 2], b = d[(j * r + i + 1) * 4 + 2];
-  const c = d[((j + 1) * r + i) * 4 + 2], e = d[((j + 1) * r + i + 1) * 4 + 2];
-  return a + (b - a) * fx + (c - a) * fz + (a - b - c + e) * fx * fz;
-}
-
-function fieldShoreExp(world, x, z) {
-  const u = (x - world.org) / (world.span * 2) * (world.res - 1);
-  const v = (z - world.org) / (world.span * 2) * (world.res - 1);
-  const i = Math.floor(u), j = Math.floor(v);
-  if (i < 0 || j < 0 || i >= world.res - 1 || j >= world.res - 1) return 1;
-  const fx = u - i, fz = v - j;
-  const r = world.res;
-  const d = world.data;
-  const a = d[(j * r + i) * 4 + 3], b = d[(j * r + i + 1) * 4 + 3];
-  const c = d[((j + 1) * r + i) * 4 + 3], e = d[((j + 1) * r + i + 1) * 4 + 3];
-  return a + (b - a) * fx + (c - a) * fz + (a - b - c + e) * fx * fz;
-}
+function fieldSample(world, x, z) { return fieldChannel(world, x, z, 0, -26); }
+function fieldDamp(world, x, z) { return fieldChannel(world, x, z, 1, 1); }
+function fieldSDist(world, x, z) { return fieldChannel(world, x, z, 2, 260); }
+function fieldShoreExp(world, x, z) { return fieldChannel(world, x, z, 3, 1); }
 
 function fieldSlope(world, x, z) {
   const e = world.step;
-  const hx = fieldSample(world, x + e, z) - fieldSample(world, x - e, z);
-  const hz = fieldSample(world, x, z + e) - fieldSample(world, x, z - e);
+  const hx = fieldChannel(world, x + e, z, 0, -26) - fieldChannel(world, x - e, z, 0, -26);
+  const hz = fieldChannel(world, x, z + e, 0, -26) - fieldChannel(world, x, z - e, 0, -26);
   return Math.hypot(hx, hz) / (2 * e);
 }
 
@@ -791,6 +759,7 @@ function fieldSlope(world, x, z) {
 let climateWorld = null;
 const FIELD_MOIST_N = 48;
 
+const climateRatesOut = { A: 0, B: 0, eq: 0 };
 function fieldClimateRates(slope) {
   const rain = (typeof env !== 'undefined' && env.v) ? env.v[1] : 0;
   const sy = (typeof env !== 'undefined' && env.sun) ? Math.max(0, env.sun[1]) : 0;
@@ -799,7 +768,10 @@ function fieldClimateRates(slope) {
   const A = rain * 0.85;
   const B = 0.04 + sl * 0.55 + sy * (1 - cover) * 0.35;
   const k = A + B;
-  return { A: A, B: B, eq: k > 1e-8 ? A / k : 0 };
+  climateRatesOut.A = A;
+  climateRatesOut.B = B;
+  climateRatesOut.eq = k > 1e-8 ? A / k : 0;
+  return climateRatesOut;
 }
 
 function fieldClimateBind(world) {
@@ -861,14 +833,14 @@ function fieldMemoryAt(x, z) {
 
 // Coarse class. Coast distance is fieldSDist: positive at sea, negative on land.
 // fieldDamp stays the authored channel. Memory is the rain the ground still holds.
-function fieldHabitatAt(x, z) {
+function fieldHabitatAt(x, z, remembered) {
   const w = climateWorld;
   if (!w) return 'dry scrub';
   const h = fieldSample(w, x, z);
   const sl = fieldSlope(w, x, z);
   const coast = fieldSDist(w, x, z);
   const damp = fieldDamp(w, x, z);
-  const remembered = fieldMemoryAt(x, z);
+  if (remembered === undefined) remembered = fieldMemoryAt(x, z);
   const m = remembered == null ? 0.4 : remembered;
   if (h < -6 || coast > 80) return 'open ocean';
   if (h < -0.4 && coast > 0) return 'reef';
@@ -884,10 +856,10 @@ function fieldHabitatAt(x, z) {
 // growth/death yet — a 0..1 vigor that animals and placers can read. Ideal
 // moisture is habitat-specific; drought and saturation both hurt. Marine classes
 // return 0 so terrestrial consumers do not invent phantom forage at sea.
-function fieldPlantVigorAt(x, z) {
-  const remembered = fieldMemoryAt(x, z);
+function fieldPlantVigorAt(x, z, remembered) {
+  if (remembered === undefined) remembered = fieldMemoryAt(x, z);
   if (remembered == null) return 0.55;
-  const hab = fieldHabitatAt(x, z);
+  const hab = fieldHabitatAt(x, z, remembered);
   if (hab === 'open ocean' || hab === 'reef') return 0;
   let ideal = 0.52, width = 0.34;
   if (hab === 'wet forest' || hab === 'fresh water') { ideal = 0.72; width = 0.26; }

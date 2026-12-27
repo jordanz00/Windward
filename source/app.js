@@ -167,24 +167,6 @@ const VP = new Float32Array(16);
 const INV = new Float32Array(16);
 const RVP = new Float32Array(16);
 const SHVP = new Float32Array(16);
-function ortho(out, l, r, b, t, n, f) {
-  out.fill(0);
-  out[0] = 2 / (r - l);
-  out[5] = 2 / (t - b);
-  out[10] = 1 / (n - f);
-  out[12] = (l + r) / (l - r);
-  out[13] = (t + b) / (b - t);
-  out[14] = n / (n - f);
-  out[15] = 1;
-}
-function perspective(out, fovy, aspect, near, far) {
-  const f = 1 / Math.tan(fovy * 0.5);
-  const ri = 1 / (near - far);
-  out[0] = f / aspect; out[1] = 0; out[2] = 0; out[3] = 0;
-  out[4] = 0; out[5] = f; out[6] = 0; out[7] = 0;
-  out[8] = 0; out[9] = 0; out[10] = far * ri; out[11] = -1;
-  out[12] = 0; out[13] = 0; out[14] = near * far * ri; out[15] = 0;
-}
 // Karis 2014 Halton-23 subpixel jitter. Default on with TAA; ?taa=0 leaves the projection still.
 const HALTON23 = [
   [0.5, 1 / 3], [0.25, 2 / 3], [0.75, 1 / 9], [0.125, 4 / 9],
@@ -404,73 +386,6 @@ struct ReflV { @builtin(position) clip: vec4<f32> }
 }
 `;
 }
-function viewFrom(eye, right, up, fwd, out) {
-  const zx = -fwd[0], zy = -fwd[1], zz = -fwd[2];
-  out[0] = right[0]; out[1] = up[0]; out[2] = zx; out[3] = 0;
-  out[4] = right[1]; out[5] = up[1]; out[6] = zy; out[7] = 0;
-  out[8] = right[2]; out[9] = up[2]; out[10] = zz; out[11] = 0;
-  out[12] = -(right[0] * eye[0] + right[1] * eye[1] + right[2] * eye[2]);
-  out[13] = -(up[0] * eye[0] + up[1] * eye[1] + up[2] * eye[2]);
-  out[14] = -(zx * eye[0] + zy * eye[1] + zz * eye[2]);
-  out[15] = 1;
-}
-function matmul(a, b, o) {
-  for (let c = 0; c < 4; c++) {
-    const b0 = b[c * 4], b1 = b[c * 4 + 1], b2 = b[c * 4 + 2], b3 = b[c * 4 + 3];
-    o[c * 4] = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
-    o[c * 4 + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
-    o[c * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
-    o[c * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
-  }
-}
-function invert(a, o) {
-  const a00 = a[0], a01 = a[1], a02 = a[2], a03 = a[3];
-  const a10 = a[4], a11 = a[5], a12 = a[6], a13 = a[7];
-  const a20 = a[8], a21 = a[9], a22 = a[10], a23 = a[11];
-  const a30 = a[12], a31 = a[13], a32 = a[14], a33 = a[15];
-  const b00 = a00 * a11 - a01 * a10, b01 = a00 * a12 - a02 * a10, b02 = a00 * a13 - a03 * a10;
-  const b03 = a01 * a12 - a02 * a11, b04 = a01 * a13 - a03 * a11, b05 = a02 * a13 - a03 * a12;
-  const b06 = a20 * a31 - a21 * a30, b07 = a20 * a32 - a22 * a30, b08 = a20 * a33 - a23 * a30;
-  const b09 = a21 * a32 - a22 * a31, b10 = a21 * a33 - a23 * a31, b11 = a22 * a33 - a23 * a32;
-  let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
-  if (!det) return;
-  det = 1 / det;
-  o[0] = (a11 * b11 - a12 * b10 + a13 * b09) * det;
-  o[1] = (a02 * b10 - a01 * b11 - a03 * b09) * det;
-  o[2] = (a31 * b05 - a32 * b04 + a33 * b03) * det;
-  o[3] = (a22 * b04 - a21 * b05 - a23 * b03) * det;
-  o[4] = (a12 * b08 - a10 * b11 - a13 * b07) * det;
-  o[5] = (a00 * b11 - a02 * b08 + a03 * b07) * det;
-  o[6] = (a32 * b02 - a30 * b05 - a33 * b01) * det;
-  o[7] = (a20 * b05 - a22 * b02 + a23 * b01) * det;
-  o[8] = (a10 * b10 - a11 * b08 + a13 * b06) * det;
-  o[9] = (a01 * b08 - a00 * b10 - a03 * b06) * det;
-  o[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
-  o[11] = (a21 * b02 - a20 * b04 - a23 * b00) * det;
-  o[12] = (a11 * b07 - a10 * b09 - a12 * b06) * det;
-  o[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
-  o[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det;
-  o[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
-}
-
-function cameraVectors(yaw, pitch, fwd, right, up) {
-  const cp = Math.cos(pitch), sp = Math.sin(pitch);
-  const cy = Math.cos(yaw), sy = Math.sin(yaw);
-  fwd[0] = sy * cp; fwd[1] = sp; fwd[2] = -cy * cp;
-  right[0] = cy; right[1] = 0; right[2] = sy;
-  up[0] = right[1] * fwd[2] - right[2] * fwd[1];
-  up[1] = right[2] * fwd[0] - right[0] * fwd[2];
-  up[2] = right[0] * fwd[1] - right[1] * fwd[0];
-}
-// Positive roll drops the right side of the frame (bank into a right turn).
-function rollBasis(fwd, right, up, roll) {
-  if (!roll) return;
-  const c = Math.cos(roll), s = Math.sin(roll);
-  const rx = right[0], ry = right[1], rz = right[2];
-  const ux = up[0], uy = up[1], uz = up[2];
-  right[0] = rx * c + ux * s; right[1] = ry * c + uy * s; right[2] = rz * c + uz * s;
-  up[0] = ux * c - rx * s; up[1] = uy * c - ry * s; up[2] = uz * c - rz * s;
-}
 // View-only. Collision, spots, and the shadow eye stay on the logical camera.
 const present = { y: 0, pitch: 0, roll: 0 };
 // Play feel: aim* takes look deltas; yaw/pitch ease toward them (adaptive rate).
@@ -481,296 +396,6 @@ function snapCamFeel() {
   camFeel.x = camX; camFeel.y = camY; camFeel.z = camZ;
   camFeel.aimYaw = yaw; camFeel.aimPitch = pitch;
   camFeel.ready = 1;
-}
-function lookYP(dx, dy, dz) {
-  const horiz = Math.hypot(dx, dz) || 1e-4;
-  return [Math.atan2(dx, -dz), Math.atan2(dy, horiz)];
-}
-
-function gridMesh(n, heightAt) {
-  return rectMesh(n, n, heightAt);
-}
-// Same exponent the sea disk solves per frame, so packed rings land on seaRadius.
-function seaK(n) {
-  const sRing = 0.72 * (n - 1) / 8000;
-  let k = 5;
-  for (let i = 0; i < 6; i++) {
-    const ek = Math.exp(k), den = ek - 1;
-    k -= (k / den - sRing) / ((den - k * ek) / (den * den));
-    if (k < 2) k = 2;
-    if (k > 12) k = 12;
-  }
-  return k;
-}
-// Continuous nearshore packing: face length eases from 0.12 m at the crash zone
-// out to ~0.30 m by 130 m, then the stock radial disk. No hard 50/120 m cliff.
-function seaMesh(n) {
-  const k = seaK(n), ek = Math.exp(k);
-  const tOf = (r) => Math.log(1 + (r / 8000) * (ek - 1)) / k * 0.72;
-  const rad = (t) => t <= 0.72 ? 8000 * (Math.exp(k * t / 0.72) - 1) / (ek - 1) : 8000;
-  const ts = [];
-  for (let j = 0; j < n; j++) {
-    const t1 = j / (n - 1);
-    const r1 = rad(Math.min(t1, 0.72));
-    if (j > 0 && r1 < 140) {
-      const r0 = rad((j - 1) / (n - 1));
-      const u = Math.min(1, Math.max(0, (r1 - 35) / 95));
-      const edge = 0.12 + 0.18 * u * u * (3 - 2 * u);
-      const parts = Math.max(1, Math.ceil((r1 - r0) / edge));
-      for (let s = 1; s < parts; s++) ts.push(tOf(r0 + (r1 - r0) * s / parts));
-    }
-    ts.push(t1);
-  }
-  return rectMesh(n, ts.length, null, ts);
-}
-// Procedural open-ocean bed (matches shaders.js seaBedProc) for the abyss skirt mesh.
-function hash21xz(x, z) {
-  let p3x = (x * 0.1031) % 1; if (p3x < 0) p3x += 1;
-  let p3y = (z * 0.1031) % 1; if (p3y < 0) p3y += 1;
-  let p3z = (x * 0.1031) % 1; if (p3z < 0) p3z += 1;
-  const d = p3y * p3z + 33.33;
-  p3x = (p3x + d) % 1; if (p3x < 0) p3x += 1;
-  p3y = (p3y + d) % 1; if (p3y < 0) p3y += 1;
-  p3z = (p3z + d) % 1; if (p3z < 0) p3z += 1;
-  let o = ((p3x + p3y) * p3z) % 1; if (o < 0) o += 1;
-  return o;
-}
-function n2xz(x, z) {
-  const ix = Math.floor(x), iz = Math.floor(z);
-  const fx = x - ix, fz = z - iz;
-  const ux = fx * fx * (3 - 2 * fx), uz = fz * fz * (3 - 2 * fz);
-  const a = hash21xz(ix, iz), b = hash21xz(ix + 1, iz);
-  const c = hash21xz(ix, iz + 1), d = hash21xz(ix + 1, iz + 1);
-  return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
-}
-// Shared rock contract with island.js seaFloorRock / shaders.js seaFloorRockProc.
-function seaFloorRockProcCPU(x, z) {
-  if (typeof seaFloorRock === 'function') return seaFloorRock(x, z);
-  const wx = x + (n2xz(x * 0.0041 + 9.1, z * 0.0041 + 2.7) - 0.5) * 28;
-  const wz = z + (n2xz(x * 0.0037 + 1.4, z * 0.0037 + 6.3) - 0.5) * 28;
-  const r1 = 1 - Math.abs(n2xz(wx * 0.0095 + 1.7, wz * 0.0095) * 2 - 1);
-  const r2 = 1 - Math.abs(n2xz(wx * 0.028 + 2.1, wz * 0.031 + 0.4) * 2 - 1);
-  const r2b = 1 - Math.abs(n2xz(wx * 0.055 + 0.9, wz * 0.052 + 2.2) * 2 - 1);
-  const r3 = 1 - Math.abs(n2xz(wx * 0.12 + 0.6, wz * 0.13 + 1.9) * 2 - 1);
-  let rock = (r1 * r1 - 0.42) * 2.9 + (n2xz(wx * 0.0062 + 4.2, wz * 0.0062 + 0.8) - 0.5) * 2.05;
-  rock += (r2 * r2 - 0.45) * 2.35 + (r2b * r2b - 0.48) * 1.55;
-  rock += (n2xz(wx * 0.045 + 3.3, wz * 0.042) - 0.5) * 1.25;
-  rock += (n2xz(wx * 0.07 + 8.4, wz * 0.066 + 1.1) - 0.5) * 0.95;
-  rock += (n2xz(wx * 0.092 + 4.7, wz * 0.088 + 2.6) - 0.5) * 0.85;
-  rock += (r3 * r3 - 0.5) * 0.95 + (n2xz(wx * 0.32 + 5, wz * 0.29) - 0.5) * 0.38;
-  rock += (n2xz(wx * 0.21 + 1.3, wz * 0.19 + 7.2) - 0.5) * 0.42;
-  rock += (n2xz(wx * 0.18 + 2.2, wz * 0.17 + 0.4) - 0.5) * 1.15;
-  rock += (n2xz(wx * 0.26 + 6.1, wz * 0.24 + 3.8) - 0.5) * 0.85;
-  rock += (n2xz(wx * 0.38 + 0.7, wz * 0.35 + 4.4) - 0.5) * 0.55;
-  rock += (n2xz(wx * 0.47 + 3.9, wz * 0.44 + 1.2) - 0.5) * 0.35;
-  const sx = wx + (n2xz(wx * 0.011 + 12.4, wz * 0.011 + 3.1) - 0.5) * 14;
-  const sz = wz + (n2xz(wx * 0.013 + 0.8, wz * 0.013 + 9.7) - 0.5) * 14;
-  const fault = 1 - Math.abs(n2xz(sx * 0.017 + sz * 0.004 + 5.5, sz * 0.019 - sx * 0.003 + 2.1) * 2 - 1);
-  rock += (fault * fault - 0.45) * 1.85;
-  const block = 1 - Math.abs(n2xz(sx * 0.038 + 7.2, sz * 0.041 + 1.6) * 2 - 1);
-  rock += (block * block - 0.5) * 1.35;
-  rock += (n2xz(wx * 0.58 + 2.8, wz * 0.55 + 6.1) - 0.5) * 0.28;
-  rock += (n2xz(wx * 0.71 + 4.1, wz * 0.68 + 0.3) - 0.5) * 0.18;
-  rock += (n2xz(x * 0.0018 + 15.0, z * 0.0018 + 4.0) - 0.5) * 1.4;
-  return rock;
-}
-function seaFloorSedimentProcCPU(x, z) {
-  if (typeof seaFloorSediment === 'function') return seaFloorSediment(x, z);
-  const wx = x + (n2xz(x * 0.0028 + 11.2, z * 0.0028 + 4.6) - 0.5) * 40;
-  const wz = z + (n2xz(x * 0.0031 + 2.9, z * 0.0031 + 8.1) - 0.5) * 40;
-  const basin = n2xz(wx * 0.0045 + 1.1, wz * 0.0045 + 3.7);
-  const basin2 = n2xz(wx * 0.009 + 6.4, wz * 0.0085 + 0.5);
-  const pocket = n2xz(wx * 0.022 + 3.8, wz * 0.02 + 9.2);
-  const u = Math.max(0, Math.min(1, (basin * 0.55 + basin2 * 0.30 + pocket * 0.15 - 0.40) / 0.26));
-  return u * u * (3 - 2 * u);
-}
-function seaFloorSandRippleProcCPU(x, z) {
-  if (typeof seaFloorSandRipple === 'function') return seaFloorSandRipple(x, z);
-  return (n2xz(x * 0.035 + 2.1, z * 0.032 + 4.4) - 0.5) * 0.72
-    + (n2xz(x * 0.08 + 1.7, z * 0.075 + 0.9) - 0.5) * 0.38
-    + (n2xz(x * 0.16 + 5.2, z * 0.15 + 3.1) - 0.5) * 0.18
-    + (n2xz(x * 0.011 + 8.4, z * 0.01 + 1.5) - 0.5) * 0.7
-    + (n2xz(x * 0.0055 + 12.2, z * 0.0052 + 0.7) - 0.5) * 0.5;
-}
-function seaFloorGeologyProcCPU(x, z) {
-  if (typeof seaFloorGeology === 'function') return seaFloorGeology(x, z);
-  const sed = seaFloorSedimentProcCPU(x, z);
-  const rock = seaFloorRockProcCPU(x, z);
-  const sand = seaFloorSandRippleProcCPU(x, z);
-  return rock * (1 - sed * 0.12) + sand * sed;
-}
-function seaBedProcCPU(x, z) {
-  const r = Math.hypot(x, z);
-  // Field-like radial continuation (matches coastHeight base + shared geology) so the
-  // SPAN skirt blend is continuous — closes the old ~7–10 m rim cliff.
-  let fieldLike = -4.2 - Math.max(0, r - 140) * 0.072;
-  fieldLike += (n2xz(x * 0.012 + 3, z * 0.012) - 0.5) * 0.55;
-  fieldLike += seaFloorGeologyProcCPU(x, z);
-  // Far-ocean character beyond the island domain.
-  let ocean = -12.5 - r * 0.009 - Math.pow(r * 0.0011, 1.35) * 6;
-  ocean += (n2xz(x * 0.0014, z * 0.0014) - 0.5) * 14;
-  ocean += (n2xz(x * 0.0038 + 7.2, z * 0.0038 + 1.1) - 0.5) * 7;
-  ocean += (n2xz(x * 0.0095 + 4.1, z * 0.0095 + 1.7) - 0.5) * 3.2;
-  ocean += (n2xz(x * 0.028 + 2, z * 0.028 + 9) - 0.5) * 1.1;
-  ocean += (n2xz(x * 0.085, z * 0.085) - 0.5) * 0.28;
-  const mound = Math.max(0, Math.min(1, (n2xz(x * 0.0042 + 11, z * 0.0042 + 3) - 0.72) / 0.2));
-  ocean += mound * mound * 4.5;
-  ocean += seaFloorGeologyProcCPU(x, z);
-  ocean = Math.min(ocean, -1.8);
-  // 0 at SPAN (560), 1 by ~1100 m — prefer fieldLike across the blend, ocean farther out.
-  const t = Math.max(0, Math.min(1, (r - 560) / 540));
-  const toOcean = t * t * (3 - 2 * t);
-  return fieldLike * (1 - toOcean) + ocean * toOcean;
-}
-// Annulus from r0..r1 so the open-ocean bed continues past the island terrain mesh.
-function annulusMesh(nTheta, nRad, r0, r1, heightAt) {
-  const nT = Math.max(8, nTheta | 0), nR = Math.max(2, nRad | 0);
-  const pos = new Float32Array(nT * nR * 3);
-  const idx = new Uint32Array((nT) * (nR - 1) * 6);
-  let t = 0;
-  for (let j = 0; j < nR; j++) {
-    const v = j / (nR - 1);
-    const r = r0 + (r1 - r0) * v;
-    for (let i = 0; i < nT; i++) {
-      const a = (i / nT) * Math.PI * 2;
-      const x = Math.cos(a) * r, z = Math.sin(a) * r;
-      const o = (j * nT + i) * 3;
-      pos[o] = x; pos[o + 1] = heightAt(x, z); pos[o + 2] = z;
-    }
-  }
-  for (let j = 0; j < nR - 1; j++) {
-    for (let i = 0; i < nT; i++) {
-      const i1 = (i + 1) % nT;
-      const a = j * nT + i, b = j * nT + i1;
-      const c = a + nT, d = b + nT;
-      idx[t++] = a; idx[t++] = c; idx[t++] = b;
-      idx[t++] = b; idx[t++] = c; idx[t++] = d;
-    }
-  }
-  return { pos, idx };
-}
-// Rectangular UV grid (breaker ribbon: alongshore × cross-section). Same diagonal flip as gridMesh.
-function rectMesh(nx, nz, heightAt, vs) {
-  const pos = new Float32Array(nx * nz * (heightAt ? 3 : 2));
-  const idx = new Uint32Array((nx - 1) * (nz - 1) * 6);
-  let t = 0;
-  for (let j = 0; j < nz; j++) {
-    for (let i = 0; i < nx; i++) {
-      const u = i / (nx - 1), v = vs ? vs[j] : j / (nz - 1);
-      if (heightAt) {
-        const x = heightAt.x0 + u * heightAt.size;
-        const z = heightAt.z0 + v * heightAt.size;
-        const o = (j * nx + i) * 3;
-        pos[o] = x; pos[o + 1] = heightAt.fn(x, z); pos[o + 2] = z;
-      } else {
-        pos[(j * nx + i) * 2] = u; pos[(j * nx + i) * 2 + 1] = v;
-      }
-    }
-  }
-  // Alternate quad diagonals so steep faces do not stack into one jagged saw.
-  for (let j = 0; j < nz - 1; j++) {
-    for (let i = 0; i < nx - 1; i++) {
-      const a = j * nx + i;
-      const b = a + 1;
-      const c = a + nx;
-      const d = c + 1;
-      if (((i + j) & 1) === 0) {
-        idx[t++] = a; idx[t++] = c; idx[t++] = b;
-        idx[t++] = b; idx[t++] = c; idx[t++] = d;
-      } else {
-        idx[t++] = a; idx[t++] = c; idx[t++] = d;
-        idx[t++] = a; idx[t++] = d; idx[t++] = b;
-      }
-    }
-  }
-  return { pos: pos, idx: idx };
-}
-
-function downhillYaw(world, x, z) {
-  const e = 2.5;
-  const dx = fieldSample(world, x + e, z) - fieldSample(world, x - e, z);
-  const dz = fieldSample(world, x, z + e) - fieldSample(world, x, z - e);
-  return Math.atan2(-dx, dz);
-}
-
-// A place to stand knee-deep in the lagoon and a way to look from it: clear water ahead with a
-// shore beyond it, a wooded bank close on one side and the open sea on the other, and the sun
-// behind the shoulder so that the bank is lit and the water is not glare. It is searched for,
-// not drawn at random, so the planting that follows is the same whatever it finds.
-function findShallows(world, at, sx, sz) {
-  let best = null, bs = 0;
-  for (let dz = -64; dz <= 64; dz += 4) {
-    for (let dx = -64; dx <= 64; dx += 4) {
-      const x = at.x + dx, z = at.z + dz, h = fieldSample(world, x, z);
-      if (h > -0.2 || h < -0.45) continue;
-      for (let k = 0; k < 16; k++) {
-        const yaw = k * Math.PI / 8;
-        // Along the middle of the frame and each side of it: how far the water runs, and how
-        // much dry land stands behind where it ends, the nearer counting for more.
-        const run = [0, 0, 0], bank = [0, 0, 0];
-        for (let r = 0; r < 3; r++) {
-          const fx = Math.sin(yaw + (r - 1) * 0.4), fz = -Math.cos(yaw + (r - 1) * 0.4);
-          let shore = false;
-          for (let d = 6; d <= 126; d += 6) {
-            const g = fieldSample(world, x + fx * d, z + fz * d);
-            if (!shore && g < -0.15) run[r] = d;
-            else { shore = true; if (g > 0.5) bank[r] += 20 / d; }
-          }
-        }
-        const n = run[0] < run[2] ? 0 : 2;
-        if (run[1] < 30 || run[n] < 18 || run[n] > 36 || run[2 - n] < 120) continue;
-        const sc = 2.5 - (Math.sin(yaw) * sx - Math.cos(yaw) * sz) * 1.5 - Math.abs(run[1] - 55) / 55 + Math.min(bank[1], 1.5) + Math.min(bank[n], 1.5);
-        if (sc > bs) { bs = sc; best = { x: x, z: z, h: h, yaw: yaw }; }
-      }
-    }
-  }
-  return best;
-}
-// Look toward the water across a stretch of sand, not down the long axis of a spit.
-// A real strip of sand with the sea a few meters downhill. The random hunt
-// misses it: the shelf is only a handful of meters wide.
-function findBeach(world) {
-  const step = world.step;
-  const stride = Math.max(1, (world.res / 180) | 0);
-  let best = null, bs = -1e9;
-  for (let j = stride; j < world.res - stride; j += stride) {
-    for (let i = stride; i < world.res - stride; i += stride) {
-      const x = world.org + i * step;
-      const z = world.org + j * step;
-      const h = fieldSample(world, x, z);
-      if (h < 0.3 || h > 0.95) continue;
-      const s = fieldSlope(world, x, z);
-      if (s < 0.03 || s > 0.26) continue;
-      const e = step * 2;
-      const dx = fieldSample(world, x + e, z) - fieldSample(world, x - e, z);
-      const dz = fieldSample(world, x, z + e) - fieldSample(world, x, z - e);
-      const gl = Math.hypot(dx, dz) || 1;
-      const fx = -dx / gl, fz = -dz / gl;
-      let hit = -1;
-      for (let d = 2; d <= 18; d += 2) {
-        if (fieldSample(world, x + fx * d, z + fz * d) < -0.02) { hit = d; break; }
-      }
-      if (hit < 3 || hit > 12) continue;
-      const inland = fieldSample(world, x - fx * 8, z - fz * 8);
-      if (inland < h + 0.35) continue;
-      const sc = (x < -80 ? 3 : 0) + (6 - Math.abs(h - 0.5) * 3) - s * 2 - Math.abs(hit - 5) * 0.08;
-      if (sc > bs) { bs = sc; best = { x: x, z: z, h: h, fx: fx, fz: fz, hit: hit }; }
-    }
-  }
-  return best;
-}
-
-function hunt(world, rnd, n, score) {
-  let best = null, bs = -1e9;
-  for (let i = 0; i < n; i++) {
-    const x = (rnd() - 0.5) * 640;
-    const z = (rnd() - 0.5) * 520;
-    const h = fieldSample(world, x, z);
-    const s = fieldSlope(world, x, z);
-    const sc = score(x, z, h, s);
-    if (sc > bs) { bs = sc; best = { x: x, z: z, h: h, s: s, score: sc }; }
-  }
-  return best && best.score > -10 ? best : null;
 }
 
 // Card copy lives in a deferred chunk so the critical pack stays under the ceiling.
@@ -791,1071 +416,18 @@ let targetX = 0, targetZ = 0;
 let simOx = -60, simOz = -60;
 const simDomain = 120;
 let pendingSplat = null;
+const audioMixIn = {
+  muted: false, shore: 0, near: 0, wood: 0, under: 0, uw: 0,
+  rain: 0, sea: 0, gust: 0, alt: 0, land: 0, dark: 0, dawn: 0, cover: 0, hour: 12
+};
+const audioAirIn = {
+  heat: 0, dark: 0, low: 0, dawn: 0, rain: 0, gust: 0,
+  wood: 0, shore: 0, palm: 0, alt: 0, under: 0, heard: null, mix: null
+};
 let ripClear = 0;
 let trip = null;
 let capTimer = 0;
 let downX = 0, downY = 0, moved = 0;
-
-const waveScratch = { dir: NaN, frq: NaN, n: 0, dx: new Float32Array(8), dz: new Float32Array(8), k: new Float32Array(8), len: new Float32Array(8), kP: 0, wP: 0 };
-const heardScratch = {};
-function heardMix(bugs, birds) {
-  for (const k in heardScratch) delete heardScratch[k];
-  if (bugs) for (const k in bugs) heardScratch[k] = bugs[k];
-  if (birds) for (const k in birds) heardScratch[k] = birds[k];
-  return heardScratch;
-}
-function waveAxes(n, frq) {
-  if (waveScratch.dir === wp.dir && waveScratch.frq === frq && waveScratch.n === n) return;
-  const cs = Math.cos(wp.dir), sn = Math.sin(wp.dir);
-  waveScratch.kP = Math.PI * 2 / WAVES[0][3] * frq;
-  waveScratch.wP = Math.sqrt(9.81 * waveScratch.kP);
-  for (let i = 0; i < n; i++) {
-    const w = WAVES[i];
-    const len0 = Math.hypot(w[0], w[1]) || 1;
-    const dx0 = w[0] / len0, dz0 = w[1] / len0;
-    waveScratch.dx[i] = dx0 * cs - dz0 * sn;
-    waveScratch.dz[i] = dx0 * sn + dz0 * cs;
-    waveScratch.len[i] = w[3] / frq;
-    waveScratch.k[i] = Math.PI * 2 / waveScratch.len[i];
-  }
-  waveScratch.dir = wp.dir;
-  waveScratch.frq = frq;
-  waveScratch.n = n;
-}
-function waveY(world, x, z, time) {
-  // CPU walk/swim surface — track GPU seaAt height family (not tip XZ throw).
-  // Dry / barely-wet bed must not invent a high Gerstner free surface (underwater false +).
-  const damp0 = fieldDamp(world, x, z);
-  const bed = fieldSample(world, x, z);
-  const D = Math.max(-bed, 0.25);
-  const damp = Math.max(damp0, 0.7 * smooth01(5, 0.6, D));
-  const frq = Math.max(wp.frq, 0.2);
-  let y = 0;
-  const n = Math.max(1, Math.min(WAVES.length, wp.layers | 0));
-  waveAxes(n, frq);
-  const kP = waveScratch.kP, wP = waveScratch.wP;
-  for (let i = 0; i < n; i++) {
-    const w = WAVES[i];
-    const dx = waveScratch.dx[i], dz = waveScratch.dz[i];
-    const len = waveScratch.len[i];
-    const k = waveScratch.k[i];
-    const feel = 1 - smooth01(len * 0.08, len * 0.45, D);
-    let As = w[2] * wp.amp * env.sea * damp * (1 + feel * 0.55);
-    if (i < 2) As *= 1 - 0.58 * smooth01(1.6, 7.5, D);
-    if (i >= 4) As *= wp.cx;
-    if (i >= 3 && i < 6) As *= 0.22;
-    const Q = Math.min(w[4] + feel * 0.45, 1.05);
-    const steep = k * As * Q;
-    if (steep > 0.72) As *= 0.72 / steep;
-    As *= 1 - (1 - smooth01(0.35, 2.2, D)) * 0.18;
-    const kh = Math.min(k * D, 8);
-    const th = Math.max(Math.tanh(kh), 0.045);
-    const kUse = k / Math.max(Math.sqrt(th), 0.2);
-    if (i < 3) {
-      const kh2 = Math.min(kUse * D * 2, 10);
-      const cgFrac = 0.5 * (1 + kh2 / Math.max(Math.sinh(kh2), 1e-3));
-      const cgRel = Math.max(Math.sqrt(th) * cgFrac, 0.08) / 0.5;
-      const grow = Math.min(1.4, Math.max(1, Math.sqrt(1 / Math.min(cgRel, 1))));
-      As *= 1 + (grow - 1) * smooth01(1.95, 0.15, Math.min(kUse * D, 6));
-    }
-    // Helio/Rockstar depth amp cap — match GPU seaAt / shore couple.
-    As = Math.min(As, 0.42 * D + 0.14);
-    const omega = (i === 1 ? wP * (kUse / kP) : Math.sqrt(9.81 * kUse)) * wp.spd * Math.sqrt(th);
-    const s = Math.sin(kUse * (dx * x + dz * z) - omega * time);
-    y += As * s;
-    if (i <= 2 && kUse * D < 2.35) {
-      const tip = Math.pow(Math.max(0, Math.min(1, s)), 2.05);
-      const bandK = i === 0 ? 0.55 : i === 1 ? 0.38 : 0.28;
-      const plunge = tip * smooth01(2.8, 0.5, D) * 0.28;
-      y += As * tip * plunge * (0.18 + 0.28 * tip) * bandK;
-    }
-  }
-  // Walkable foreshore: collapse phantom crest toward bed/film so dry sand ≠ underwater.
-  if (bed > -0.15) {
-    const dryK = smooth01(-0.15, 0.12, bed);
-    const filmCap = Math.max(bed - 0.02, -0.08);
-    y = y * (1 - dryK) + Math.min(y, filmCap) * dryK;
-  }
-  return y;
-}
-
-function lerpAng(a, b, u) {
-  let d = b - a;
-  while (d > Math.PI) d -= Math.PI * 2;
-  while (d < -Math.PI) d += Math.PI * 2;
-  return a + d * u;
-}
-function ease01(t) {
-  const x = Math.max(0, Math.min(1, t));
-  return x * x * (3 - 2 * x);
-}
-function smoother01(t) {
-  const x = Math.max(0, Math.min(1, t));
-  return x * x * x * (x * (x * 6 - 15) + 10);
-}
-function putPlace(p) {
-  WP_KEYS.forEach((k) => { wp[k] = p[k]; });
-  wp.deep[0] = p.deep[0]; wp.deep[1] = p.deep[1]; wp.deep[2] = p.deep[2];
-  wp.shal[0] = p.shal[0]; wp.shal[1] = p.shal[1]; wp.shal[2] = p.shal[2];
-  wp.mood[0] = p.mood[0]; wp.mood[1] = p.mood[1]; wp.mood[2] = p.mood[2]; wp.mood[3] = p.mood[3];
-}
-// The view the island opens on: a slow look round the lagoon from a little above it.
-function openOrbit() {
-  const s = spots[3] || spots[0];
-  putPlace(WATER);
-  trip = null;
-  orbit = true;
-  targetX = s.x + Math.sin(s.yaw) * 14;
-  targetZ = s.z - Math.cos(s.yaw) * 14;
-  orbitYaw = s.yaw + Math.PI; orbitPitch = 0.36; orbitDist = 22;
-  applyOrbitPose();
-  markPlace(-1);
-}
-function applyOrbitPose() {
-  const op = -orbitPitch;
-  const cp = Math.cos(op), sp = Math.sin(op);
-  const fx = Math.sin(orbitYaw) * cp;
-  const fy = sp;
-  const fz = -Math.cos(orbitYaw) * cp;
-  camX = targetX - fx * orbitDist;
-  camY = 0.4 - fy * orbitDist;
-  camZ = targetZ - fz * orbitDist;
-  yaw = orbitYaw;
-  pitch = op;
-}
-function showCaption(p) {
-  const el = $('caption');
-  if (!el) return;
-  el.replaceChildren();
-  const b = document.createElement('b');
-  b.textContent = p.title;
-  const s = document.createElement('span');
-  s.textContent = p.line;
-  el.append(b, s);
-  el.classList.add('show');
-  capTimer = 3.6;
-}
-function markPlace(i) {
-  // Places strip lists SPACES; highlight every card whose spot matches this place.
-  document.querySelectorAll('#places button').forEach((b, n) => {
-    const s = SPACES[n];
-    const on = !!(s && s.spot === i);
-    b.classList.toggle('on', on);
-    if (on) b.setAttribute('aria-current', 'true');
-    else b.removeAttribute('aria-current');
-  });
-}
-function markSpace(i) {
-  document.querySelectorAll('#places button').forEach((b, n) => {
-    const on = n === i;
-    b.classList.toggle('on', on);
-    if (on) b.setAttribute('aria-current', 'true');
-    else b.removeAttribute('aria-current');
-  });
-}
-function syncPlacesOpen() {
-  const b = $('placebtn');
-  if (!b) return;
-  b.setAttribute('aria-controls', 'places');
-  b.setAttribute('aria-expanded', document.body.classList.contains('places-open') ? 'true' : 'false');
-}
-function releaseSpace() {
-  envCineRelease();
-  markSpace(-1);
-}
-function spaceSpec(i) {
-  const s = SPACES[i];
-  const spec = { hour: s.hour, wx: s.wx, v: s.v, wet: s.wet, dur: s.dur, id: i, astroDay: 0, spaceId: 0 };
-  // Moonlit Island keeps its weather row and its ease, and lands on the hour tonight's
-  // real moon stands highest, once the island sun is below the twilight.
-  if (i === 6 && typeof astroMoonlitHour === 'function') {
-    const pick = astroMoonlitHour();
-    spec.hour = pick.hour;
-    spec.astroDay = pick.day;
-    spec.spaceId = 7;
-  }
-  return spec;
-}
-// Apply space i. By default eases hour/weather; snap jumps them. keepEnv leaves weather,
-// clouds, and time of day alone (Places strip + number keys). cam snaps to the composed
-// framing (shots[]) on this frame: position, exposure, and immersion. No fly arc.
-function applySpace(i, opt) {
-  const s = SPACES[i];
-  if (!s) return;
-  const o = opt || {};
-  if (!o.keepEnv) {
-    const same = env.spacePick === i && (env._cine || env.pin);
-    if (o.snap) envCineSnap(spaceSpec(i));
-    else if (!same) envCineBegin(spaceSpec(i));
-  }
-  markSpace(i);
-  if (o.cam && (s.cave || (s.spot != null && spots[s.spot]))) { trip = null; goShot(i); }
-  if (!o.quiet) showCaption(s);
-}
-// Go to place i. animate=true still flies the scenic arc (spacecam / legacy); chrome snaps.
-function goPlace(i, animate) {
-  const s = spots[i];
-  if (!s || !PLACES[i]) return;
-  markPlace(i);
-  showCaption(PLACES[i]);
-  if (!animate) { trip = null; goSpot(i); return; }
-  orbit = false;
-  mode = 2;
-  setFlyMode(true);
-  const apart = Math.hypot(s.x - camX, s.y - camY, s.z - camZ);
-  // One smooth arc, as high as it has to be to pass over the ground and the trees between.
-  const clear = Math.min(22, apart * 0.25);
-  let lift = Math.min(72, apart * 0.28);
-  for (let k = 1; k < 48 && apart > 2; k++) {
-    const u = ease01(k / 48), arc = Math.sin(Math.PI * u);
-    const g = fieldSample(world, camX + (s.x - camX) * u, camZ + (s.z - camZ) * u);
-    // Close to either end only the ground matters: one end may be under water.
-    const need = arc > 0.2 ? Math.max(g, 0) + clear * Math.min(1, arc * 1.2) : g + 0.4;
-    lift = Math.max(lift, Math.min(150, (need - camY - (s.y - camY) * u) / arc));
-  }
-  trip = { t: 0, dur: Math.min(7, 2 + (apart + lift) / 80), i: i, x: camX, y: camY, z: camZ, yaw: yaw, pitch: pitch, lift: lift, far: apart > 2 };
-}
-function advanceTrip(dt) {
-  const s = spots[trip.i];
-  trip.t += dt;
-  const u = smoother01(trip.t / trip.dur);
-  if (u >= 1) { const i = trip.i; trip = null; goSpot(i); return; }
-  const arc = Math.sin(Math.PI * u);
-  camX = trip.x + (s.x - trip.x) * u;
-  camZ = trip.z + (s.z - trip.z) * u;
-  camY = trip.y + (s.y - trip.y) * u + arc * trip.lift;
-  // Never through the ground, whatever the arc missed. Both ends are exact: one is under water.
-  const d = Math.min(2, fieldSample(world, camX, camZ) + 0.5 - camY);
-  if (d > -2 && trip.far) camY += (d + 2) * (d + 2) / 8 * Math.min(1, arc * 8);
-  // The look arrives a little before the body, so the flight feels aimed.
-  const look = smoother01(Math.min(1, (trip.t / trip.dur) * 1.22));
-  yaw = lerpAng(trip.yaw, s.yaw, look);
-  // Looking a little down at the island while high over it.
-  pitch = trip.pitch + (s.pitch - trip.pitch) * look - arc * Math.min(0.3, trip.lift / 150);
-}
-function dropRipple(cx, cy) {
-  const canvas = $('c');
-  const rect = canvas.getBoundingClientRect();
-  const nx = ((cx - rect.left) / rect.width) * 2 - 1;
-  const ny = 1 - ((cy - rect.top) / rect.height) * 2;
-  cameraVectors(yaw, pitch, fwd, right, up);
-  const th = Math.tan((60 * Math.PI / 180) * 0.5);
-  const aspect = rect.width / Math.max(rect.height, 1);
-  let dx = fwd[0] + right[0] * nx * th * aspect + up[0] * ny * th;
-  let dy = fwd[1] + right[1] * nx * th * aspect + up[1] * ny * th;
-  let dz = fwd[2] + right[2] * nx * th * aspect + up[2] * ny * th;
-  const len = Math.hypot(dx, dy, dz) || 1;
-  dx /= len; dy /= len; dz /= len;
-  if (dy > -0.0008) return;
-  const t = -camY / dy;
-  if (t < 0.2 || t > 500) return;
-  const x = camX + dx * t;
-  const z = camZ + dz * t;
-  const half = simDomain * 0.5;
-  if (Math.abs(x - (simOx + half)) > half * 0.9 || Math.abs(z - (simOz + half)) > half * 0.9) {
-    simOx = x - half;
-    simOz = z - half;
-    ripClear = 1;
-  }
-  pendingSplat = { x: x, z: z, s: 0.34 * wp.disturb, r: Math.max(0.35, wp.ripSize) };
-}
-function bindStudio() {
-  const nav = $('places');
-  if (!nav) return;
-  // One Places strip: keys 1–9. Click snaps the camera; weather/clouds/hour stay put.
-  SPACES.forEach((p, id) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'card';
-    const sw = document.createElement('i');
-    sw.style.background = p.swatch;
-    sw.textContent = String(id + 1);
-    const name = document.createElement('b');
-    name.textContent = p.title;
-    const line = document.createElement('span');
-    line.textContent = p.line;
-    b.append(sw, name, line);
-    b.addEventListener('click', () => {
-      document.body.classList.remove('hour-open', 'weather-open');
-      document.body.classList.add('places-open');
-      applySpace(id, { cam: true, keepEnv: true });
-    });
-    nav.append(b);
-  });
-  markSpace(env.spacePick);
-  $('placebtn').addEventListener('click', () => {
-    document.body.classList.remove('hour-open', 'weather-open');
-    document.body.classList.toggle('places-open');
-    syncPlacesOpen();
-  });
-  bindPickMenus();
-  bindDepthHold('sinkbtn', 1);
-  bindDepthHold('risebtn', -1);
-  $('walkbtn').addEventListener('click', () => {
-    trip = null;
-    orbit = false;
-    setFlyMode(false);
-    mode = 2;
-    document.body.classList.add('playing', 'studio');
-    document.body.classList.remove('places-open', 'cinema');
-    syncPlacesOpen();
-    showModeHint(false);
-    if (!coarseOnly()) tryLockPointer();
-  });
-  const flyBtn = $('flybtn');
-  if (flyBtn) flyBtn.addEventListener('click', () => {
-    trip = null;
-    orbit = false;
-    mode = 2;
-    document.body.classList.add('playing', 'studio');
-    document.body.classList.remove('places-open', 'cinema');
-    syncPlacesOpen();
-    setFlyMode(true);
-    showModeHint(true);
-    if (!coarseOnly()) tryLockPointer();
-  });
-  const musicBtn = $('musicbtn');
-  if (musicBtn) musicBtn.addEventListener('click', () => { musicOn = !musicOn; paintMusic(); });
-  const sfxBtn = $('sfxbtn');
-  if (sfxBtn) sfxBtn.addEventListener('click', () => setSfx(!sfxOn));
-  paintSfx();
-  $('watchbtn').addEventListener('click', () => {
-    const on = !document.body.classList.contains('cinema');
-    document.body.classList.toggle('cinema', on);
-    document.body.classList.remove('places-open', 'cinema-peek');
-    syncPlacesOpen();
-    if (on && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
-    if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  });
-  addEventListener('fullscreenchange', () => {
-    if (!document.fullscreenElement) document.body.classList.remove('cinema', 'cinema-peek');
-  });
-  addEventListener('mousemove', (e) => {
-    if (!document.body.classList.contains('cinema')) return;
-    document.body.classList.toggle('cinema-peek', e.clientY > innerHeight - 88);
-  });
-}
-
-const SIM_WGSL = `struct Sim {
-  splat: vec4<f32>,
-  k: vec4<f32>,
-  origin: vec2<f32>,
-  pad: vec2<f32>,
-}
-@group(0) @binding(0) var srcTex: texture_2d<f32>;
-@group(0) @binding(1) var<uniform> S: Sim;
-struct SV { @builtin(position) clip: vec4<f32> }
-@vertex fn vs(@builtin(vertex_index) i: u32) -> SV {
-  var p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
-  var o: SV;
-  o.clip = vec4<f32>(p[i], 0.0, 1.0);
-  return o;
-}
-@fragment fn fs(in: SV) -> @location(0) vec4<f32> {
-  let dim = 256;
-  let p = vec2<i32>(in.clip.xy);
-  let c = textureLoad(srcTex, p, 0);
-  let h = c.r;
-  let v = c.g;
-  let L = textureLoad(srcTex, clamp(p + vec2<i32>(-1, 0), vec2<i32>(0), vec2<i32>(dim - 1)), 0).r;
-  let R = textureLoad(srcTex, clamp(p + vec2<i32>(1, 0), vec2<i32>(0), vec2<i32>(dim - 1)), 0).r;
-  let U = textureLoad(srcTex, clamp(p + vec2<i32>(0, -1), vec2<i32>(0), vec2<i32>(dim - 1)), 0).r;
-  let D = textureLoad(srcTex, clamp(p + vec2<i32>(0, 1), vec2<i32>(0), vec2<i32>(dim - 1)), 0).r;
-  let lap = L + R + U + D - 4.0 * h;
-  let edge = f32(p.x == 0 || p.y == 0 || p.x == dim - 1 || p.y == dim - 1);
-  var nv = v * mix(S.k.y, 0.8, edge) + lap * S.k.x;
-  var nh = h + nv;
-  let uv = (vec2<f32>(p) + vec2<f32>(0.5)) / f32(dim);
-  let xz = S.origin + uv * S.k.z;
-  let d = length(xz - S.splat.xy);
-  let rad = max(S.splat.w, 0.35);
-  if (S.splat.z != 0.0 && d < rad * 3.2) {
-    let g = exp(-(d * d) / (rad * rad));
-    let ring = exp(-(d * d) / (rad * rad * 2.6));
-    nh += S.splat.z * (g * 1.15 - ring * 0.62);
-  }
-  return vec4<f32>(clamp(nh, -1.6, 1.6), clamp(nv, -0.8, 0.8), 0.0, 1.0);
-}
-`;
-
-let audio = null;
-let score = null;
-let muted = false;
-let musicOn = true;
-// Everything the island makes by itself: surf, wind, rain, birds, insects, frogs, bubbles.
-// The music is not one of them and has its own switch.
-let sfxOn = true;
-try { sfxOn = localStorage.getItem('ww-sfx') !== '0'; } catch (e) {}
-let musicVol = 0.88;
-
-function setSfx(on) {
-  sfxOn = on;
-  try { localStorage.setItem('ww-sfx', on ? '1' : '0'); } catch (e) {}
-  // A short ramp, so that the switch is not itself a click.
-  if (audio) audio.sfx.gain.setTargetAtTime(on ? 1 : 0, audio.ac.currentTime, 0.03);
-  paintSfx();
-}
-function paintSfx() {
-  const b = $('sfxbtn');
-  if (!b) return;
-  b.textContent = sfxOn ? 'Sound' : 'Muted';
-  b.setAttribute('aria-pressed', sfxOn ? 'true' : 'false');
-}
-function paintMusic() {
-  const b = $('musicbtn');
-  if (!b) return;
-  b.textContent = musicOn ? 'Music' : 'Quiet';
-  b.setAttribute('aria-pressed', musicOn ? 'true' : 'false');
-}
-
-const K = Object.create(null);
-const ARROWS = { ArrowUp: 'KeyW', ArrowDown: 'KeyS', ArrowLeft: 'KeyA', ArrowRight: 'KeyD' };
-['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'Space', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight'].forEach((c) => { K[c] = 0; });
-let lookX = 0, lookY = 0, lookYawAdd = 0, lookPitchAdd = 0, dragging = false, touchN = 0;
-let stickX = 0, stickZ = 0, stickSprint = 0, touchDive = 0, wet = false;
-const finger = new Map();
-let moveId = null, lookId = null;
-let velX = 0, velY = 0, velZ = 0, hop = 0, hopV = 0;
-// What a walker cannot pass through: trunks, boulders and the skiff as upright columns,
-// coral and sea stacks as domes. Each is a circle on the plan at the eye's height.
-let walkHits = []; // x, z, radius of each column, as it is planted
-let reefBlocks = null;
-let walkC = null, walkL = null, walkGrid = null; // x, z, radius, centre height, dome?; links; 4 m cells of both
-// The pad keeps the near plane out of the bark and no more: a walker fits between any two
-// trunks that stand apart.
-const WALK_PAD = 0.22, WALK_CELL = 4;
-const walkOut = [0, 0];
-// The height the eye came to stand at on the last step, before any easing toward it.
-let walkEye = 1e9;
-
-// T / Hour and R / Weather open pickers. Shift+T / Shift+R still step for capture.
-function stepHour(back) {
-  releaseSpace();
-  envNextStop(back);
-  envSnapHour(env.goal != null ? env.goal : env.hour);
-  showCaption(envLabel());
-  paintPickMenus();
-}
-function stepWeather(back) {
-  releaseSpace();
-  const names = Object.keys(WEATHER), i = names.indexOf(env.wx) + (back ? -1 : 1);
-  env.auto = i < 0 || i >= names.length;
-  if (env.auto) {
-    env.hold = 240;
-  } else {
-    envSet(names[(i + names.length) % names.length], true);
-    env.hold = 1e9;
-  }
-  showCaption(envLabel());
-  paintPickMenus();
-}
-function syncPickOpen() {
-  const hourBtn = $('hourbtn'), skyBtn = $('skybtn');
-  if (hourBtn) hourBtn.setAttribute('aria-expanded', document.body.classList.contains('hour-open') ? 'true' : 'false');
-  if (skyBtn) skyBtn.setAttribute('aria-expanded', document.body.classList.contains('weather-open') ? 'true' : 'false');
-  syncPlacesOpen();
-}
-// Close Hour / Weather pick trays and return to the chrome dock.
-function closePickMenus() {
-  document.body.classList.remove('hour-open', 'weather-open');
-  syncPickOpen();
-}
-function pickHour(stopH) {
-  releaseSpace();
-  envSnapHour(stopH);
-  // Leave the Hour menu open next to the chrome so another stop can be chosen.
-  document.body.classList.remove('weather-open', 'places-open');
-  document.body.classList.add('hour-open');
-  showCaption(envLabel());
-  paintPickMenus();
-  syncPickOpen();
-}
-function pickWeather(wx) {
-  releaseSpace();
-  if (wx === 'auto') {
-    env.auto = true;
-    env.hold = 240;
-  } else {
-    env.auto = false;
-    envSet(wx, true);
-    env.hold = 1e9;
-  }
-  // Leave the Weather menu open next to the chrome so another kind can be chosen.
-  document.body.classList.remove('hour-open', 'places-open');
-  document.body.classList.add('weather-open');
-  showCaption(envLabel());
-  paintPickMenus();
-  syncPickOpen();
-}
-function paintPickMenus() {
-  const hourMenu = $('hourmenu');
-  if (hourMenu) {
-    const from = env.goal != null ? env.goal : env.hour;
-    hourMenu.querySelectorAll('button[data-h]').forEach((b) => {
-      const h = +b.dataset.h;
-      b.classList.toggle('on', Math.abs(h - from) < 0.2);
-    });
-  }
-  const wxMenu = $('weathermenu');
-  if (wxMenu) {
-    wxMenu.querySelectorAll('button[data-wx]').forEach((b) => {
-      const id = b.dataset.wx;
-      const held = !!(env.pin || env._cine);
-      b.classList.toggle('on', !held && (id === 'auto' ? env.auto : (!env.auto && id === env.wx)));
-    });
-  }
-}
-function makePickBack(menu) {
-  const back = document.createElement('button');
-  back.type = 'button';
-  back.className = 'back';
-  back.textContent = 'Back';
-  back.setAttribute('aria-label', 'Back to menu');
-  back.addEventListener('click', (e) => {
-    e.stopPropagation();
-    closePickMenus();
-  });
-  menu.prepend(back);
-  return back;
-}
-function bindPickMenus() {
-  const hourMenu = $('hourmenu'), wxMenu = $('weathermenu');
-  if (hourMenu && !hourMenu.dataset.ready) {
-    hourMenu.dataset.ready = '1';
-    makePickBack(hourMenu);
-    DAY_STOPS.forEach(([h, name]) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.dataset.h = String(h);
-      b.textContent = name;
-      b.addEventListener('click', () => pickHour(h));
-      hourMenu.append(b);
-    });
-  }
-  if (wxMenu && !wxMenu.dataset.ready) {
-    wxMenu.dataset.ready = '1';
-    makePickBack(wxMenu);
-    const auto = document.createElement('button');
-    auto.type = 'button';
-    auto.dataset.wx = 'auto';
-    auto.textContent = 'Auto';
-    auto.addEventListener('click', () => pickWeather('auto'));
-    wxMenu.append(auto);
-    Object.keys(WEATHER).forEach((id) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.dataset.wx = id;
-      b.textContent = WEATHER[id][0];
-      b.addEventListener('click', () => pickWeather(id));
-      wxMenu.append(b);
-    });
-  }
-  const hourBtn = $('hourbtn'), skyBtn = $('skybtn');
-  if (hourBtn) {
-    hourBtn.setAttribute('aria-controls', 'hourmenu');
-    hourBtn.setAttribute('aria-expanded', 'false');
-    hourBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (document.pointerLockElement) document.exitPointerLock();
-      document.body.classList.remove('places-open', 'weather-open');
-      document.body.classList.toggle('hour-open');
-      paintPickMenus();
-      syncPickOpen();
-    });
-  }
-  if (skyBtn) {
-    skyBtn.setAttribute('aria-controls', 'weathermenu');
-    skyBtn.setAttribute('aria-expanded', 'false');
-    skyBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (document.pointerLockElement) document.exitPointerLock();
-      document.body.classList.remove('places-open', 'hour-open');
-      document.body.classList.toggle('weather-open');
-      paintPickMenus();
-      syncPickOpen();
-    });
-  }
-  paintPickMenus();
-  syncPickOpen();
-}
-function paintMoveMode() {
-  const w = $('walkbtn'), f = $('flybtn');
-  if (w) w.setAttribute('aria-pressed', fly ? 'false' : 'true');
-  if (f) f.setAttribute('aria-pressed', fly ? 'true' : 'false');
-}
-function paintDepthButtons() {
-  const show = coarseOnly() && (fly || wet);
-  const s = $('sinkbtn'), r = $('risebtn');
-  if (s) s.hidden = !show;
-  if (r) r.hidden = !show;
-  if (!show) touchDive = 0;
-}
-function bindDepthHold(id, dir) {
-  const b = $(id);
-  if (!b || b.dataset.ready) return;
-  b.dataset.ready = '1';
-  const down = (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    try { b.setPointerCapture(e.pointerId); } catch (err) {}
-    touchDive = dir;
-    b.setAttribute('aria-pressed', 'true');
-  };
-  const up = () => {
-    if (touchDive === dir) touchDive = 0;
-    b.setAttribute('aria-pressed', 'false');
-  };
-  b.addEventListener('pointerdown', down);
-  b.addEventListener('pointerup', up);
-  b.addEventListener('pointercancel', up);
-}
-function setFlyMode(on) {
-  fly = !!on;
-  if (fly) { dive = 0; wet = false; }
-  velX = velY = velZ = 0;
-  paintMoveMode();
-  paintDepthButtons();
-}
-function showModeHint(flying) {
-  hintEl.textContent = coarseOnly()
-    ? (flying
-      ? 'Drag the left side to fly. Drag the right side to look. Down and Up are in the bar.'
-      : 'Drag the left side to move. Drag the right side to look. In the water, Down and Up are in the bar.')
-    : (flying
-      ? 'Mouse looks. W flies. Space up, Q down. F walks.'
-      : 'Mouse looks. WASD moves. Shift runs. F flies.');
-  showHint = 6;
-  hintEl.classList.add('show');
-}
-function tryLockPointer() {
-  const canvas = $('c');
-  if (!canvas || document.pointerLockElement === canvas || qstr.has('shot')) return;
-  const fail = () => {
-    hintEl.textContent = 'Click the picture to look';
-    showHint = 4;
-    hintEl.classList.add('show');
-  };
-  try {
-    const req = canvas.requestPointerLock({ unadjustedMovement: true });
-    if (req && typeof req.then === 'function') req.catch(fail);
-  } catch (err) {
-    try { canvas.requestPointerLock(); } catch (e2) { fail(); }
-  }
-}
-// Opaque swapchain paints black on configure — cover hides that gap until first present.
-// Do NOT keep this until Enter: the cover is sky blue (#8eb0c4) and reads as a dead solid screen.
-function dismissBootCover() {
-  const bootCover = $('bootcover');
-  if (!bootCover || bootCover.dataset.dismissed === '1') return;
-  bootCover.dataset.dismissed = '1';
-  bootCover.classList.add('gone');
-  setTimeout(() => { try { bootCover.remove(); } catch (e) {} }, 400);
-}
-function walkBuild() {
-  const B = reefBlocks || [], nc = walkHits.length / 3, n = nc + B.length / 4;
-  walkC = new Float32Array(n * 5);
-  for (let i = 0; i < nc; i++) walkC.set([walkHits[i * 3], walkHits[i * 3 + 1], walkHits[i * 3 + 2], 0, 0], i * 5);
-  for (let i = 0; i < B.length / 4; i++) walkC.set([B[i * 4], B[i * 4 + 2], B[i * 4 + 3], B[i * 4 + 1], 1], (nc + i) * 5);
-  // Two columns too close to walk between are one obstacle: the gap is closed by a link from
-  // one to the other, so the pair is walked round like a wall and has no notch to stop in.
-  // A link is the two circles and the straight sides that touch both; its last number is
-  // the slant of those sides, which is how far along the link the nearest side leans.
-  const L = [], linked = new Uint8Array(n);
-  for (let i = 0; i < nc * 3; i += 3) {
-    for (let j = i + 3; j < nc * 3; j += 3) {
-      const dx = walkHits[j] - walkHits[i];
-      if (Math.abs(dx) > 7) continue;
-      const ri = walkHits[i + 2], rj = walkHits[j + 2], d = Math.hypot(dx, walkHits[j + 1] - walkHits[i + 1]);
-      if (d >= ri + rj + WALK_PAD * 2 + 0.15) continue;
-      // A column standing wholly within another adds nothing to it.
-      if (d <= Math.abs(ri - rj)) { linked[(ri < rj ? i : j) / 3] = 1; continue; }
-      const s = (ri - rj) / d;
-      linked[i / 3] = linked[j / 3] = 1;
-      L.push(walkHits[i], walkHits[i + 1], walkHits[j], walkHits[j + 1], ri, rj, s / Math.sqrt(1 - s * s));
-    }
-  }
-  walkL = new Float32Array(L);
-  // Everything is listed in every cell it reaches into, so a step reads one cell. Links are
-  // listed as -1 - their offset. A link's ends are its columns, which are then not listed
-  // themselves: the two would push a walker different ways where they meet.
-  walkGrid = new Map();
-  const list = (id, xa, xb, za, zb) => {
-    const x1 = Math.floor(xb / WALK_CELL), z1 = Math.floor(zb / WALK_CELL);
-    for (let cz = Math.floor(za / WALK_CELL); cz <= z1; cz++) {
-      for (let cx = Math.floor(xa / WALK_CELL); cx <= x1; cx++) {
-        const key = (cx + 512) * 1024 + cz + 512, cell = walkGrid.get(key);
-        if (cell) cell.push(id); else walkGrid.set(key, [id]);
-      }
-    }
-  };
-  for (let i = 0; i < n * 5; i += 5) {
-    const r = walkC[i + 2] + WALK_PAD;
-    if (!linked[i / 5]) list(i, walkC[i] - r, walkC[i] + r, walkC[i + 1] - r, walkC[i + 1] + r);
-  }
-  for (let j = 0; j < L.length; j += 7) {
-    const r = Math.max(L[j + 4], L[j + 5]) + WALK_PAD;
-    list(-1 - j, Math.min(L[j], L[j + 2]) - r, Math.max(L[j], L[j + 2]) + r, Math.min(L[j + 1], L[j + 3]) - r, Math.max(L[j + 1], L[j + 3]) + r);
-  }
-}
-// Moves a point out of whatever it stands in, to the nearest edge: walking into a trunk
-// slides round it, and an eye set down inside one is put beside it, never held there.
-// Returns 0 if the point stood free, 1 if it was moved and came to rest, 2 if it was still
-// being moved after six rounds, as it is in a nook where two obstacles meet at a sharp angle.
-function walkFree(x, z, y) {
-  let pass = 0;
-  for (; pass < 6 && walkGrid; pass++) {
-    const cell = walkGrid.get((Math.floor(x / WALK_CELL) + 512) * 1024 + Math.floor(z / WALK_CELL) + 512);
-    if (!cell) break;
-    let hit = false;
-    for (let k = 0; k < cell.length; k++) {
-      const i = cell[k];
-      let ox, oz, R;
-      if (i < 0) {
-        // The circle of a link that the point is nearest to: found along the slant of the
-        // link's side, not straight across, or the wider end would stand out of its link.
-        const j = -1 - i, bx = walkL[j + 2] - walkL[j], bz = walkL[j + 3] - walkL[j + 1], px = x - walkL[j], pz = z - walkL[j + 1];
-        const t = Math.max(0, Math.min(1, (px * bx + pz * bz - Math.abs(px * bz - pz * bx) * walkL[j + 6]) / (bx * bx + bz * bz)));
-        ox = walkL[j] + bx * t; oz = walkL[j + 1] + bz * t; R = walkL[j + 4] + (walkL[j + 5] - walkL[j + 4]) * t + WALK_PAD;
-      } else {
-        ox = walkC[i]; oz = walkC[i + 1]; R = walkC[i + 2] + WALK_PAD;
-        // Coral and sea stacks are domes: straight-sided below their middle, so there is
-        // no going in under one, and round above it, where an eye higher up passes closer.
-        const dy = y - walkC[i + 3];
-        if (walkC[i + 4] && dy > 0) {
-          R = R * R - dy * dy;
-          if (R <= 0) continue;
-          R = Math.sqrt(R);
-        }
-      }
-      // A point put on an edge is out of it, whichever side of the edge rounding leaves it.
-      const dx = x - ox, dz = z - oz, d2 = dx * dx + dz * dz;
-      if (d2 >= R * (R - 2e-6)) continue;
-      const d = Math.sqrt(d2);
-      if (d > 1e-4) { x = ox + dx / d * R; z = oz + dz / d * R; } else x = ox + R;
-      hit = true;
-    }
-    if (!hit) break;
-  }
-  walkOut[0] = x; walkOut[1] = z;
-  return pass > 5 ? 2 : pass ? 1 : 0;
-}
-// The top of the coral or sea stack under a point. It is a floor to the eye: a diver comes
-// to rest on a dome and does not sink into it from above.
-function walkTop(x, z) {
-  const cell = walkGrid && walkGrid.get((Math.floor(x / WALK_CELL) + 512) * 1024 + Math.floor(z / WALK_CELL) + 512);
-  let top = -1e9;
-  for (let k = 0; cell && k < cell.length; k++) {
-    const i = cell[k];
-    if (i < 0 || !walkC[i + 4]) continue;
-    const R = walkC[i + 2] + WALK_PAD, dx = x - walkC[i], dz = z - walkC[i + 1], h2 = R * R - dx * dx - dz * dz;
-    if (h2 > 0) top = Math.max(top, walkC[i + 3] + Math.sqrt(h2));
-  }
-  return top;
-}
-// One walking step of dt seconds at the velocity held in velX, velZ.
-function walkStep(dt, time) {
-  const speed = Math.hypot(velX, velZ);
-  let held = false;
-  if (speed * dt > 1e-5) {
-    const x0 = camX, z0 = camZ;
-    // Short steps: a run at a low frame rate neither passes through a trunk nor steps over a bank.
-    const n = Math.ceil(speed * dt / 0.12), h = dt / n, e = 0.4;
-    const wl = waveY(world, camX, camZ, time) - 0.25;
-    for (let s = 0; s < n; s++) {
-      let mx = velX * h, mz = velZ * h;
-      // Ground too steep to climb takes the climb out of a step and leaves the rest, so a
-      // cliff is walked along and never holds the walker. Water counts as level.
-      const gx = (Math.max(fieldSample(world, camX + e, camZ), wl) - Math.max(fieldSample(world, camX - e, camZ), wl)) / (2 * e);
-      const gz = (Math.max(fieldSample(world, camX, camZ + e), wl) - Math.max(fieldSample(world, camX, camZ - e), wl)) / (2 * e);
-      const g2 = gx * gx + gz * gz;
-      if (g2 > 1.21) {
-        const up = mx * gx + mz * gz;
-        if (up > 0) { const k = Math.min(1, (Math.sqrt(g2) - 1.1) / 0.9) * up / g2; mx -= gx * k; mz -= gz * k; }
-      }
-      // A step that does not come to rest, that ends further off than it set out to go
-      // (thrown across an obstacle out of a nook) or that ends behind where it began is
-      // not taken. The walker stays, and is moved only if that place is itself inside something.
-      // Rocks are met at the lower of where the eye is and where it is settling to: they
-      // are as wide or wider lower down, so neither is ever inside one.
-      const y = Math.min(walkEye, camY), met = walkFree(camX + mx, camZ + mz, y), ax = walkOut[0] - camX, az = walkOut[1] - camZ;
-      if (met > 1 || ax * mx + az * mz < 0 || Math.hypot(ax, az) > Math.hypot(mx, mz) * 1.5 + 0.01) walkFree(camX, camZ, y);
-      camX = walkOut[0]; camZ = walkOut[1];
-      if (met) held = true;
-    }
-    held = held && Math.hypot(camX - x0, camZ - z0) < speed * dt * 0.5;
-    // What is left of the velocity is what the ground allowed. Being moved out of a trunk adds none.
-    const vx = (camX - x0) / dt, vz = (camZ - z0) / dt, k = Math.min(1, speed / (Math.hypot(vx, vz) || 1));
-    velX = vx * k; velZ = vz * k;
-  }
-  let gh = fieldSample(world, camX, camZ);
-  const wh = waveY(world, camX, camZ, time);
-  // Enterable sea cave: use chamber floor/ceiling so the heightfield lip does not eject the eye.
-  const cave = globalThis.__seaCave;
-  let caveCeil = null;
-  if (cave && cave.contains(camX, camZ)) {
-    const cf = cave.floorAt(camX, camZ);
-    caveCeil = cave.ceilAt(camX, camZ);
-    if (cf != null) gh = Math.min(gh, cf);
-  }
-  const nowWet = gh < wh - 0.25;
-  if (nowWet !== wet) { wet = nowWet; paintDepthButtons(); }
-  if (nowWet) {
-    const down = !!(K.KeyQ || touchDive > 0);
-    const up = !!(K.KeyE || K.Space || touchDive < 0);
-    dive = wwDive(dive, dt, down, up);
-    // A diver pressing on against coral floats up until the way is clear over it. A hollow
-    // among the coral heads, sunk into from above, is left the same way and holds nobody.
-    if (held && !down) dive = Math.max(0, Math.min(dive, wh + 0.42 - camY) - dt * 1.5);
-  } else {
-    dive = Math.max(0, Math.min(dive, 0.7) - dt * 3.5);
-  }
-  // One height from dry land through wading to swimming and diving: the eye stands over the
-  // ground or floats on calm MSL, whichever is higher, and a dive lowers both. waveY still
-  // drives swim/collision above; camera height ignores displacement so the view does not
-  // bob or toss with the ocean. A rock is a floor too: a trough under a swimmer over one
-  // leaves the eye resting on it, where a wall at the lower height would have pushed off.
-  const top = walkTop(camX, camZ);
-  let eye = walkEye = Math.max(gh + 1.65 - 1.2 * Math.min(1, dive / 0.7), 0.42 - dive, top);
-  if (caveCeil != null) eye = Math.min(eye, caveCeil - 0.45);
-  // Space on dry ground is a hop. It lifts the eye and nothing else: what the walker meets
-  // is still met at standing height, so a hop carries nobody over a rock or into one.
-  if (hop > 0 || hopV > 0) { hopV -= 13 * dt; hop = Math.max(0, hop + hopV * dt); if (hop === 0) hopV = 0; }
-  else if (K.Space && gh >= wh - 0.25) hopV = 4.3;
-  camY += (eye + hop - camY) * ((qstr.has('shot') || env.jump) ? 1 : 1 - Math.exp(-dt * 14));
-  // The easing is for comfort; it is never allowed to leave the eye in the ground or the coral.
-  camY = Math.max(camY, gh + 0.3, top);
-  if (caveCeil != null) camY = Math.min(camY, caveCeil - 0.35);
-}
-function bootKeys() {
-  addEventListener('keydown', (e) => {
-    const kc = ARROWS[e.code] || e.code;
-    if (K[kc] != null) {
-      K[kc] = 1; e.preventDefault();
-      // A move key in the orbit view takes it over in first person (the frame does the rest).
-      if (orbit && mode === 2 && kc.length === 4 && 'WASD'.includes(kc[3])) tryLockPointer();
-    }
-    if (e.code === 'BracketLeft' || e.code === 'BracketRight') {
-      musicVol = Math.min(1, Math.max(0.15, musicVol + (e.code === 'BracketRight' ? 0.08 : -0.08)));
-    }
-    if (e.repeat) return;
-    if (e.code === 'Enter' && mode === 0 && goEl && !goEl.hidden) {
-      const t = e.target;
-      if (t && t.closest && t.closest('button, summary, a, input')) return;
-      e.preventDefault();
-      goEl.click();
-      return;
-    }
-    if (e.code === 'KeyM') { muted = !muted; if (audio) audio.master.gain.value = muted ? 0 : 0.9; }
-    if (e.code === 'KeyN') {
-      musicOn = !musicOn;
-      paintMusic();
-      if (score) score.setAudible(musicOn && !muted, musicVol);
-      else if (audio) score = startIslandScore(audio.ac, audio.under);
-    }
-    if (e.code === 'KeyX') setSfx(!sfxOn);
-    if (e.code === 'KeyH') statsEl.hidden = !statsEl.hidden;
-    if (e.code === 'KeyF' && mode === 2 && !orbit) {
-      setFlyMode(!fly);
-      showModeHint(fly);
-    }
-    if (e.code === 'Escape') {
-      if (document.body.classList.contains('cinema')) {
-        document.body.classList.remove('cinema', 'cinema-peek');
-        if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-        return;
-      }
-      if (document.body.classList.contains('places-open')
-        || document.body.classList.contains('hour-open')
-        || document.body.classList.contains('weather-open')) {
-        document.body.classList.remove('places-open', 'hour-open', 'weather-open');
-        syncPickOpen();
-        return;
-      }
-      // First Esc releases look without resetting the camera; second opens the menu.
-      if (document.pointerLockElement) {
-        document.exitPointerLock();
-        return;
-      }
-      openMenu();
-    }
-    if (e.code === 'KeyC' && mode === 2) $('watchbtn').click();
-    if (e.code === 'KeyT' && mode > 0) {
-      if (e.shiftKey) stepHour(true);
-      else {
-        if (document.pointerLockElement) document.exitPointerLock();
-        document.body.classList.remove('places-open', 'weather-open');
-        document.body.classList.toggle('hour-open');
-        paintPickMenus();
-        syncPickOpen();
-      }
-    }
-    if (e.code === 'KeyR' && mode > 0) {
-      if (e.shiftKey) stepWeather(true);
-      else {
-        if (document.pointerLockElement) document.exitPointerLock();
-        document.body.classList.remove('places-open', 'hour-open');
-        document.body.classList.toggle('weather-open');
-        paintPickMenus();
-        syncPickOpen();
-      }
-    }
-    // 1–9 (and the Places strip) snap the camera instantly. Weather, clouds, and hour stay put.
-    // Shift+1–6 still jumps to the six geographic spots (incl. Coral Garden).
-    // 9 = sea cave beauty (oculus + lit throat + mouth wash). Shift+9 = spinner pod.
-    if (e.code === 'Digit9' && mode === 2) {
-      document.body.classList.remove('hour-open', 'weather-open');
-      if (e.shiftKey) goDolphins();
-      else applySpace(8, { cam: true, keepEnv: true });
-    }
-    if (e.code >= 'Digit1' && e.code <= 'Digit8' && mode === 2) {
-      const n = e.code.charCodeAt(5) - 49;
-      if (e.shiftKey && n < PLACES.length) {
-        document.body.classList.remove('hour-open', 'weather-open');
-        goPlace(n, false);
-      } else {
-        document.body.classList.remove('hour-open', 'weather-open');
-        applySpace(n, { cam: true, keepEnv: true });
-      }
-    }
-  });
-  addEventListener('keyup', (e) => { const kc = ARROWS[e.code] || e.code; if (K[kc] != null) K[kc] = 0; });
-  // A key held when the window loses focus never sends its keyup, and the walker would run on.
-  addEventListener('blur', () => {
-    for (const c in K) K[c] = 0;
-    stickX = stickZ = stickSprint = 0;
-    touchDive = 0;
-    finger.clear();
-    moveId = lookId = null;
-  });
-  const canvas = $('c');
-  function claimFinger(t) {
-    const rect = canvas.getBoundingClientRect();
-    const x = t.clientX - rect.left, y = t.clientY - rect.top;
-    const zone = wwTouchZone(x, rect.width);
-    if (zone === 'move' && moveId == null) {
-      moveId = t.identifier;
-      finger.set(t.identifier, { zone: 'move', x0: x, y0: y });
-    } else if (zone === 'look' && lookId == null) {
-      lookId = t.identifier;
-      finger.set(t.identifier, { zone: 'look', lx: x, ly: y });
-    }
-  }
-  function releaseFinger(id) {
-    const f = finger.get(id);
-    if (!f) return;
-    finger.delete(id);
-    if (id === moveId) { moveId = null; stickX = 0; stickZ = 0; stickSprint = 0; }
-    else if (id === lookId) lookId = null;
-  }
-  canvas.addEventListener('mousedown', (e) => {
-    if (mode !== 2 || e.button !== 0) return;
-    // A phone touch can synthesize a click. The finger path already looks.
-    if (coarseOnly() && !orbit) return;
-    dragging = true;
-    if (orbit) { downX = e.clientX; downY = e.clientY; moved = 0; return; }
-    // With the mouse already looking, a click touches the water where the eye is aimed.
-    if (document.pointerLockElement === canvas) { dropRipple(innerWidth / 2, innerHeight / 2); return; }
-    tryLockPointer();
-  });
-  canvas.addEventListener('wheel', (e) => {
-    if (!orbit || mode !== 2) return;
-    orbitDist = Math.min(180, Math.max(4, orbitDist * (e.deltaY > 0 ? 1.08 : 0.92)));
-    applyOrbitPose();
-    e.preventDefault();
-  }, { passive: false });
-  addEventListener('mouseup', (e) => {
-    if (orbit && dragging && moved < 6 && mode === 2) dropRipple(e.clientX, e.clientY);
-    dragging = false;
-  });
-  addEventListener('mousemove', (e) => {
-    if (mode !== 2) return;
-    if (orbit && dragging) {
-      if (trip) trip = null;
-      orbitYaw -= e.movementX * 0.005;
-      orbitPitch = Math.max(0.08, Math.min(1.25, orbitPitch + e.movementY * 0.004));
-      moved += Math.abs(e.movementX) + Math.abs(e.movementY);
-      applyOrbitPose();
-      return;
-    }
-    // FPS look only while pointer-locked. Mouse look never moves the player.
-    // Dragging looks too, for a browser that will not lock the mouse.
-    if (document.pointerLockElement === canvas || dragging) { lookX += e.movementX; lookY += e.movementY; }
-  });
-  canvas.addEventListener('touchstart', (e) => {
-    touchN = e.touches.length;
-    if (mode === 2) e.preventDefault();
-    if (mode !== 2) return;
-    if (orbit) {
-      if (e.touches[0]) { touchLX = e.touches[0].clientX; touchLY = e.touches[0].clientY; moved = 0; }
-      return;
-    }
-    for (let i = 0; i < e.changedTouches.length; i++) claimFinger(e.changedTouches[i]);
-  }, { passive: false });
-  canvas.addEventListener('touchmove', (e) => {
-    if (mode !== 2 || !e.touches.length) return;
-    if (orbit) {
-      const t = e.touches[0];
-      if (e.touches.length === 1 && touchLX != null) {
-        if (trip) trip = null;
-        orbitYaw -= (t.clientX - touchLX) * 0.007;
-        orbitPitch = Math.max(0.08, Math.min(1.25, orbitPitch + (t.clientY - touchLY) * 0.006));
-        moved += Math.abs(t.clientX - touchLX) + Math.abs(t.clientY - touchLY);
-        applyOrbitPose();
-      } else if (e.touches.length >= 2) {
-        orbitDist = Math.min(180, Math.max(4, orbitDist * 0.985));
-        applyOrbitPose();
-      }
-      touchLX = t.clientX; touchLY = t.clientY;
-      touchN = e.touches.length;
-      e.preventDefault();
-      return;
-    }
-    const rect = canvas.getBoundingClientRect();
-    for (let i = 0; i < e.changedTouches.length; i++) {
-      const t = e.changedTouches[i];
-      const f = finger.get(t.identifier);
-      if (!f) continue;
-      const x = t.clientX - rect.left, y = t.clientY - rect.top;
-      if (f.zone === 'move') {
-        const s = wwTouchSample('move', x - f.x0, y - f.y0);
-        stickX = s.x; stickZ = s.z; stickSprint = s.sprint;
-      } else if (f.zone === 'look') {
-        const s = wwTouchSample('look', x - f.lx, y - f.ly);
-        lookYawAdd += s.yaw;
-        lookPitchAdd += s.pitch;
-        f.lx = x; f.ly = y;
-      }
-    }
-    touchN = e.touches.length;
-    e.preventDefault();
-  }, { passive: false });
-  const endTouch = (e) => {
-    const t = e.changedTouches && e.changedTouches[0];
-    if (orbit && e.touches.length === 0 && moved < 8 && t) dropRipple(t.clientX, t.clientY);
-    if (!orbit && mode === 2 && e.changedTouches) {
-      for (let i = 0; i < e.changedTouches.length; i++) releaseFinger(e.changedTouches[i].identifier);
-    }
-    touchN = e.touches.length;
-    if (!e.touches.length) { touchLX = null; touchLY = null; }
-  };
-  canvas.addEventListener('touchend', endTouch);
-  canvas.addEventListener('touchcancel', endTouch);
-  document.addEventListener('pointerlockchange', () => {
-    const locked = document.pointerLockElement === $('c');
-    document.body.classList.toggle('locked', locked);
-    if (!locked && mode === 2 && !orbit && !qstr.has('shot')) {
-      hintEl.textContent = 'Click to look. Esc opens the menu.';
-      showHint = 4;
-      hintEl.classList.add('show');
-    }
-  });
-  document.addEventListener('pointerlockerror', () => {
-    hintEl.textContent = 'Click the picture to look';
-    showHint = 4;
-    hintEl.classList.add('show');
-  });
-}
-let touchLX = null, touchLY = null;
 
 let mode = 0, fly = false, dive = 0;
 let camX = 90, camY = 52, camZ = 200, yaw = 0.4, pitch = -0.35;
@@ -1863,121 +435,6 @@ let world = null, spots = [], q = null;
 const fwd = new Float32Array(3), right = new Float32Array(3), up = new Float32Array(3);
 const rfwd = new Float32Array(3), rright = new Float32Array(3), rup = new Float32Array(3);
 let introT = 0, introFrom = null, introTo = null;
-
-function openMenu() {
-  if (mode === 0) return;
-  mode = 0;
-  document.body.classList.remove('playing', 'places-open', 'hour-open', 'weather-open', 'cinema', 'cinema-peek', 'locked');
-  syncPickOpen();
-  velX = velY = velZ = 0;
-  if (document.pointerLockElement) document.exitPointerLock();
-}
-// Point the camera at tonight's moon. The moon in the uniform is turned by sunAng; the
-// camera is not, so the aim uses that same turn. moonview=land keeps the coast in frame.
-function aimMoon() {
-  envLight(env.cover || 0);
-  const m = env.moon, a = (typeof wp !== 'undefined' && wp.sunAng) || 0;
-  const ca = Math.cos(a), sa = Math.sin(a);
-  const x = m[0] * ca - m[2] * sa, y = m[1], z = m[0] * sa + m[2] * ca;
-  const land = qstr.get('moonview') === 'land';
-  const yp = lookYP(x, land ? Math.min(y, 0.2) : y, z);
-  yaw = yp[0];
-  pitch = land ? Math.max(0.02, Math.min(0.22, 0.06 + yp[1] * 0.2)) : Math.max(-1.2, Math.min(1.2, yp[1]));
-}
-// 9 snaps to the sea-cave beauty framing: apron in the wash, arch + oculus ahead.
-function goSeaCave() {
-  const sc = globalThis.__seaCave;
-  if (!sc || !world) return;
-  const pose = sc.beauty || sc.approach || sc.interior;
-  if (!pose) return;
-  const prevY = camY;
-  orbit = false;
-  trip = null;
-  camX = pose.x;
-  camZ = pose.z;
-  yaw = pose.yaw;
-  pitch = pose.pitch != null ? pose.pitch : 0.18;
-  const cf = typeof sc.floorAt === 'function' ? sc.floorAt(camX, camZ) : null;
-  const bed = fieldSample(world, camX, camZ);
-  const wash = waveY(world, camX, camZ, typeof time === 'number' ? time : 0);
-  camY = Math.max(cf != null ? cf + 1.35 : bed + 1.55, wash + 0.55);
-  setFlyMode(false);
-  dive = 0.35;
-  mode = 2;
-  velX = velY = velZ = 0;
-  present.y = present.pitch = present.roll = 0;
-  if (typeof snapCamFeel === 'function') snapCamFeel();
-  if (typeof env !== 'undefined' && env) {
-    env.expoSmooth = null;
-    env.jump = 1;
-    if (Math.abs(prevY - camY) > 12) env.skyDirty = true;
-  }
-  {
-    const half = simDomain * 0.5;
-    const sx = sc.splash ? sc.splash.x : camX;
-    const sz = sc.splash ? sc.splash.z : camZ;
-    simOx = sx - half;
-    simOz = sz - half;
-    ripClear = 1;
-  }
-  showCaption({ title: 'Sea Cave', line: 'Oculus light through the rock. Wash at the lit entrance.' });
-}
-// Shift+9 snaps onto the spinner pod where it is now. One frame, same as a place.
-function goDolphins() {
-  const life = window.__fishLife;
-  if (!life || typeof life.findDolphin !== 'function' || !world) return;
-  const s = life.findDolphin(0);
-  if (!s) return;
-  let x = s.cx, y = s.cy, z = s.cz, head = s.face;
-  for (let i = s.first; i < s.first + s.n; i++) {
-    if (life.breach[i] === 2 || life.py[i] > 0.2) {
-      x = life.px[i]; y = life.py[i]; z = life.pz[i]; head = life.yaw[i];
-      break;
-    }
-  }
-  const side = head + 1.2;
-  const back = 16;
-  orbit = false;
-  trip = null;
-  camX = x - Math.cos(side) * back;
-  camZ = z - Math.sin(side) * back;
-  let bed = fieldSample(world, camX, camZ);
-  for (let k = 0; k < 6 && bed > -0.4; k++) {
-    camX += (x - camX) * 0.18;
-    camZ += (z - camZ) * 0.18;
-    bed = fieldSample(world, camX, camZ);
-  }
-  camY = Math.max(bed, 0.15) + 2.4;
-  yaw = Math.atan2(x - camX, -(z - camZ));
-  const dist = Math.hypot(x - camX, z - camZ) || 1;
-  pitch = Math.atan2((y + 0.6) - camY, dist);
-  setFlyMode(qstr.has('spacecam'));
-  dive = 0;
-  mode = 2;
-  velX = velY = velZ = 0;
-  present.y = present.pitch = present.roll = 0;
-  if (typeof snapCamFeel === 'function') snapCamFeel();
-  if (typeof env !== 'undefined' && env) { env.expoSmooth = null; env.jump = 1; }
-  // Keep the touch-ripple domain on the pod so exit / reentry rings land in view.
-  {
-    const half = simDomain * 0.5;
-    simOx = x - half;
-    simOz = z - half;
-    ripClear = 1;
-  }
-  showCaption({ title: 'Spinner dolphins', line: 'The pod, where it is now. They leap and come back down.' });
-}
-function goSpot(i) {
-  orbit = false;
-  const s = spots[i];
-  if (!s) return;
-  camX = s.x; camY = s.y; camZ = s.z; yaw = s.yaw; pitch = s.pitch;
-  setFlyMode(!!s.fly); dive = s.dive || 0;
-  mode = 2;
-  velX = velY = velZ = 0;
-  present.y = present.pitch = present.roll = 0;
-  snapCamFeel();
-}
 
 async function main() {
   try {
@@ -2115,6 +572,8 @@ async function main() {
       window.__gpuerr = String(msg);
     });
     mark('device');
+    // Bake overlaps the coast and the planting. The first bind waits for the maps.
+    const pbrJob = bakePbrMaps(device);
     // GPU frame timing ring (Abyssal Garden pattern): async MAP_READ of timestamp deltas.
     let gpuMs = 0;
     const tsSlots = [];
@@ -2174,6 +633,8 @@ async function main() {
     const ubLayout = layoutOf(device, VS | FS, 'u');
     // Trailing `r` Hipparcos; `a` FFT ocean; then coast flow / topo / CoastGrid uniforms.
     const geoLayout = layoutOf(device, VS | FS, 'uttdcuttasdfrarru');
+    // Sand/rock maps sit past the shared geo bindings so water stays under the texture cap.
+    const geoPbrLayout = layoutOf(device, VS | FS, 'uttdcuttasdfrarruffffs');
     const simLayout = layoutOf(device, FS, 'tu');
     const zLetter = MS > 1 ? 'm' : 'd';
     // Ocean mesh does not read the FLIP textures. Dropping those three slots leaves room
@@ -2183,7 +644,8 @@ async function main() {
     const fluidLayout = layoutOf(device, VS | FS, 't' + zLetter + 'fs-ttf-----tt');
     const fluidGeoLayout = layoutOf(device, VS | FS, 'ut-dcuttasdfrarru');
     // Blit-only group: scene, depth, air, history. FS-only so we stay under the 16-texture cap.
-    const blitLayout = layoutOf(device, FS, 't' + zLetter + '-s---ft-------t');
+    // Blit reads the G-buffer so specular occlusion can use the same horizon march as GTAO.
+    const blitLayout = layoutOf(device, FS, 't' + zLetter + '-st--ft------tt');
     const defLitLayout = layoutOf(device, FS, 't' + zLetter + '--t----------t');
     // The air pass reads the scene's depth and nothing else from the second group.
     // Binding 13 is the cloud buffer. The air pass folds it in so water stays under 16 sampled textures.
@@ -2191,6 +653,7 @@ async function main() {
     // Volume clouds: scene depth, then the noise volume, its sampler, and the weather map.
     const cloudLayout = layoutOf(device, FS, zLetter + '------vsf------f', 1);
     const geoPL = device.createPipelineLayout({ bindGroupLayouts: [geoLayout] });
+    const geoPbrPL = device.createPipelineLayout({ bindGroupLayouts: [geoPbrLayout] });
     const skyPL = device.createPipelineLayout({ bindGroupLayouts: [ubLayout] });
     // Grass stands on the ground it casts its shadow from, so that one shadow pipeline reads
     // the height map as well. The rest of the first group holds the shadow maps themselves.
@@ -2280,7 +743,9 @@ async function main() {
         fragment: fs ? { module: m, entryPoint: fs, targets: o.depthOnly ? [] : (o.targets || [{ format: o.format || sceneFmt, blend: o.blend }]) } : undefined,
         primitive: { topology: 'triangle-list', cullMode: o.cull || 'none' },
         depthStencil: o.depth,
-        multisample: { count: fs && o.depth && o.depth.format === 'depth32float' ? MS : 1 }
+        // Lighting samples scene depth, so that pass attaches no depth. It still
+        // writes the multisampled scene colour, and the sample count has to match.
+        multisample: { count: o.samples != null ? o.samples : (fs && o.depth && o.depth.format === 'depth32float' ? MS : 1) }
       }).then((p) => { pipes[name] = p; notePipe(name, t0); return p; });
     });
     // A reload after device loss rejects pipelines that were still compiling. That is not a shader bug.
@@ -2321,11 +786,11 @@ async function main() {
     pipe('skyIrr', skyPLs[3], 'vsSky', 'fsSkyIrr', {});
     pipe('cloud', cloudPL, 'vsSky', 'fsCloudVol', {});
     const gbufTargets = DEFERRED_ON ? [{ format: sceneFmt }, { format: sceneFmt }, { format: sceneFmt }] : undefined;
-    pipe('terrain', geoPL, 'vsTerrain', 'fsTerrain', { buffers: posBuf, cull: 'back', depth: sceneZ, targets: gbufTargets });
-    pipe('mesh', geoPL, 'vsMesh', 'fsMesh', { buffers: meshBuffers, depth: sceneZ, targets: gbufTargets });
+    pipe('terrain', geoPbrPL, 'vsTerrain', 'fsTerrain', { buffers: posBuf, cull: 'back', depth: sceneZ, targets: gbufTargets });
+    pipe('mesh', geoPbrPL, 'vsMesh', 'fsMesh', { buffers: meshBuffers, depth: sceneZ, targets: gbufTargets });
     if (DEFERRED_ON) {
-      pipe('terrainFwd', geoPL, 'vsTerrain', 'fsTerrain', { buffers: posBuf, cull: 'back', depth: sceneZ, module: modFwd });
-      pipe('meshFwd', geoPL, 'vsMesh', 'fsMesh', { buffers: meshBuffers, depth: sceneZ, module: modFwd });
+      pipe('terrainFwd', geoPbrPL, 'vsTerrain', 'fsTerrain', { buffers: posBuf, cull: 'back', depth: sceneZ, module: modFwd });
+      pipe('meshFwd', geoPbrPL, 'vsMesh', 'fsMesh', { buffers: meshBuffers, depth: sceneZ, module: modFwd });
       pipe('grassFwd', geoPL, 'vsGrass', 'fsGrass', { buffers: [vbuf(24, [[0, 0, 3], [1, 16, 2]]), oneVec4], depth: sceneZ, module: modFwd });
     }
     pipe('shadowTerrain', skyPL, 'vsShadowTerrain', null, { buffers: posBuf, cull: 'back', depth: shadowZ });
@@ -2341,7 +806,8 @@ async function main() {
     pipe('blit', blitPL, 'vsSky', 'fsBlit', { format: sceneFmt, depth: noZ });
     pipe('present', blitPL, 'vsSky', 'fsPresent', { format: format, depth: noZ });
     if (FSR_SHRINK) pipe('fsr', blitPL, 'vsSky', 'fsFsr', { format: format, depth: noZ });
-    if (DEFERRED_ON) pipe('defLit', defLitPL, 'vsSky', 'fsDeferredLit', { depth: depthOn('depth32float', false, 'always') });
+    // No depth attachment: the pass samples sceneDepth. Creatures depth-test in the pass after.
+    if (DEFERRED_ON) pipe('defLit', defLitPL, 'vsSky', 'fsDeferredLit', { samples: MS });
     // #114-era SSFR composite: fine-particle shoreline fluid over the FFT/FLIP mesh.
     pipe('fluidShade', fluidPL, 'vsSky', 'fsFluidShade', { format: sceneFmt, blend: over, depth: noZ });
     const hizMod = device.createShaderModule({ code: hizCode(MS) });
@@ -2516,7 +982,7 @@ async function main() {
     let shoreObstacles = []; // filled while planting coastal rocks; SWE bed stamps
     const pick = (ids, x, z) => ids[Math.abs(Math.floor(x * 7.3 + z * 3.1)) % ids.length];
     const protoSet = (seeds, make, radius) => seeds.map((sd) => scatter.proto([make(sd)], radius));
-    const rockIds = [4, 11, 17, 23, 29, 37, 41, 52, 59, 68, 77, 88].map((sd) => scatter.proto([makeRock(sd, 0), makeRock(sd, 1)], 1.3, [150]));
+    const rockIds = [4, 11, 17, 23, 29, 37, 41, 52, 59, 68, 77, 88].map((sd) => scatter.proto([makeRock(sd, 0), makeRock(sd, 1), makeRock(sd, 2)], 1.3, [110, 200]));
     // Close palms keep every leaflet; coarser crowns carry the silhouette far past the beach.
     // Softer LOD handoffs — abrupt mid/far crown swaps read as tree-top flicker.
     // Slightly longer near/mid cuts: continuous screen-space fade owns the handoff.
@@ -3718,6 +2184,7 @@ async function main() {
       if (n) device.queue.writeBuffer(denseB, 0, denseArr.subarray(0, n * 4));
     }
     let nearGrassCount = 0, nearGrassKey = '';
+    const nearGrassOrder = [];
     const fishVB = upload(fishPack.vert, GPUBufferUsage.VERTEX);
     const fishIB = upload(fishPack.idx, GPUBufferUsage.INDEX);
     const bugLife = new BugLife(world, blooms, perch);
@@ -3789,12 +2256,18 @@ async function main() {
     sky.bindAerial(ocean.arrTex);
     const coastFluid = await createCoastFluid(device, world, ocean.arrView);
     let coastEnabled = false;
+    const coastCtl = { amp: 0, heading: 0, wind: 0, speed: 0, frequency: 0, pace: 0 };
+    const oceanEff = { pace: 0, frame: 0, windX: 0, windZ: 0, ang: 0 };
+    const shoreCam = { x: 0, y: 0, z: 0, fx: 0, fz: 0 };
     const encodeCoast = (enc, t, dt, on) => {
       coastEnabled = on;
-      coastFluid.encode(enc, t, dt, {
-        amp: wp.amp * env.sea, heading: wp.dir, wind: env.wind, speed: wp.spd, frequency: wp.frq,
-        pace: costPace
-      }, on);
+      coastCtl.amp = wp.amp * env.sea;
+      coastCtl.heading = wp.dir;
+      coastCtl.wind = env.wind;
+      coastCtl.speed = wp.spd;
+      coastCtl.frequency = wp.frq;
+      coastCtl.pace = costPace;
+      coastFluid.encode(enc, t, dt, coastCtl, on);
     };
     window.__coastFluidStats = coastFluid.stats;
     mark('ocean');
@@ -3829,12 +2302,15 @@ async function main() {
     let sceneMS = null, reflMS = null, gAlbedo = null, gNrm = null, gAlbedoMS = null, gNrmMS = null, fsrTex = null, fsrDepth = null, bgDefLit = null;
     let gVel = null, gVelMS = null;
     // Deferred lighting samples sky and depth. Those cannot be the attachments of the same pass.
-    let litSkyTex = null, litDepthTex = null;
+    let litSkyTex = null;
+    let sceneView = null;
     let hizTex = null, hizMips = 1, bgHizDepth = null, hizDownViews = [], hizDownBGs = [];
+    let hizCopyPass = null, hizDownPasses = [];
     let fsrView = null, fsrDepthView = null, bgBlitScene = null, bgBlitFsr = null;
-    let reflMips = 1, reflMipViews = [], reflDownBGs = [], reflView0 = null;
+    let reflMips = 1, reflMipViews = [], reflDownBGs = [], reflDownPasses = [], reflView0 = null;
     let readTex = null, readDepth = null, readBuf = null, readBpr = 0;
-    let bgGeoSet = [null, null], bgGeoFluid = [null, null], bgGeoR, bgUB, bgUBR, bgWater, bgFluid;
+    let bgGeoSet = [null, null], bgGeoPbrSet = [null, null], bgGeoFluid = [null, null], bgGeoR, bgGeoPbrR, bgUB, bgUBR, bgWater, bgFluid;
+    let pbrMaps = null;
     let viewW = 2, viewH = 2;
     const hview = htex.createView();
     const bgGround = groupOf(device, groundLayout, [ubuf, hview]), bgGroundN = groupOf(device, groundLayout, [nbuf, hview]);
@@ -3862,9 +2338,15 @@ async function main() {
       ],
       depthStencilAttachment: { view: null, depthClearValue: 1, depthLoadOp: 'load', depthStoreOp: 'store' }
     };
-    const litPass = passOf(null, [0, 0, 0, 1], null);
-    litPass.colorAttachments[0].loadOp = 'load';
-    litPass.depthStencilAttachment = { view: null, depthClearValue: 1, depthLoadOp: 'load', depthStoreOp: 'store' };
+    const litPass = passOf(null, [0, 0, 0, 1]);
+    // Fullscreen lighting writes every pixel, so the sky samples do not need to be loaded.
+    litPass.colorAttachments[0].loadOp = 'clear';
+    // Birds, animals, fish, and underwater plants depth-test against the scene.
+    // They draw after lighting so that pass can sample sceneDepth.
+    const lifePass = passOf(null);
+    lifePass.colorAttachments[0].loadOp = 'load';
+    lifePass.colorAttachments[0].clearValue = [0, 0, 0, 1];
+    lifePass.depthStencilAttachment = { view: null, depthClearValue: 1, depthLoadOp: 'load', depthStoreOp: 'store' };
     const reflPass = passOf(null, [0, 0, 0, 0], null);
     const swapPass = passOf(null, [0.55, 0.65, 0.72, 1], null);
     const presentPass = passOf(null, [0, 0, 0, 1], null);
@@ -3970,7 +2452,7 @@ async function main() {
       destroyTex(postTex); destroyTex(postDepth);
       destroyTex(sceneMS); destroyTex(reflMS); destroyTex(gAlbedo); destroyTex(gNrm); destroyTex(gAlbedoMS); destroyTex(gNrmMS); destroyTex(fsrTex); destroyTex(fsrDepth); destroyTex(hizTex);
       destroyTex(gVel); destroyTex(gVelMS);
-      destroyTex(litSkyTex); destroyTex(litDepthTex);
+      destroyTex(litSkyTex);
       sceneTex = targetOf(device, w, h, sceneFmt, GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC);
       postTex = targetOf(device, w, h, sceneFmt, GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT);
       postDepth = targetOf(device, w, h, 'depth24plus', 0);
@@ -3995,18 +2477,17 @@ async function main() {
         gNrmMS = MS > 1 ? targetOf(device, w, h, sceneFmt, 0, MS) : null;
         gVel = targetOf(device, w, h, sceneFmt);
         gVelMS = MS > 1 ? targetOf(device, w, h, sceneFmt, 0, MS) : null;
-        // Read-only copies. The lighting pass writes the scene and a depth target of its own.
+        // Sky resolves here. Lighting reads it and writes the scene, so the frame
+        // does not copy the sky or the multisampled depth.
         litSkyTex = device.createTexture({
           size: [w, h], format: sceneFmt,
-          usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
-        });
-        litDepthTex = device.createTexture({
-          size: [w, h], format: 'depth32float', sampleCount: MS,
-          usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST
+          usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
         });
       } else {
         litSkyTex = null;
-        litDepthTex = null;
+        // Blit layout always binds the G-buffer slots. Forward lighting still needs views.
+        gAlbedo = targetOf(device, 1, 1, sceneFmt);
+        gNrm = targetOf(device, 1, 1, sceneFmt);
         gVel = targetOf(device, w, h, sceneFmt);
         gVelMS = null;
       }
@@ -4033,8 +2514,10 @@ async function main() {
       for (let mip = 0; mip < reflMips; mip++) {
         reflMipViews.push(reflTex.createView({ baseMipLevel: mip, mipLevelCount: 1 }));
       }
+      reflDownPasses = [];
       for (let mip = 1; mip < reflMips; mip++) {
         reflDownBGs[mip] = groupOf(device, hizSrcLayout, [null, reflMipViews[mip - 1]]);
+        reflDownPasses[mip] = { colorAttachments: [{ view: reflMipViews[mip], loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] };
       }
       reflView0 = reflMipViews[0];
       reflDepth = targetOf(device, rw, rh, 'depth32float', 0, MS);
@@ -4054,6 +2537,11 @@ async function main() {
       for (let mip = 0; mip < hizMips; mip++) {
         hizDownViews.push(hizTex.createView({ baseMipLevel: mip, mipLevelCount: 1 }));
       }
+      hizCopyPass = hizDownViews.length ? { colorAttachments: [{ view: hizDownViews[0], loadOp: 'clear', storeOp: 'store', clearValue: [1, 1, 0, 1] }] } : null;
+      hizDownPasses = [];
+      for (let mip = 1; mip < hizDownViews.length; mip++) {
+        hizDownPasses[mip] = { colorAttachments: [{ view: hizDownViews[mip], loadOp: 'clear', storeOp: 'store', clearValue: [1, 1, 0, 1] }] };
+      }
       viewW = w; viewH = h;
       if (OFFSCREEN) {
         if (readTex) readTex.destroy();
@@ -4066,6 +2554,7 @@ async function main() {
         readViews = [readTex.createView(), readDepth.createView()];
       }
       const sv = sceneTex.createView(), sd = sceneDepth.createView(), rv = reflTex.createView(), av = airTex.createView(), cv = cloudTex.createView(), hv = histTex.createView();
+      sceneView = sv;
       // Mirror resolve writes mip 0. Water samples the full chain.
       // Views are made here, once per size, not once per frame.
       airPass.colorAttachments[0].view = av;
@@ -4081,9 +2570,14 @@ async function main() {
       }
       scenePass.depthStencilAttachment.view = sd;
       reflPass.depthStencilAttachment.view = reflDepth.createView();
-      // MSAA discards the multisampled colour after resolve. Deferred lighting loads that
-      // colour again, so keep the samples until the lighting pass resolves them.
-      if (DEFERRED_ON && sceneMS) scenePass.colorAttachments[0].storeOp = 'store';
+      // Deferred sky lands in its own target. Lighting reads that target and writes the scene.
+      if (DEFERRED_ON && litSkyTex) {
+        const skyView = litSkyTex.createView();
+        const skyC = scenePass.colorAttachments[0];
+        skyC.view = sceneMS ? sceneMS.createView() : skyView;
+        skyC.resolveTarget = sceneMS ? skyView : undefined;
+        skyC.storeOp = sceneMS ? 'discard' : 'store';
+      }
       if (DEFERRED_ON && gAlbedo && gNrm) {
         gbufPass.colorAttachments[0].view = (gAlbedoMS || gAlbedo).createView();
         gbufPass.colorAttachments[0].resolveTarget = gAlbedoMS ? gAlbedo.createView() : undefined;
@@ -4100,20 +2594,31 @@ async function main() {
         litC.view = (sceneMS || sceneTex).createView();
         litC.resolveTarget = sceneMS ? sv : undefined;
         litC.storeOp = sceneMS ? 'discard' : 'store';
-        litC.loadOp = 'load';
-        litPass.depthStencilAttachment.view = litDepthTex.createView();
+        litC.loadOp = 'clear';
+        const lifeC = lifePass.colorAttachments[0];
+        lifeC.view = (sceneMS || sceneTex).createView();
+        lifeC.resolveTarget = sceneMS ? sv : undefined;
+        lifeC.storeOp = sceneMS ? 'discard' : 'store';
+        lifeC.loadOp = 'load';
+        lifePass.depthStencilAttachment.view = sd;
       }
       swapDepthView = swapDepth.createView();
       bgAir = groupOf(device, airLayout, [sd, null, null, null, null, null, null, null, null, null, null, null, cv], 1);
       const geoGroup = (buf, rip) => groupOf(device, geoLayout,
         [buf, hview, rip, shadowView, shadowSamp, shoreSim.ubuf, shoreSim.stateView, shoreSim.wetView, sky.view, skySamp, nearView, sky.shade, starBuf, ocean.arrView,
           coastFluid.state, coastFluid.topo, coastFluid.uniforms]);
+      const geoPbrGroup = (buf, rip) => groupOf(device, geoPbrLayout,
+        [buf, hview, rip, shadowView, shadowSamp, shoreSim.ubuf, shoreSim.stateView, shoreSim.wetView, sky.view, skySamp, nearView, sky.shade, starBuf, ocean.arrView,
+          coastFluid.state, coastFluid.topo, coastFluid.uniforms,
+          pbrMaps.sandAlb, pbrMaps.sandNrm, pbrMaps.rockAlb, pbrMaps.rockNrm, pbrMaps.samp]);
       bgGeoSet = [geoGroup(ubuf, ripViews[0]), geoGroup(ubuf, ripViews[1])];
+      bgGeoPbrSet = [geoPbrGroup(ubuf, ripViews[0]), geoPbrGroup(ubuf, ripViews[1])];
       const fluidGeoGroup = (buf) => groupOf(device, fluidGeoLayout,
         [buf, hview, null, shadowView, shadowSamp, shoreSim.ubuf, shoreSim.stateView, shoreSim.wetView, sky.view, skySamp, nearView, sky.shade, starBuf, ocean.arrView,
           coastFluid.state, coastFluid.topo, coastFluid.uniforms]);
       bgGeoFluid = [fluidGeoGroup(ubuf), fluidGeoGroup(ubuf)];
       bgGeoR = geoGroup(rbuf, ripViews[0]);
+      bgGeoPbrR = geoPbrGroup(rbuf, ripViews[0]);
       bgUB = groupOf(device, ubLayout, [ubuf]);
       bgUBR = groupOf(device, ubLayout, [rbuf]);
       bgHizDepth = groupOf(device, hizDepthLayout, [sd]);
@@ -4124,7 +2629,7 @@ async function main() {
       bgBlitFsr = null;
       if (FSR_SHRINK && fsrView && histTex) {
         // FSR reads the low-res frame. Keep this group so the upsample does not rebuild binds.
-        bgBlitFsr = groupOf(device, blitLayout, [fsrView, sd, null, samp, null, null, null, av, hv, null, null, null, null, null, null, null, gVel ? gVel.createView() : null]);
+        bgBlitFsr = groupOf(device, blitLayout, [fsrView, sd, null, samp, gNrm ? gNrm.createView() : null, null, null, av, hv, null, null, null, null, null, null, gAlbedo ? gAlbedo.createView() : null, gVel ? gVel.createView() : null]);
       }
       if (HIZ_ON && hizDownViews.length) {
         for (let mip = 1; mip < hizDownViews.length; mip++) {
@@ -4148,15 +2653,16 @@ async function main() {
         null, null, null, null, null, hizView, shoreSim.thickView
       ]);
       const hv = histView || (histTex ? histTex.createView() : null);
-      if (hv) bgBlit = groupOf(device, blitLayout, [sv, sd, null, samp, null, null, null, av, hv, null, null, null, null, null, null, null, gVel ? gVel.createView() : null]);
-      if (postView && sd) bgPresent = groupOf(device, blitLayout, [postView, sd, null, samp, null, null, null, av, hv, null, null, null, null, null, null, null, gVel ? gVel.createView() : null]);
+      const nrmView = gNrm ? gNrm.createView() : null;
+      const albView = gAlbedo ? gAlbedo.createView() : null;
+      if (hv) bgBlit = groupOf(device, blitLayout, [sv, sd, null, samp, nrmView, null, null, av, hv, null, null, null, null, null, null, albView, gVel ? gVel.createView() : null]);
+      if (postView && sd) bgPresent = groupOf(device, blitLayout, [postView, sd, null, samp, nrmView, null, null, av, hv, null, null, null, null, null, null, albView, gVel ? gVel.createView() : null]);
       bgBlitScene = bgBlit;
       if (FSR_SHRINK && fsrView && hv) {
-        bgBlitFsr = groupOf(device, blitLayout, [fsrView, sd, null, samp, null, null, null, av, hv, null, null, null, null, null, null, null, gVel ? gVel.createView() : null]);
+        bgBlitFsr = groupOf(device, blitLayout, [fsrView, sd, null, samp, nrmView, null, null, av, hv, null, null, null, null, null, null, albView, gVel ? gVel.createView() : null]);
       }
       if (DEFERRED_ON && gAlbedo && gNrm && litSkyTex) {
-        // Binding 0 is the sky copy, not the colour attachment. Depth stays the readable scene depth.
-        // The lighting pass attaches litDepthTex so that sample is legal.
+        // Binding 0 is the sky target. The lighting pass attaches neither that colour nor scene depth.
         bgDefLit = groupOf(device, defLitLayout, [
           litSkyTex.createView(), sd, null, null, gNrm.createView(),
           null, null, null, null, null, null, null, null, null, null,
@@ -4187,6 +2693,12 @@ async function main() {
       if (done && typeof done.then === 'function') done.then(run).catch(run);
       else run();
     }
+    const fluidHold = { oceanCascades: 3, oceanGrid: OCEAN_N + 'x' + OCEAN_N, gpuMs: 0 };
+    function publishFluidStats(ms) {
+      shoreSim.getStats(fluidHold);
+      fluidHold.gpuMs = ms;
+      window.__fluidStats = fluidHold;
+    }
     function applyFluidQuality(level) {
       if (!FLUID_PRESETS[level]) return shoreSim.getStats();
       shoreSim.setQuality(level);
@@ -4194,7 +2706,7 @@ async function main() {
       try { localStorage.setItem('ww-fluid', level); } catch (e) {}
       document.querySelectorAll('[data-fluid]').forEach((b) => b.classList.toggle('on', b.dataset.fluid === level));
       const st = shoreSim.getStats();
-      window.__fluidStats = { ...st, oceanCascades: 3, oceanGrid: `${OCEAN_N}x${OCEAN_N}`, gpuMs: +gpuMs.toFixed(2) };
+      publishFluidStats(+gpuMs.toFixed(2));
       return st;
     }
     window.setFluidQuality = applyFluidQuality;
@@ -4202,9 +2714,13 @@ async function main() {
       b.classList.toggle('on', b.dataset.fluid === initFluidQ);
       b.addEventListener('click', () => applyFluidQuality(b.dataset.fluid));
     });
+    pbrMaps = await pbrJob;
+    PERF.pbrMs = Math.round(pbrMaps.ms);
+    window.__pbrMs = PERF.pbrMs;
+    mark('pbr');
     resize();
     applyShoreEfficiency(costPace);
-    window.__fluidStats = { ...shoreSim.getStats(), oceanCascades: 3, oceanGrid: `${OCEAN_N}x${OCEAN_N}`, gpuMs: 0 };
+    publishFluidStats(0);
     addEventListener('resize', resize);
 
     let terrainList = null;
@@ -4232,7 +2748,8 @@ async function main() {
       // water reflects is worked out where it is used, for the tilt of each wave; a mirrored
       // picture of it, pushed about and blurred, laid pale columns over the swell.
       if (birds && !NO.sky) { pass.setPipeline(pipes.sky); pass.setBindGroup(0, geo); pass.draw(3); }
-      pass.setPipeline(pipes.terrain); pass.setBindGroup(0, geo);
+      const geoPbr = geo === bgGeoR ? bgGeoPbrR : bgGeoPbrSet[geo === bgGeoSet[1] ? 1 : 0];
+      pass.setPipeline(pipes.terrain); pass.setBindGroup(0, geoPbr);
       drawTerrain(pass);
       // Infinite open-ocean bed past the island mesh (underwater only — avoids above-water skirt).
       if (underWater && abyssVB && pipes.terrain) {
@@ -4242,8 +2759,8 @@ async function main() {
         frameDraws++;
       }
       if (!NO.mesh) {
-        if (draws === mainDraws) drawPlantMeshes(pass, pipes.mesh, geo, meshVB, meshIB, draws);
-        else drawMeshes(pass, pipes.mesh, geo, meshVB, meshIB, instB, draws);
+        if (draws === mainDraws) drawPlantMeshes(pass, pipes.mesh, geoPbr, meshVB, meshIB, draws);
+        else drawMeshes(pass, pipes.mesh, geoPbr, meshVB, meshIB, instB, draws);
       }
       if (birds && birdDraws.length) {
         drawMeshes(pass, needPipe('bird'), geo, birdVB, birdIB, birdInstB, birdDraws);
@@ -4294,7 +2811,8 @@ async function main() {
     let ftI = 0, ftN = 0, frames = 0, ready = false;
     // Once-per-frame env-sim capture: audio / drops share the same snapshot as live hooks.
     let envFrameSnap = null;
-    let showHint = 0;
+    let showHint = 0, hintShown = false;
+    let statsLine = '';
     // 0 draws every pass. Above that, each shed pass keeps its own frames so they are not
     // stacked into one stall: clouds on even frames, the mirror on odd, the air march on even.
     function passLive(kind) {
@@ -4375,6 +2893,10 @@ async function main() {
 
     const nearC = [0, 0, 0];
     const nearCand = [0, 0, 0];
+    const camEye = [0, 0, 0];
+    const sunRight = [0, 0, 0], sunUp = [0, 0, 0], sunFwd = [0, 0, 0];
+    const sunEye = [0, 0, 0], nearEye = [0, 0, 0];
+    const terrainRow = (z) => Math.max(0, Math.min(q.terrain - 1, (z + q.textent) / (q.textent * 2) * (q.terrain - 1)));
     function fillCam(arr, eyeX, eyeY, eyeZ, cyaw, cpitch, clipBelow, underFlag) {
       cameraVectors(cyaw, cpitch, fwd, right, up);
       // Shadows and streaming stay on this basis. Presentation is the picture only.
@@ -4386,7 +2908,8 @@ async function main() {
         cameraVectors(cyaw, cpitch + present.pitch, fwd, right, up);
         rollBasis(fwd, right, up, present.roll);
       }
-      viewFrom([eyeX, eyeYv, eyeZ], right, up, fwd, V);
+      camEye[0] = eyeX; camEye[1] = eyeYv; camEye[2] = eyeZ;
+      viewFrom(camEye, right, up, fwd, V);
       perspective(P, fov, viewW / viewH, near, far);
       jitterProjection(P, viewW, viewH, frames);
       matmul(P, V, VP);
@@ -4429,7 +2952,11 @@ async function main() {
       eyeLx += srx * fda + sux * fdb;
       eyeLy += sry * fda + suy * fdb;
       eyeLz += srz * fda + suz * fdb;
-      viewFrom([eyeLx, eyeLy, eyeLz], [srx, sry, srz], [sux, suy, suz], [sfx, sfy, sfz], V);
+      sunEye[0] = eyeLx; sunEye[1] = eyeLy; sunEye[2] = eyeLz;
+      sunRight[0] = srx; sunRight[1] = sry; sunRight[2] = srz;
+      sunUp[0] = sux; sunUp[1] = suy; sunUp[2] = suz;
+      sunFwd[0] = sfx; sunFwd[1] = sfy; sunFwd[2] = sfz;
+      viewFrom(sunEye, sunRight, sunUp, sunFwd, V);
       ortho(P, -farHalf, farHalf, -260, 300, 6, 620);
       matmul(P, V, SHVP);
       // Sample with the locked bake VP (updated only when the island map is redrawn).
@@ -4448,10 +2975,10 @@ async function main() {
       // carried along the light from the deepest sea floor to the highest ground.
       const ly1 = Math.max(ly, 0.05), lift = NEAR_R * Math.abs(suy), wide = NEAR_R * (Math.abs(srz) + Math.abs(suz));
       const ta = Math.max(-120, (landLo - ncy - lift) / ly1) * lz, tb = Math.min(120, (landHi - ncy + lift) / ly1) * lz;
-      const rowOf = (z) => Math.max(0, Math.min(q.terrain - 1, (z + q.textent) / (q.textent * 2) * (q.terrain - 1)));
-      const row0 = Math.floor(rowOf(ncz + Math.min(ta, tb) - wide)), row1 = Math.ceil(rowOf(ncz + Math.max(ta, tb) + wide));
+      const row0 = Math.floor(terrainRow(ncz + Math.min(ta, tb) - wide)), row1 = Math.ceil(terrainRow(ncz + Math.max(ta, tb) + wide));
       nearRows[0] = row0 * (q.terrain - 1) * 6; nearRows[1] = Math.max(0, row1 - row0) * (q.terrain - 1) * 6;
-      viewFrom([ncx + lx * 120, ncy + ly * 120, ncz + lz * 120], [srx, sry, srz], [sux, suy, suz], [sfx, sfy, sfz], V);
+      nearEye[0] = ncx + lx * 120; nearEye[1] = ncy + ly * 120; nearEye[2] = ncz + lz * 120;
+      viewFrom(nearEye, sunRight, sunUp, sunFwd, V);
       ortho(P, -NEAR_R, NEAR_R, -NEAR_R, NEAR_R, 1, 240);
       matmul(P, V, NEARVP);
       // Sampling/cull use the locked bake; candidates are adopted only when the near map redraws.
@@ -4471,7 +2998,27 @@ async function main() {
       up[0] = lux; up[1] = luy; up[2] = luz;
     }
 
+    const sunFaceFallback = [0, 1, 0];
     let frameStop = false, rafId = 0, lossHandled = false;
+    const passNames = [];
+    let passQi = 0;
+    const passWrites = [];
+    for (let i = 0; i < 8; i++) passWrites.push({ querySet: null, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 0 });
+    function takePass(name) {
+      if (!passQs || passBusy || passQi + 2 > 16) return undefined;
+      const tw = passWrites[passQi >> 1];
+      tw.querySet = passQs;
+      tw.beginningOfPassWriteIndex = passQi;
+      tw.endOfPassWriteIndex = passQi + 1;
+      passQi += 2;
+      passNames.push(name);
+      return tw;
+    }
+    function armPass(desc, name) {
+      const tw = takePass(name);
+      if (!tw && desc.timestampWrites && desc.timestampWrites.querySet === passQs) desc.timestampWrites = undefined;
+      if (tw) desc.timestampWrites = tw;
+    }
     function scheduleFrame() {
       if (!frameStop) rafId = requestAnimationFrame(frame);
     }
@@ -4555,11 +3102,11 @@ async function main() {
         nearGrassArr[d] = arr[s]; nearGrassArr[d + 1] = arr[s + 1]; nearGrassArr[d + 2] = arr[s + 2]; nearGrassArr[d + 3] = arr[s + 3];
       };
       if (n > NEAR_GRASS_MAX) {
-        const order = new Uint32Array(n);
-        for (let i = 0; i < n; i++) order[i] = i;
-        order.sort((a, b) => nearHits[a * 2] - nearHits[b * 2]);
+        nearGrassOrder.length = n;
+        for (let i = 0; i < n; i++) nearGrassOrder[i] = i;
+        nearGrassOrder.sort((a, b) => nearHits[a * 2] - nearHits[b * 2]);
         n = NEAR_GRASS_MAX;
-        for (let i = 0; i < n; i++) copyAt(i, nearHits[order[i] * 2 + 1]);
+        for (let i = 0; i < n; i++) copyAt(i, nearHits[nearGrassOrder[i] * 2 + 1]);
       } else {
         for (let i = 0; i < n; i++) copyAt(i, nearHits[i * 2 + 1]);
       }
@@ -4618,10 +3165,20 @@ async function main() {
     }
 
     function frameBody(now) {
+      let frameHalt = 0;
+      let dt = 0, rawDt = 0, tFrame0 = 0, waveHere = 0, tSim = 0;
+      let waterGap = 0, groundHere = 0, inundated = false, under = 0;
+      let immersionRaw = 0, immRate = 0, immersion = 0;
+      let eyeH = 0, angPx = 0, reach = 0, kSea = 0, grassEnd = 0;
+      let plantReachBase = 0, reachMul = 1, reachFloor = 0, plantReach = 0, plantDrawReach = 0, reflOn = 0;
+      let eyeMove = 0, dyaw = 0, angMove = 0, needCull = false, instEnd = 0, tCull0 = 0;
+      let tEnc0 = 0, enc = null, geoNow = null, shadowNeed = 0, nearOn = false, tsSlot = null;
+      let seqHit = false, doRead = false, passRead = null;
+      function frameClock() {
       if (paceFresh > 0) paceFresh--;
       // A capture steps the clock by a fixed amount, so two captures of one build are the same picture.
-      const dt = READ ? 1 / 30 : Math.min(0.05, (now - last) / 1000);
-      const rawDt = (now - last) / 1000;
+      dt = READ ? 1 / 30 : Math.min(0.05, (now - last) / 1000);
+      rawDt = (now - last) / 1000;
       last = now;
       if (DYN && rawDt < 4 && !(typeof WW_BENCH !== 'undefined' && WW_BENCH.active())) {
         // Three consecutive >40 ms frames → force a shed now (do not wait out the window).
@@ -4687,7 +3244,7 @@ async function main() {
         barEl.parentElement.hidden = true;
         if (qstr.get('gpuloss') === '1' && !window.__gpuRecovered) {
           onDeviceLost({ message: 'gpuloss' });
-          return;
+          frameHalt = 1; return;
         }
       }
       if (frames === 90) {
@@ -4697,7 +3254,7 @@ async function main() {
       ft[ftI] = Math.min(0.25, Math.max(rawDt, 1e-4)); ftI = (ftI + 1) % ft.length; if (ftN < ft.length) ftN++;
       frameDraws = 0; frameInst = 0; framePasses = 0;
       cpuSimMs = 0; cpuEncodeMs = 0;
-      const tFrame0 = performance.now();
+      tFrame0 = performance.now();
       // Scripted fly / benchmark overrides the free camera (quality stays at the chosen preset).
       if (typeof WW_BENCH !== 'undefined' && WW_BENCH.active()) {
         const pose = WW_BENCH.tick(now);
@@ -4711,9 +3268,11 @@ async function main() {
         }
       }
 
+      }
+      function frameLook() {
       {
         // How squarely the camera faces the sun, for the exposure meter.
-        const s = env.sun || [0, 1, 0], ca = Math.cos(wp.sunAng), sa = Math.sin(wp.sunAng), cp = Math.cos(pitch);
+        const s = env.sun || sunFaceFallback, ca = Math.cos(wp.sunAng), sa = Math.sin(wp.sunAng), cp = Math.cos(pitch);
         env.face = Math.sin(yaw) * cp * (s[0] * ca - s[2] * sa) + Math.sin(pitch) * s[1] - Math.cos(yaw) * cp * (s[0] * sa + s[2] * ca);
         // A capture has no time for the eye to adapt.
         if (READ && frames < 14) env.expoSmooth = null;
@@ -4742,7 +3301,7 @@ async function main() {
         camX = introFrom.x + (introTo.x - introFrom.x) * t;
         camY = introFrom.y + (introTo.y - introFrom.y) * t;
         camZ = introFrom.z + (introTo.z - introFrom.z) * t;
-        let dyaw = introTo.yaw - introFrom.yaw;
+        dyaw = introTo.yaw - introFrom.yaw;
         while (dyaw > Math.PI) dyaw -= Math.PI * 2;
         while (dyaw < -Math.PI) dyaw += Math.PI * 2;
         yaw = introFrom.yaw + dyaw * t;
@@ -4848,9 +3407,11 @@ async function main() {
       }
       lookX = 0; lookY = 0; lookYawAdd = 0; lookPitchAdd = 0;
 
+      }
+      function frameLife() {
       // Fish only matter near/under the surface — skip sim when flying high over land.
-      let waveHere = waveY(world, camX, camZ, time);
-      let tSim = performance.now();
+      waveHere = waveY(world, camX, camZ, time);
+      tSim = performance.now();
       if (camY < waveHere + 55) fishLife.update(dt, time, camX, camY, camZ);
       // Sea-cave mouth + interior: wash ripples + occasional mist (throttle under dyn pace).
       {
@@ -4935,12 +3496,12 @@ async function main() {
       }
       // Enter under ~12 cm below the local surface; leave ~10 cm above — hysteresis kills flicker.
       // Require real inundation (bed below surface or diving) — dry shore must not latch UW.
-      const waterGap = waveHere - camY;
-      const groundHere = fieldSample(world, camX, camZ);
-      const inundated = groundHere < waveHere - 0.2 || dive > 0.08;
+      waterGap = waveHere - camY;
+      groundHere = fieldSample(world, camX, camZ);
+      inundated = groundHere < waveHere - 0.2 || dive > 0.08;
       if (!underLatch && waterGap > 0.12 && inundated) underLatch = true;
       else if (underLatch && (waterGap < -0.1 || (!inundated && waterGap < 0.35))) underLatch = false;
-      const under = underLatch ? 1 : 0;
+      under = underLatch ? 1 : 0;
       // Lazy-load deep-sea once the eye is in a deep basin (bed under −6 m).
       if (under && !deepSea && fieldSample(world, camX, camZ) < -6) ensureDeepSea();
       if (deepSea) deepSea.update(dt, time, camX, camY, camZ);
@@ -4948,22 +3509,24 @@ async function main() {
       // Latch still gates discrete app paths (bugs, audio). Reflections fade with immersion.
       // Zero immersion on dry foreshore even if phantom waveY briefly exceeds the eye.
       // Wider optical band (~1 m) so above↔under crosses without a tone/geometry pop.
-      let immersionRaw = inundated ? Math.min(1, Math.max(0, (waterGap + 0.38) / 1.05)) : 0;
+      immersionRaw = inundated ? Math.min(1, Math.max(0, (waterGap + 0.38) / 1.05)) : 0;
       // Ease ends so the first/last centimetres do not pop tone.
       immersionRaw = immersionRaw * immersionRaw * (3 - 2 * immersionRaw);
       // Temporal smooth — waveY jitter at the waterline must not flash optics.
       // Place snaps (env.jump) land immersion with the pose instead of easing across frames.
-      const immRate = 1 - Math.exp(-dt * (underLatch || immersionRaw > 0.55 ? 10 : 7));
+      immRate = 1 - Math.exp(-dt * (underLatch || immersionRaw > 0.55 ? 10 : 7));
       immersionSmooth += (immersionRaw - immersionSmooth) * (env.jump ? 1 : immRate);
       env.jump = 0;
       if (!inundated && immersionSmooth < 0.02) immersionSmooth = 0;
-      const immersion = immersionSmooth;
+      immersion = immersionSmooth;
+      }
+      function frameView() {
       // Disk centred on the eye. The old square stopped at 6.4 km, so from altitude its
       // edge crossed the frame. Stay inside the 36 km far plane: a vertex past it, pulled
       // back by hand, clipped into a sheet that painted over the island.
-      const eyeH = Math.max(camY, 0.4);
-      const angPx = Math.tan(fov * 0.5) / Math.max(viewH, 64);
-      const reach = Math.min(30000, Math.max(8000, eyeH / Math.max(angPx, 1e-5)));
+      eyeH = Math.max(camY, 0.4);
+      angPx = Math.tan(fov * 0.5) / Math.max(viewH, 64);
+      reach = Math.min(30000, Math.max(8000, eyeH / Math.max(angPx, 1e-5)));
       // Finer snap + deadband: only re-centre when the eye leaves ~2.7 m of the held origin.
       const snap = 2;
       if (Math.hypot(camX - seaOx, camZ - seaOz) > snap * 1.35) {
@@ -4971,7 +3534,7 @@ async function main() {
         seaOz = Math.floor(camZ / snap) * snap;
       }
       // Same exponent seaMesh used, so the packed nearshore rings stay on the disk.
-      const kSea = seaK(q.water);
+      kSea = seaK(q.water);
 
       stepPresent(dt);
       stepCamFeel(dt);
@@ -4983,7 +3546,7 @@ async function main() {
       uf[87] = kSea;
       // Geometric grass fades before a cell stops submitting it. 0 keeps every tuft (?stream=0).
       // Float 87 is the sea-disk exponent, so the fade lives in the trailing grassFade field.
-      const grassEnd = stream.enabled ? (640 + Math.max(0, camY - 4) * 4.2) : 0;
+      grassEnd = stream.enabled ? (640 + Math.max(0, camY - 4) * 4.2) : 0;
       uf[264] = grassEnd;
       if (stream.body) stream.body(uf, camX, camY, camZ, performance.now() * 0.001);
       // Breach splash slots sit after the body trail (float 300 = Frame.splash[0]).
@@ -5032,7 +3595,8 @@ async function main() {
         cameraVectors(yaw, -(pitch + present.pitch), rfwd, rright, rup);
         rollBasis(rfwd, rright, rup, present.roll);
         const rex = camFeel.x, rey = -(camFeel.y + present.y), rez = camFeel.z;
-        viewFrom([rex, rey, rez], rright, rup, rfwd, V);
+        camEye[0] = rex; camEye[1] = rey; camEye[2] = rez;
+        viewFrom(camEye, rright, rup, rfwd, V);
         perspective(P, fov, viewW / viewH, near, far);
         matmul(P, V, RVP);
         uf.set(RVP, 32);
@@ -5048,6 +3612,8 @@ async function main() {
       }
       device.queue.writeBuffer(ubuf, 0, uf);
 
+      }
+      function frameStream() {
       // Rings, predictive cells, then GPU uploads. Ocean cascades and the sky bake
       // above are untouched — one sea, one atmosphere. A failure falls back to the full mesh.
       terrainList = null;
@@ -5076,27 +3642,27 @@ async function main() {
       // then the pace-1 multiply, dropped crowns while the ridge was still close.
       // Large plants get an extra leash inside collect() so distant crowns do not pop.
       // Under dyn pace, shorten far draws before touching FLIP density (Metal bandwidth).
-      const plantReachBase = Math.min(1100, 720 + eyeH * 8);
-      const reachMul = costPace >= 3 ? 0.70 : costPace >= 2 ? 0.80 : costPace >= 1 ? 0.90 : 1;
-      const reachFloor = qName === 'lite' ? 320 : 480;
-      const plantReach = Math.max(reachFloor, plantReachBase * reachMul);
+      plantReachBase = Math.min(1100, 720 + eyeH * 8);
+      reachMul = costPace >= 3 ? 0.70 : costPace >= 2 ? 0.80 : costPace >= 1 ? 0.90 : 1;
+      reachFloor = qName === 'lite' ? 320 : 480;
+      plantReach = Math.max(reachFloor, plantReachBase * reachMul);
       // collect() measures 3D range. Add camera height so a fly or aerial eye
       // does not spend the whole plant budget on altitude and drop the island.
       // From offshore the island itself is already past the walking reach, so
       // keep crowns out to the far shore instead of stopping at plantReach.
-      const plantDrawReach = Math.hypot(Math.max(plantReach, Math.hypot(camX, camZ) + 640), Math.max(0, camY));
-      const reflOn = uf[86] > 0.5 ? 1 : 0;
+      plantDrawReach = Math.hypot(Math.max(plantReach, Math.hypot(camX, camZ) + 640), Math.max(0, camY));
+      reflOn = uf[86] > 0.5 ? 1 : 0;
       // Rebuild shared main/refl/near instance buffer only when the view moved enough to change cull/LOD.
-      const eyeMove = Math.hypot(camX - cullKey[0], camY - cullKey[1], camZ - cullKey[2]);
-      let dyaw = yaw - cullKey[3];
+      eyeMove = Math.hypot(camX - cullKey[0], camY - cullKey[1], camZ - cullKey[2]);
+      dyaw = yaw - cullKey[3];
       while (dyaw > Math.PI) dyaw -= Math.PI * 2;
       while (dyaw < -Math.PI) dyaw += Math.PI * 2;
-      const angMove = Math.abs(dyaw) + Math.abs(pitch - cullKey[4]);
+      angMove = Math.abs(dyaw) + Math.abs(pitch - cullKey[4]);
       // Tight rebuild so dissolve coverage tracks the eye instead of jumping a band per frame.
-      const needCull = !cullReady || eyeMove > 0.16 || angMove > 0.005 || Math.abs(plantReach - cullKey[5]) > 0.35
+      needCull = !cullReady || eyeMove > 0.16 || angMove > 0.005 || Math.abs(plantReach - cullKey[5]) > 0.35
         || reflOn !== cullKey[6] || Math.hypot(nearCand[0] - cullKey[7], nearCand[2] - cullKey[8]) > 0.35;
-      let instEnd = lastInstEnd;
-      const tCull0 = performance.now();
+      instEnd = lastInstEnd;
+      tCull0 = performance.now();
       if (needCull) {
         scatter.pxw = uf[63] * 2 / viewH;
         mainDraws = scatter.collect(instArr, 0, uf, camX, camY, camZ, plantDrawReach, 0);
@@ -5282,38 +3848,31 @@ async function main() {
       simU[8] = simOx; simU[9] = simOz;
       device.queue.writeBuffer(simBuf, 0, simU);
 
-      const tEnc0 = performance.now();
+      }
+      function frameEncode() {
+      tEnc0 = performance.now();
       encRaw = device.createCommandEncoder();
-      const enc = encCounted;
-      const passNames = [];
-      let passQi = 0;
-      const takePass = (name) => {
-        if (!passQs || passBusy || passQi + 2 > 16) return undefined;
-        const tw = { querySet: passQs, beginningOfPassWriteIndex: passQi, endOfPassWriteIndex: passQi + 1 };
-        passQi += 2;
-        passNames.push(name);
-        return tw;
-      };
-      const armPass = (desc, name) => {
-        const tw = takePass(name);
-        if (!tw && desc.timestampWrites && desc.timestampWrites.querySet === passQs) desc.timestampWrites = undefined;
-        if (tw) desc.timestampWrites = tw;
-      };
+      enc = encCounted;
+      passNames.length = 0;
+      passQi = 0;
       if (!NO.ocean) {
         // Phase A: storm/cover lifts FFT chop (not only amp) so wx=storm reads choppier open sea.
         const stormChop = Math.min(1.0, env.cover * (0.35 + 0.65 * (env.v ? env.v[1] : 0)));
         const seaChop = OCEAN_CHOP * (1.0 + 0.72 * stormChop) * Math.min(1.35, 0.88 + 0.22 * env.sea);
-        ocean.encode(enc, time, Math.max(0.25, wp.amp * env.sea), seaChop, takePass('ocean'), {
-          pace: costPace, frame: frames, windX: Math.cos(wp.dir) * env.wind, windZ: Math.sin(wp.dir) * env.wind,
-          ang: lerpAng(wp.dir, env.ang, 0.1)
-        });
+        oceanEff.pace = costPace;
+        oceanEff.frame = frames;
+        oceanEff.windX = Math.cos(wp.dir) * env.wind;
+        oceanEff.windZ = Math.sin(wp.dir) * env.wind;
+        oceanEff.ang = lerpAng(wp.dir, env.ang, 0.1);
+        ocean.encode(enc, time, Math.max(0.25, wp.amp * env.sea), seaChop, takePass('ocean'), oceanEff);
       }
       if (!wp.paused || (!NO.water && !NO.shoresim && shoreSim.isEnabled()) !== coastEnabled) {
         encodeCoast(enc, time, wp.paused ? 0 : dt * wp.sim, !NO.water && !NO.shoresim && shoreSim.isEnabled());
       }
       // Underwater: skip FLIP/wet update (SSFR already gated). Saves jacobi on 262k parts.
       if (!wp.paused && !NO.shoresim && !under) {
-        shoreSim.encode(enc, time, dt, { x: camX, y: camY, z: camZ, fx: Math.sin(yaw), fz: -Math.cos(yaw) });
+        shoreCam.x = camX; shoreCam.y = camY; shoreCam.z = camZ; shoreCam.fx = Math.sin(yaw); shoreCam.fz = -Math.cos(yaw);
+        shoreSim.encode(enc, time, dt, shoreCam);
       }
       if (mode === 2 && !wp.paused && needPipe('sim')) {
         if (ripClear) {
@@ -5332,13 +3891,13 @@ async function main() {
         rpSim.end();
         ripIndex = 1 - ripIndex;
       }
-      const geoNow = bgGeoSet[ripIndex];
+      geoNow = bgGeoSet[ripIndex];
       // Sky LUTs follow the true sun at uf[192..194]. The key at uf[52..54] is lifted
       // for the shadow maps, and after sunset it follows the moon.
       if (!NO.skybake) sky.encode(enc, pipes, bgUB, uf[192], uf[193], uf[194], camY);
       // Island shadow: redraw when the light has moved about half a degree; lock VP to that bake.
       // Under dyn pace, require a larger sun move so the cascade map is not a per-frame Metal tax.
-      const shadowNeed = costPace >= 3 ? 0.9995 : costPace >= 2 ? 0.9997 : costPace >= 1 ? 0.9999 : 0.99996;
+      shadowNeed = costPace >= 3 ? 0.9995 : costPace >= 2 ? 0.9997 : costPace >= 1 ? 0.9999 : 0.99996;
       if (!shadowFor || uf[52] * shadowFor[0] + uf[53] * shadowFor[1] + uf[54] * shadowFor[2] < shadowNeed) {
         if (!shadowFor) shadowFor = shadowSun;
         shadowFor[0] = uf[52]; shadowFor[1] = uf[53]; shadowFor[2] = uf[54];
@@ -5366,12 +3925,12 @@ async function main() {
       // Leaflet shadows, every frame while the eye is near the ground so the blades can sway.
       // Above that the island map is enough. Only tufts inside the box are drawn into it.
       // Under dyn pace, reuse a locked near map on a longer cadence when eye/sun are stable.
-      let nearOn = frames < 3 || camY - fieldSample(world, camX, camZ) < 36;
+      nearOn = frames < 3 || camY - fieldSample(world, camX, camZ) < 36;
       if (nearOn && costPace > 0 && frames >= 3 && nearShadowKey) {
         const period = costPace >= 3 ? 6 : costPace >= 2 ? 5 : costPace >= 1 ? 4 : 3;
         if ((frames % period) !== 0) {
           const nsk0 = nearShadowKey;
-          const eyeMove = Math.hypot(camX - nsk0[0], camY - nsk0[1], camZ - nsk0[2]);
+          eyeMove = Math.hypot(camX - nsk0[0], camY - nsk0[1], camZ - nsk0[2]);
           const sunDot = uf[52] * nsk0[3] + uf[53] * nsk0[4] + uf[54] * nsk0[5];
           const eyeTol = costPace >= 3 ? 1.25 : costPace >= 2 ? 0.90 : 0.65;
           if (eyeMove <= eyeTol && sunDot >= 0.99985 && nearShadowUnder === under && nearShadowLawn === lawnShadowVer) nearOn = false;
@@ -5414,8 +3973,8 @@ async function main() {
       if (uf[86] > 0.5 && !NO.refl && passLive('refl')) {
         const rp = enc.beginRenderPass(reflPass);
         if (DEFERRED_ON && pipes.terrainFwd) {
-          rp.setPipeline(pipes.terrainFwd); rp.setBindGroup(0, bgGeoR); drawTerrain(rp);
-          if (!NO.mesh) drawMeshes(rp, pipes.meshFwd, bgGeoR, meshVB, meshIB, instB, reflDraws);
+          rp.setPipeline(pipes.terrainFwd); rp.setBindGroup(0, bgGeoPbrR); drawTerrain(rp);
+          if (!NO.mesh) drawMeshes(rp, pipes.meshFwd, bgGeoPbrR, meshVB, meshIB, instB, reflDraws);
           if ((grassCount || denseCount) && pipes.grassFwd && !NO.grass) {
             rp.setPipeline(pipes.grassFwd); rp.setBindGroup(0, bgGeoR);
             rp.setVertexBuffer(0, grassVB); rp.setIndexBuffer(grassIB, 'uint16');
@@ -5429,17 +3988,14 @@ async function main() {
         if (pipes.reflDown && reflMips > 1) {
           for (let mip = 1; mip < reflMips; mip++) {
             const downBG = reflDownBGs[mip] || groupOf(device, hizSrcLayout, [null, reflMipViews[mip - 1]]);
-            const downPass = {
-              colorAttachments: [{ view: reflMipViews[mip], loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }]
-            };
-            const dp = enc.beginRenderPass(downPass);
+            const dp = enc.beginRenderPass(reflDownPasses[mip]);
             dp.setPipeline(pipes.reflDown); dp.setBindGroup(0, downBG); dp.draw(3); dp.end();
           }
         }
       }
       // GPU timestamps span scene → final swap (AG: first pass begin, last pass end).
       // Skip on ?read — SwiftShader stalls when timing maps contend with capture mapAsync.
-      let tsSlot = null;
+      tsSlot = null;
       if (hasTS && !READ) {
         for (let i = 0; i < tsSlots.length; i++) if (!tsSlots[i].busy) { tsSlot = tsSlots[i]; break; }
       }
@@ -5450,13 +4006,14 @@ async function main() {
         skyP.end();
         encodePlantCompact(enc, uf, mainDraws && mainDraws.end ? Math.min(mainDraws.end, instCap) : 0);
         const gp = enc.beginRenderPass(gbufPass);
-        gp.setBindGroup(0, geoNow);
+        const geoPbrNow = bgGeoPbrSet[ripIndex];
+        gp.setBindGroup(0, geoPbrNow);
         if (!NO.terrain) { gp.setPipeline(pipes.terrain); drawTerrain(gp); }
         if (under && abyssVB && pipes.terrain) {
           gp.setVertexBuffer(0, abyssVB); gp.setIndexBuffer(abyssIB, 'uint32');
           gp.drawIndexed(abyssIndexCount);
         }
-        if (!NO.mesh) drawPlantMeshes(gp, pipes.mesh, geoNow, meshVB, meshIB, mainDraws);
+        if (!NO.mesh) drawPlantMeshes(gp, pipes.mesh, geoPbrNow, meshVB, meshIB, mainDraws);
         if ((grassCount || denseCount) && pipes.grass && !NO.grass) {
           gp.setPipeline(pipes.grass); gp.setBindGroup(0, geoNow);
           gp.setVertexBuffer(0, grassVB); gp.setIndexBuffer(grassIB, 'uint16');
@@ -5464,18 +4021,28 @@ async function main() {
           if (denseCount) { gp.setVertexBuffer(1, denseB); gp.drawIndexed(g.idx.length, denseCount); }
         }
         gp.end();
-        // fsDeferredLit reads sky and depth. Copy them off the attachments before that pass.
-        if (litSkyTex && litDepthTex) {
-          enc.copyTextureToTexture({ texture: sceneTex }, { texture: litSkyTex }, [viewW, viewH]);
-          enc.copyTextureToTexture({ texture: sceneDepth }, { texture: litDepthTex }, [viewW, viewH]);
+        // Sky already resolved into litSkyTex. Lighting samples that and sceneDepth.
+        // Creatures keep the scene depth attachment, so they draw in the next pass.
+        const life = birdDraws.length || landDraws.length || fishDraws.length || (uwVegVB && uwVegDraws.length && !NO.mesh);
+        const litC = litPass.colorAttachments[0];
+        if (sceneMS && life) {
+          litC.resolveTarget = undefined;
+          litC.storeOp = 'store';
+        } else {
+          litC.resolveTarget = sceneMS ? sceneView : undefined;
+          litC.storeOp = sceneMS ? 'discard' : 'store';
         }
         const lp = enc.beginRenderPass(litPass);
         lp.setPipeline(pipes.defLit); lp.setBindGroup(0, geoNow); lp.setBindGroup(1, bgDefLit); lp.draw(3);
-        if (birdDraws.length) drawMeshes(lp, needPipe('bird'), geoNow, birdVB, birdIB, birdInstB, birdDraws);
-        if (landDraws.length) drawMeshes(lp, needPipe('land'), geoNow, landVB, landIB, landInstB, landDraws);
-        if (fishDraws.length) drawMeshes(lp, needPipe('fish'), geoNow, fishVB, fishIB, fishInstB, fishDraws);
-        if (uwVegVB && uwVegDraws.length && !NO.mesh) drawMeshes(lp, needPipe('uwVeg'), geoNow, uwVegVB, uwVegIB, uwVegInstB, uwVegDraws);
         lp.end();
+        if (life) {
+          const fp = enc.beginRenderPass(lifePass);
+          if (birdDraws.length) drawMeshes(fp, needPipe('bird'), geoNow, birdVB, birdIB, birdInstB, birdDraws);
+          if (landDraws.length) drawMeshes(fp, needPipe('land'), geoNow, landVB, landIB, landInstB, landDraws);
+          if (fishDraws.length) drawMeshes(fp, needPipe('fish'), geoNow, fishVB, fishIB, fishInstB, fishDraws);
+          if (uwVegVB && uwVegDraws.length && !NO.mesh) drawMeshes(fp, needPipe('uwVeg'), geoNow, uwVegVB, uwVegIB, uwVegInstB, uwVegDraws);
+          fp.end();
+        }
       } else {
         encodePlantCompact(enc, uf, mainDraws && mainDraws.end ? Math.min(mainDraws.end, instCap) : 0);
         const sp = enc.beginRenderPass(scenePass);
@@ -5513,17 +4080,11 @@ async function main() {
         ap.end();
       }
       if (HIZ_ON && hizTex && bgHizDepth && pipes.hizCopy && pipes.hizDown) {
-        const copyPass = {
-          colorAttachments: [{ view: hizDownViews[0], loadOp: 'clear', storeOp: 'store', clearValue: [1, 1, 0, 1] }]
-        };
-        const cp = enc.beginRenderPass(copyPass);
+        const cp = enc.beginRenderPass(hizCopyPass);
         cp.setPipeline(pipes.hizCopy); cp.setBindGroup(0, bgHizDepth); cp.draw(3); cp.end();
         for (let mip = 1; mip < hizMips; mip++) {
           const downBG = hizDownBGs[mip] || groupOf(device, hizSrcLayout, [null, hizDownViews[mip - 1]]);
-          const downPass = {
-            colorAttachments: [{ view: hizDownViews[mip], loadOp: 'clear', storeOp: 'store', clearValue: [1, 1, 0, 1] }]
-          };
-          const dp = enc.beginRenderPass(downPass);
+          const dp = enc.beginRenderPass(hizDownPasses[mip]);
           dp.setPipeline(pipes.hizDown); dp.setBindGroup(0, downBG); dp.draw(3); dp.end();
         }
       }
@@ -5595,11 +4156,11 @@ async function main() {
         }
       };
       // Never present in OFFSCREEN (?read / ?perf): headless swapchain present destroys the device.
-      const seqHit = READ_SEQ > 0 && frames >= READ_AT
+      seqHit = READ_SEQ > 0 && frames >= READ_AT
         && ((frames - READ_AT) % READ_STRIDE) === 0
         && (window.__pngs?.length || 0) < READ_SEQ
         && !window.__reading;
-      let doRead = false;
+      doRead = false;
       if (READ && readTex && pipes.water && lazySettled() && !window.__reading && ((READ_SEQ && seqHit) || (!READ_SEQ && !window.__png && frames >= READ_AT))) {
         // The copy is a second submit. Putting it in this encoder stalls
         // onSubmittedWorkDone on SwiftShader, so the still never arrives.
@@ -5624,7 +4185,7 @@ async function main() {
         enc.copyBufferToBuffer(tsResolve, 0, tsSlot.b, 0, 16);
         tsSlot.busy = true;
       }
-      let passRead = null;
+      passRead = null;
       if (passQi > 0 && passBuf && !doRead) {
         enc.resolveQuerySet(passQs, 0, passQi, passResolve, 0);
         enc.copyBufferToBuffer(passResolve, 0, passBuf, 0, passQi * 8);
@@ -5659,6 +4220,8 @@ async function main() {
         const slot = tsSlot;
         slot.b.mapAsync(GPUMapMode.READ).then(slot.done).catch(() => { slot.busy = false; });
       }
+      }
+      function framePresent() {
       cpuFrameMs = performance.now() - tFrame0;
       // Live frame stats for ?perf probes (SwiftShader / real-GPU). No quality change.
       if (ftN > 8) {
@@ -5667,7 +4230,7 @@ async function main() {
         window.__frameMs = (sum / ftN) * 1000;
         window.__cpuFrameMs = cpuFrameMs;
         window.__gpuMs = gpuMs;
-        window.__fluidStats = { ...shoreSim.getStats(), oceanCascades: 3, oceanGrid: `${OCEAN_N}x${OCEAN_N}`, gpuMs: +gpuMs.toFixed(2) };
+        publishFluidStats(+gpuMs.toFixed(2));
         window.__pace = costPace;
         window.__dyn = dynScale;
         window.__view = viewW + 'x' + viewH;
@@ -5736,7 +4299,7 @@ async function main() {
           }
           scheduleFrame();
         }).catch((err) => { clearTimeout(readWatch); window.__gpuerr = String(err); window.__reading = false; console.error('READ', err); });
-        return;
+        frameHalt = 1; return;
       }
 
       if (!statsEl.hidden && ftN && !(typeof WW_BENCH !== 'undefined' && WW_BENCH.active())) {
@@ -5756,8 +4319,9 @@ async function main() {
         const gpuTag = (qstr.has('perf') || DEMO_MODE) && ginfo
           ? ('  ·  ' + [ginfo.architecture || ginfo.vendor || 'gpu', ginfo.power].filter(Boolean).join('/'))
           : '';
-        statsEl.textContent = fps + ' fps  ·  ' + q.name + '  ·  ' + viewW + '×' + viewH + (dynScale < 1 ? ' (' + Math.round(dynScale * 100) + '%)' : '') + (costPace ? '  ·  pace ' + costPace : '') + gpu + cpu + bound + gpuTag
+        const line = fps + ' fps  ·  ' + q.name + '  ·  ' + viewW + '×' + viewH + (dynScale < 1 ? ' (' + Math.round(dynScale * 100) + '%)' : '') + (costPace ? '  ·  pace ' + costPace : '') + gpu + cpu + bound + gpuTag
           + '  ·  ' + stream.line();
+        if (line !== statsLine) { statsLine = line; statsEl.textContent = line; }
       }
       if (score) {
         const syN = (envFrameSnap || envSimHooks()).sunY;
@@ -5779,11 +4343,12 @@ async function main() {
         const wood = land > 1.2 ? Math.max(0, Math.min(1, forestMask(camX, camZ, land, fieldSlope(world, camX, camZ)) * 1.5)) : 0;
         const palmZone = Math.max(0, Math.min(1, (1.2 - Math.abs(land - 1.4)) / 1.2)) * (1 - wood * 0.5);
         const dawnAmt = smooth01(5, 6, sim.hour) * (1 - smooth01(7.5, 9, sim.hour));
-        const mix = wwAudioMix({
-          muted: muted, shore: shore, near: nearBreak, wood: wood, under: under, uw: uw,
-          rain: sim.rain, sea: sim.sea, gust: gust, alt: alt, land: land, dark: dark,
-          dawn: dawnAmt, cover: sim.cover, hour: sim.hour
-        });
+        audioMixIn.muted = muted; audioMixIn.shore = shore; audioMixIn.near = nearBreak;
+        audioMixIn.wood = wood; audioMixIn.under = under; audioMixIn.uw = uw;
+        audioMixIn.rain = sim.rain; audioMixIn.sea = sim.sea; audioMixIn.gust = gust;
+        audioMixIn.alt = alt; audioMixIn.land = land; audioMixIn.dark = dark;
+        audioMixIn.dawn = dawnAmt; audioMixIn.cover = sim.cover; audioMixIn.hour = sim.hour;
+        const mix = wwAudioMix(audioMixIn);
         // Bed levels ride the AudioParam timeline (setTarget) so a hitchy frame does not
         // snap six gains in lockstep with GPU encode. Mix still comes from env-sim.
         const at = audio.ac.currentTime, bedTau = 0.05;
@@ -5794,13 +4359,15 @@ async function main() {
         audio.wind.gain.setTargetAtTime(mix.wind, at, bedTau);
         audio.insects.gain.setTargetAtTime(mix.insect, at, bedTau);
         if (audio.setOceanMood) audio.setOceanMood(mix.oceanBright, mix.seaHear, dark);
-        audio.air({
-          heat: smooth01(0.15, 0.6, sy) * (1 - 0.7 * sim.cover), dark: dark, low: smooth01(0.4, 0.1, sy) * (1 - dark),
-          dawn: dawnAmt, rain: sim.rain, gust: gust,
-          wood: wood, shore: nearBreak, palm: palmZone,
-          alt: camY - Math.max(land, 0) - 1.7, under: under, heard: heardMix(bugLife.heard, birdLife.heard),
-          mix: mix
-        });
+        audioAirIn.heat = smooth01(0.15, 0.6, sy) * (1 - 0.7 * sim.cover);
+        audioAirIn.dark = dark;
+        audioAirIn.low = smooth01(0.4, 0.1, sy) * (1 - dark);
+        audioAirIn.dawn = dawnAmt; audioAirIn.rain = sim.rain; audioAirIn.gust = gust;
+        audioAirIn.wood = wood; audioAirIn.shore = nearBreak; audioAirIn.palm = palmZone;
+        audioAirIn.alt = camY - Math.max(land, 0) - 1.7; audioAirIn.under = under;
+        audioAirIn.heard = heardMix(bugLife.heard, birdLife.heard);
+        audioAirIn.mix = mix;
+        audio.air(audioAirIn);
         if (audio.birdListen) audio.birdListen(camX, camZ, yaw);
         audio._singLiving = () => !!(audio.singFrom && birdLife.singers.length && audio.singFrom(birdLife.singers));
         // Depth-aware muffling on the shared under LPF: reef stays readable; abyss cuts highs harder.
@@ -5833,8 +4400,12 @@ async function main() {
       }
       if (showHint > 0) {
         showHint -= dt;
-        hintEl.classList.add('show');
-        if (showHint <= 0) hintEl.classList.remove('show');
+        if (showHint > 0) {
+          if (!hintShown) { hintEl.classList.add('show'); hintShown = true; }
+        } else if (hintShown) {
+          hintEl.classList.remove('show');
+          hintShown = false;
+        }
       }
       if (capTimer > 0) {
         capTimer -= dt;
@@ -5867,6 +4438,16 @@ async function main() {
         return;
       }
       scheduleFrame();
+      }
+      frameClock();
+      if (frameHalt) return;
+      frameLook();
+      frameLife();
+      frameView();
+      frameStream();
+      frameEncode();
+      if (frameHalt) return;
+      framePresent();
     }
 
     bootKeys();
@@ -6101,7 +4682,7 @@ async function main() {
       // with no fail UI (Pages report: black ~4s into load).
       try {
         shoreSim.syncCamera(camX, camY, camZ, Math.sin(yaw), -Math.cos(yaw), true);
-        window.__fluidStats = { ...shoreSim.getStats(), oceanCascades: 3, oceanGrid: `${OCEAN_N}x${OCEAN_N}`, gpuMs: 0 };
+        publishFluidStats(0);
         const seedEnc = device.createCommandEncoder();
         ocean.encode(seedEnc, 0.0, 1.0, OCEAN_CHOP);
         shoreSim.seed(seedEnc);

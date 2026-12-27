@@ -21,13 +21,8 @@ function envSimTempC() {
   const humid = env.humid || 0;
   const cover = env.cover || 0;
   const speed = env.speed || 0;
-  return 24.5
-    + 6.5 * heat
-    - 3.2 * rain
-    - 1.4 * cover
-    - 2.8 * night
-    - 0.08 * Math.max(0, speed - 4)
-    + 1.2 * (humid - 0.4);
+  const over = speed > 4 ? speed - 4 : 0;
+  return 24.5 + 6.5 * heat - 3.2 * rain - 1.4 * cover - 2.8 * night - 0.08 * over + 1.2 * (humid - 0.4);
 }
 
 const envSim = {
@@ -63,9 +58,9 @@ function envSimWindAt(x, z) { return envWindAt(x, z); }
 // v2 additive: vigor (plant condition from moisture × habitat). v1 readers stay valid.
 function envFieldAt(x, z) {
   const moisture = typeof fieldMemoryAt === 'function' ? fieldMemoryAt(x, z) : null;
-  const habitat = typeof fieldHabitatAt === 'function' ? fieldHabitatAt(x, z) : 'dry scrub';
+  const habitat = typeof fieldHabitatAt === 'function' ? fieldHabitatAt(x, z, moisture) : 'dry scrub';
   const vigor = typeof fieldPlantVigorAt === 'function'
-    ? fieldPlantVigorAt(x, z)
+    ? fieldPlantVigorAt(x, z, moisture)
     : (moisture == null ? 0.55 : moisture);
   return { schemaVersion: 2, moisture: moisture, habitat: habitat, vigor: vigor };
 }

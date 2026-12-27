@@ -2,7 +2,14 @@
 // WEATHER, lookYP, fieldSample and downhillYaw are in scope. var so the names land there.
 // Keys 1–8 snap to nShots; key 9 is the sea-cave beauty framing (goSeaCave).
 // Shift+1–6 still uses PLACES. Shift+9 keeps the spinner-pod snap.
-var wxRow = (id) => WEATHER[id].slice(1);
+var wxRows = {};
+var wxRow = function (id) {
+  var row = wxRows[id];
+  if (row) return row;
+  row = WEATHER[id].slice(1);
+  wxRows[id] = row;
+  return row;
+};
 var PLACES = [
   { title: 'Palm Beach', line: 'Sand, palms, and the wash.', swatch: 'linear-gradient(#bfe0ea, #37a9a0 48%, #efe3c4 52%)' },
   { title: 'Cliff Overlook', line: 'Open doorway, ocean beyond.', swatch: 'linear-gradient(#c9d8e2, #4f9f9c 46%, #2f5a3c 78%)' },

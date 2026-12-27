@@ -7,9 +7,10 @@ import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const shaders = readFileSync(join(root, 'source/shaders.js'), 'utf8');
-const app = readFileSync(join(root, 'source/app.js'), 'utf8');
-const shore = readFileSync(join(root, 'source/shore.js'), 'utf8');
+const shaders = ['shader-lib.js','shader-geo.js','shader-air.js','shader-water.js','shaders.js'].map((name) => readFileSync(join(root, 'source', name), 'utf8')).join('\n');
+const app = ['terrain-mesh.js','wave.js','ui.js','walk.js','input.js','places.js','app.js'].map((file) => readFileSync(join(root, 'source', file), 'utf8')).join('\n');
+const shore = ['shore-wgsl.js','shore.js'].map((file) => readFileSync(join(root, 'source', file), 'utf8')).join('\n');
+const sky = ['sky-lut.js','sky.js','sky-wgsl.js'].map((file) => readFileSync(join(root, 'source', file), 'utf8')).join('\n');
 const build = readFileSync(join(root, 'source/build.mjs'), 'utf8');
 
 test('defaults turn deferred lighting, post, MSAA 4x, and GPU cull on', () => {
@@ -42,10 +43,11 @@ test('deferred path writes a G-buffer and lights with shadeWet', () => {
   assert.match(app, /fsDeferredLit/);
   // Lighting must not sample the colour or depth attachment of its own pass.
   assert.match(app, /litSkyTex/);
-  assert.match(app, /litDepthTex/);
-  assert.match(app, /copyTextureToTexture\(\{ texture: sceneDepth \}, \{ texture: litDepthTex \}/);
-  assert.match(app, /litPass\.depthStencilAttachment\.view = litDepthTex\.createView\(\)/);
-  assert.match(shaders, /Sampling the lighting pass colour or depth attachment is a WebGPU hazard/);
+  assert.match(app, /Sky already resolved into litSkyTex/);
+  assert.equal(app.includes('litDepthTex'), false);
+  assert.equal(app.includes('copyTextureToTexture({ texture: sceneDepth }'), false);
+  assert.match(app, /const lifePass = passOf/);
+  assert.match(shaders, /Sky and depth are not attachments of this pass/);
   // Aerial land sits past the old 0.9995 sky cut. Lighting must keep that land.
   assert.match(shaders, /const SKY_DEPTH: f32 = 0\.999999;/);
   assert.match(shaders, /if \(dep >= SKY_DEPTH\)/);
@@ -66,6 +68,16 @@ test('deferred path writes a G-buffer and lights with shadeWet', () => {
   assert.equal(shaders.includes('silhouetteAA(px, lit)'), false);
   assert.match(shaders, /fn histSample/);
   assert.match(shaders, /mix\(0\.84, 0\.18, sat\(motion \* 0\.20\)\)/);
+  // One horizon march. Lighting no longer repeats the GTSO depth walk.
+  assert.match(shaders, /fn gtsoFromBent/);
+  assert.match(shaders, /gathered\.bent/);
+  const lit = shaders.indexOf('fn fsDeferredLit');
+  const litEnd = shaders.indexOf('fn fsFsr', lit);
+  assert.equal(shaders.slice(lit, litEnd).includes('gtsoAt('), false);
+  assert.equal(shaders.includes('fn bentFromDepth'), false);
+  assert.match(shaders, /let world = gathered\.origin/);
+  assert.match(sky, /if \(skyLut\.a > 0\.001\) \{\n    a\.c = skyLut\.rgb;/);
+  assert.match(app, /const blitLayout = layoutOf\(device, FS, 't' \+ zLetter \+ '-st--ft------tt'\)/);
 });
 
 test('TAA FXAA SMAA bloom FSR temporal denoise and Hi-Z stay query-offable', () => {

@@ -7,7 +7,7 @@ import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const shaders = readFileSync(join(root, 'source/shaders.js'), 'utf8');
+const shaders = ['shader-lib.js','shader-geo.js','shader-air.js','shader-water.js','shaders.js'].map((name) => readFileSync(join(root, 'source', name), 'utf8')).join('\n');
 const health = readFileSync(join(root, 'source/health-gate.mjs'), 'utf8');
 
 test('canopy shade is olive, not a uniform neon green boost', () => {

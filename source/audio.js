@@ -246,11 +246,11 @@ function makeAudio() {
   // Wings close to the ear: a bee's drone, a mosquito's whine, the dry rattle of a dragonfly.
   const bee = hum('sawtooth', 210), mosq = hum('triangle', 590), dfly = rasp(700, 1.2, 33, 0.9, master);
   let wetness = 0, woods = 0;
+  const near = (d, r) => (d == null ? 0 : Math.pow(Math.max(0, 1 - d / r), 2));
+  const ease = (p, v) => { p.value += (v - p.value) * 0.12; };
   // s: heat, dark, low, dawn, rain, gust m/s, wood, shore, palm, alt, under, heard.
   api.air = (s) => {
     const m = muted ? 0 : 1, dry = 1 - Math.min(1, s.rain * 3), up = Math.exp(-Math.max(s.alt, 0) * 0.04) * (s.under ? 0 : 1);
-    const near = (d, r) => (d == null ? 0 : Math.pow(Math.max(0, 1 - d / r), 2));
-    const ease = (p, v) => { p.value += (v - p.value) * 0.12; };
     const g2 = Math.min(3, (s.gust * s.gust) / 25);
     const breeze = Math.min(1, s.gust / 6);
     const blow = Math.min(1, s.gust / 11);
@@ -387,7 +387,10 @@ function makeAudio() {
     const spat = (b.x || b.z) ? birdSpatialize(b.x, b.z) : { pan: b.pan, far: b.far, dist: 20 };
     if (spat.dist > 52) return;
     const peak = [0.009, 0.007, 0.008][b.kind] * (0.35 + 0.65 * spat.far);
-    for (const n of b.ph) note(t + n[0] * pace, n[1] * tune, n[2] * tune, n[3] * pace, peak, spat.pan, 'sine', n[4]);
+    for (let ni = 0; ni < b.ph.length; ni++) {
+      const n = b.ph[ni];
+      note(t + n[0] * pace, n[1] * tune, n[2] * tune, n[3] * pace, peak, spat.pan, 'sine', n[4]);
+    }
     if (spat.far > 0.55 && spat.dist < 18) api.hush = 0.45;
     const end = (b.ph[b.ph.length - 1][0] + 0.6) * pace;
     if (again > 0 && Math.random() < 0.55) setTimeout(() => sing(b, again - 1), (end + R(1.4, 3.5)) * 1000);

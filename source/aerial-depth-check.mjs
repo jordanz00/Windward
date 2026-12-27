@@ -18,9 +18,9 @@ import { fileURLToPath } from 'url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
-const shaders = read('source/shaders.js');
-const app = read('source/app.js');
-const shore = read('source/shore.js');
+const shaders = ['shader-lib.js','shader-geo.js','shader-air.js','shader-water.js','shaders.js'].map((name) => read('source/' + name)).join('\n');
+const app = ['terrain-mesh.js','wave.js','ui.js','walk.js','input.js','places.js','app.js'].map((file) => read('source/' + file)).join('\n');
+const shore = ['shore-wgsl.js','shore.js'].map((file) => read('source/' + file)).join('\n');
 
 const nearFar = app.match(/const near = ([0-9.]+), far = ([0-9.]+);/);
 if (!nearFar) {

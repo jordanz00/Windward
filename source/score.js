@@ -140,15 +140,16 @@ function createScore(ac, destination) {
   let alive = true;
 
   function endNodes(nodes, when) {
-    nodes.forEach((n) => {
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
       if (n.stop) {
         try { n.stop(when); } catch (e) { /* already stopped */ }
       }
-    });
+    }
     const osc = nodes.find((n) => n.stop);
     if (!osc) return;
     osc.onended = () => {
-      nodes.forEach((n) => { try { n.disconnect(); } catch (e) { /* gone */ } });
+      for (let i = 0; i < nodes.length; i++) { try { nodes[i].disconnect(); } catch (e) { /* gone */ } }
     };
   }
 
@@ -294,10 +295,22 @@ function createScore(ac, destination) {
     endNodes(nodes, t + 0.45);
   }
 
-  function notesAt(list, at) {
-    const out = [];
-    for (let i = 0; i < list.length; i++) if (list[i].at === at) out.push(list[i]);
-    return out;
+  const noteBuf = [];
+  const scaledNotes = [];
+  const noNotes = [];
+  function notesAt(list, at, scale) {
+    noteBuf.length = 0;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].at !== at) continue;
+      if (scale == null) noteBuf.push(list[i]);
+      else {
+        const src = list[i];
+        const dst = scaledNotes[noteBuf.length] || (scaledNotes[noteBuf.length] = { at: 0, n: 0, d: 0, v: 0 });
+        dst.at = src.at; dst.n = src.n; dst.d = src.d; dst.v = src.v * scale;
+        noteBuf.push(dst);
+      }
+    }
+    return noteBuf;
   }
 
   function melodyAt(kind, local) {
@@ -309,13 +322,13 @@ function createScore(ac, destination) {
     }
     if (kind === 'glass') {
       if (local < 64) return notesAt(cycle % 2 === 0 ? SCORE_GLASS : SCORE_LANTERN, local);
-      return [];
+      return noNotes;
     }
     if (kind === 'return') {
       if (local < 64) return notesAt(SCORE_LANTERN, local);
-      return notesAt(SCORE_CURRENT, local - 64).map((n) => ({ at: n.at, n: n.n, d: n.d, v: n.v * 0.62 }));
+      return notesAt(SCORE_CURRENT, local - 64, 0.62);
     }
-    return [];
+    return noNotes;
   }
 
   function advanceForm(e) {

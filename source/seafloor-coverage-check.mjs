@@ -31,8 +31,8 @@ function assert(cond, msg) {
 }
 
 const islandSrc = read('source/island.js');
-const shaderSrc = read('source/shaders.js');
-const appSrc = read('source/app.js');
+const shaderSrc = ['shader-lib.js','shader-geo.js','shader-air.js','shader-water.js','shaders.js'].map((name) => read('source/' + name)).join('\n');
+const appSrc = ['terrain-mesh.js','wave.js','ui.js','walk.js','input.js','places.js','app.js'].map((file) => read('source/' + file)).join('\n');
 const streamSrc = read('source/stream.js');
 const healthSrc = read('source/health-gate.mjs');
 
@@ -55,7 +55,7 @@ assert(/\(maxY - minY\) < 0\.22/.test(streamSrc) && /\(maxY - minY\) < 0\.55/.te
 assert(/annulusMesh\(\s*160\s*,\s*84\s*,/.test(appSrc), 'abyss skirt densified to 160×84 (Phase 3 rocky silhouette LOD)');
 assert(/fieldLike/.test(appSrc) && /fieldLike/.test(shaderSrc) && /smoothstep\(560\.0, 1100\.0, r\)/.test(shaderSrc),
   'rim field-like continuation wired in CPU + WGSL seaBedProc');
-assert(/sedProv/.test(read('source/underwater.js')), 'uwSeabedShade keeps organic sediment provinces (not rock-rubble leftover)');
+assert(/sedProv/.test(['underwater-wgsl.js','underwater.js'].map((file) => read('source/' + file)).join('\n')), 'uwSeabedShade keeps organic sediment provinces (not rock-rubble leftover)');
 
 const island = new Function(
   `${islandSrc}\nreturn { coastHeight, seaFloorRock, seaFloorSediment, seaFloorSandRipple, seaFloorGeology, islandSdf };`,

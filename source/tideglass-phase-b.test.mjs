@@ -8,7 +8,7 @@ import { fileURLToPath } from 'url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const birds = readFileSync(join(root, 'source/birds.js'), 'utf8');
-const fish = readFileSync(join(root, 'source/fish.js'), 'utf8');
+const fish = ['fish-mesh.js','fish.js','fish-wgsl.js'].map((file) => readFileSync(join(root, 'source', file), 'utf8')).join('\n');
 const health = readFileSync(join(root, 'source/health-gate.mjs'), 'utf8');
 
 test('Phase A gull rows remain; Phase B adds shoreLoop walk/fly', () => {

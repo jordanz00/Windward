@@ -271,7 +271,9 @@ async function createCoastFluid(device, world, oceanView) {
     buf(0, uniforms), buf(1, topo), buf(2, state[0]), buf(6, sources), buf(7, spray)
   ] });
   let tick = 0, enabled = false;
+  const stepPass = { label: 'world shoreline flow and spray' };
   const tileCount = g.tiles.length / 2;
+  const coastStats = { tick: 0, tiles: tileCount, grid: [g.nx, g.nz], cell: COAST_CELL, spray: COAST_SPRAY };
   function encode(enc, time, dt, controls, on) {
     if (!on && !enabled) return;
     enabled = on;
@@ -290,7 +292,7 @@ async function createCoastFluid(device, world, oceanView) {
     u[13] = tick; u[14] = on ? 1 : 0;
     device.queue.writeBuffer(uniforms, 0, raw);
     if (!on || !tileCount || dt <= 0) return;
-    const pass = enc.beginComputePass({ label: 'world shoreline flow and spray' });
+    const pass = enc.beginComputePass(stepPass);
     pass.setPipeline(step);
     // Two substeps leave the latest field in state[0] (coastFluid.state / spray src).
     // Tick 0 primes the incident train on both passes (same uniforms.tick).
@@ -312,5 +314,5 @@ async function createCoastFluid(device, world, oceanView) {
     tick++;
   }
   return { encode, uniforms, topo, state: state[0], spray,
-    stats: () => ({ tick, tiles: tileCount, grid: [g.nx, g.nz], cell: COAST_CELL, spray: COAST_SPRAY }) };
+    stats: () => { coastStats.tick = tick; return coastStats; } };
 }

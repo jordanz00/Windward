@@ -230,10 +230,12 @@
     // about -5.6 m, so these routes stay near -3.3 to -4.4 m over a deep bed.
     // Species top_ is what lets them sit there; the old 4–6 m ceiling pinned them
     // under a dive. Cookiecutter schools and the bed-hugging dogfish are not placed.
+    const lanePt = [0, 0, 0];
     const lane = function (pts, need) {
       const out = [];
       for (let i = 0; i < pts.length; i++) {
-        const p = [pts[i][0], pts[i][1], pts[i][2]], b = bedAt(p[0], p[2]);
+        lanePt[0] = pts[i][0]; lanePt[1] = pts[i][1]; lanePt[2] = pts[i][2];
+        const p = [lanePt[0], lanePt[1], lanePt[2]], b = bedAt(p[0], p[2]);
         if (b > -need) continue;
         if (out.length && !open(out[out.length - 1], p, need)) continue;
         out.push(p);
@@ -264,7 +266,8 @@
     this.schools = [];
   }
   DeepSeaLife.prototype.update = function () {};
-  DeepSeaLife.prototype.collect = function (out) { return out || []; };
+  const emptyCollect = [];
+  DeepSeaLife.prototype.collect = function (out) { return out || emptyCollect; };
   DeepSeaLife.prototype.find = function () { return null; };
   g.DeepSeaLife = DeepSeaLife;
   g.__wwDeepSeaReady = true;

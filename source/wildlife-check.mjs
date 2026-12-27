@@ -290,7 +290,7 @@ check('fish draw buckets match wwBuildDraws', drawMiss === 0, `mismatches=${draw
 
 // 11. Adoption: birds, insects, and fish call the shared helpers.
 const birdsSrc = readFileSync(new URL('./birds.js', import.meta.url), 'utf8');
-const fishSrc = readFileSync(new URL('./fish.js', import.meta.url), 'utf8');
+const fishSrc = ['fish-mesh.js','fish.js','fish-wgsl.js'].map((file) => readFileSync(new URL('./' + file, import.meta.url), 'utf8')).join('\n');
 const bugSrc = readFileSync(new URL('./insects.js', import.meta.url), 'utf8');
 check('birds call wwSimBand', birdsSrc.includes('wwSimBand('));
 check('birds call wwFlockStep', birdsSrc.includes('wwFlockStep('));
@@ -309,10 +309,10 @@ check('fish calls wwWrapAngle', fishSrc.includes('wwWrapAngle('));
 check('fish calls wwSchoolBedCy', fishSrc.includes('wwSchoolBedCy('));
 check('fish does not ratchet hy via bed clear', !/s\.hy\s*=\s*wwBedClear|s\.hy\s*=\s*wwSchoolBedCy/.test(fishSrc));
 check('insects call wwWeatherDrop', bugSrc.includes('wwWeatherDrop('));
-const worldGenSrc = readFileSync(new URL('./world-gen.js', import.meta.url), 'utf8');
+const worldGenSrc = ['plant-mesh.js','world-gen.js'].map((file) => readFileSync(new URL('./' + file, import.meta.url), 'utf8')).join('\n');
 check('world-gen builds habitat perches', worldGenSrc.includes('function buildHabitatPerches('));
 check('world-gen habitat uses wwTreePerch', worldGenSrc.includes('wwTreePerch('));
-check('shaders.js not owning habitat wildlife', !readFileSync(new URL('./shaders.js', import.meta.url), 'utf8').includes('wwTreePerch'));
+check('shaders.js not owning habitat wildlife', !['shader-lib.js','shader-geo.js','shader-air.js','shader-water.js','shaders.js'].map((name) => readFileSync(new URL('./' + name, import.meta.url), 'utf8')).join('\n').includes('wwTreePerch'));
 
 // 12. BirdLife: rain lowers coastal flocks more than frigates, and distance LOD skips scans.
 ctx.globalThis = ctx;

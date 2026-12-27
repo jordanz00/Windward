@@ -13,8 +13,8 @@ import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const shaderSrc = readFileSync(join(root, 'source/shaders.js'), 'utf8');
-const uwSrc = readFileSync(join(root, 'source/underwater.js'), 'utf8');
+const shaderSrc = ['shader-lib.js','shader-geo.js','shader-air.js','shader-water.js','shaders.js'].map((name) => readFileSync(join(root, 'source', name), 'utf8')).join('\n');
+const uwSrc = ['underwater-wgsl.js','underwater.js'].map((file) => readFileSync(join(root, 'source', file), 'utf8')).join('\n');
 const libDoc = readFileSync(join(root, 'docs/photorealism-material-library.md'), 'utf8');
 
 let failed = 0;

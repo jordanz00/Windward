@@ -20,10 +20,10 @@ import { fileURLToPath } from 'url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
-const skySrc = read('source/sky.js');
+const skySrc = ['sky-lut.js','sky.js','sky-wgsl.js'].map((file) => read('source/' + file)).join('\n');
 const envSrc = read('source/env.js');
-const shaderSrc = read('source/shaders.js');
-const appSrc = read('source/app.js');
+const shaderSrc = ['shader-lib.js','shader-geo.js','shader-air.js','shader-water.js','shaders.js'].map((name) => read('source/' + name)).join('\n');
+const appSrc = ['terrain-mesh.js','wave.js','ui.js','walk.js','input.js','places.js','app.js'].map((file) => read('source/' + file)).join('\n');
 
 let failed = 0;
 function fail(msg) {

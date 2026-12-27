@@ -7,8 +7,8 @@ import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const app = readFileSync(join(root, 'source/app.js'), 'utf8');
-const world = readFileSync(join(root, 'source/world-gen.js'), 'utf8');
+const app = ['terrain-mesh.js','wave.js','ui.js','walk.js','input.js','places.js','app.js'].map((file) => readFileSync(join(root, 'source', file), 'utf8')).join('\n');
+const world = ['plant-mesh.js','world-gen.js'].map((file) => readFileSync(join(root, 'source', file), 'utf8')).join('\n');
 const health = readFileSync(join(root, 'source/health-gate.mjs'), 'utf8');
 
 test('showcase forest density raised for RIT canopy mass', () => {

@@ -84,7 +84,8 @@ function landLegs(m, sp, lod) {
     [x, yHip, zF, 1], [-x, yHip, zF, -1],
     [x * 1.05, yHip, zB, -1], [-x * 1.05, yHip, zB, 1]
   ];
-  for (const f of feet) {
+  for (let fi = 0; fi < feet.length; fi++) {
+    const f = feet[fi];
     const kneeY = yHip * 0.48 * drop, footY = 0.008;
     landLimb(m, [[f[0] * 0.7, yHip, f[2]], [f[0] * 1.15, kneeY, f[2] + f[3] * 0.02], [f[0] * 1.05, footY, f[2] + f[3] * 0.04]],
       r, sp.limb, f[3]);
@@ -162,7 +163,7 @@ function makeLandAnimal(sp, lod) {
 
 function landMeshes() {
   const list = [];
-  for (const sp of LAND_SPECIES) for (let lod = 0; lod < 2; lod++) list.push(makeLandAnimal(sp, lod));
+  for (let si = 0; si < LAND_SPECIES.length; si++) for (let lod = 0; lod < 2; lod++) list.push(makeLandAnimal(LAND_SPECIES[si], lod));
   return list;
 }
 
@@ -174,7 +175,8 @@ function LandLife(world, q) {
   const f = Math.max(0.35, (q && q.birds ? q.birds : 8) / 8);
   const A = this.agents = [];
   this.first = [];
-  LAND_SPECIES.forEach((S, sp) => {
+  for (let sp = 0; sp < LAND_SPECIES.length; sp++) {
+    const S = LAND_SPECIES[sp];
     this.first.push(A.length);
     const n = Math.max(1, Math.round(S.n * f));
     for (let i = 0; i < n; i++) {
@@ -185,7 +187,7 @@ function LandLife(world, q) {
         ph: this.rnd() * 6.28, amp: 0.35, mode: 0, gait: 0
       });
     }
-  });
+  }
   this.first.push(A.length);
   this.n = A.length;
   this.lvl = new Float32Array(LAND_SPECIES.length);
@@ -251,6 +253,7 @@ LandLife.prototype.update = function (dt, time, cx, cy, cz) {
   const sim = envSimHooks();
   const gust = typeof envSimWindAt === 'function' ? envSimWindAt(cx, cz) : sim.speed;
   const rnd = this.rnd, A = this.agents;
+  const drop = wwWeatherDrop(sim.rain, gust, 'land');
   for (let i = 0; i < A.length; i++) {
     const a = A[i], S = LAND_SPECIES[a.sp];
     const out = a.seed < this.lvl[a.sp] * 1.05;
@@ -268,7 +271,6 @@ LandLife.prototype.update = function (dt, time, cx, cy, cz) {
       a.on = true;
     }
 
-    const drop = wwWeatherDrop(sim.rain, gust, 'land');
     const dCam = Math.hypot(a.x - cx, a.z - cz);
     const scare = !this.calm && dCam < 2.4;
     a.t -= dt;
@@ -314,7 +316,9 @@ LandLife.prototype.update = function (dt, time, cx, cy, cz) {
 LandLife.prototype.collect = function (out, vp, ex, ey, ez, reach, ranges) {
   const counts = this.counts, starts = this.starts;
   counts.fill(0);
-  for (const a of this.agents) {
+  const agents = this.agents;
+  for (let i = 0; i < agents.length; i++) {
+    const a = agents[i];
     a.slot = -1;
     if (!a.on) continue;
     const S = LAND_SPECIES[a.sp], L = S.len * a.sc, x = a.x, y = a.y, z = a.z;
@@ -326,7 +330,8 @@ LandLife.prototype.collect = function (out, vp, ex, ey, ez, reach, ranges) {
     counts[a.slot]++;
   }
   const draws = wwBuildDraws(counts, starts, ranges, this._draws || (this._draws = []), this.slots);
-  for (const a of this.agents) {
+  for (let i = 0; i < agents.length; i++) {
+    const a = agents[i];
     if (a.slot < 0) continue;
     const t = starts[a.slot]++ * 12;
     out[t] = a.x; out[t + 1] = a.y; out[t + 2] = a.z; out[t + 3] = a.yaw;

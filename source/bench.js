@@ -13,6 +13,7 @@ var WW_BENCH = (() => {
   let flying = false, bench = false, nFrame = 0, nGpu = 0, nCpu = 0, lastT = 0;
   let thermal = false, thermalLoops = 1, thermalPass = 0;
   let path = null, pathLut = null, pathLen = 0, flyT = 0, flyDur = 55;
+  const pathScratch = [0, 0, 0, 0, 0];
   let api = null;
   let lastDraws = 0, lastInst = 0, lastPasses = 0;
 
@@ -106,7 +107,11 @@ var WW_BENCH = (() => {
       r.thermal ? `thermal ${r.thermal.loops} passes  early ${r.thermal.earlyMs.toFixed(2)}  late ${r.thermal.lateMs.toFixed(2)}  rise ${r.thermal.rise.toFixed(2)}` : '',
       `note    quality locked — no resolution/density cuts; compare GPU ms not FPS alone`
     ];
-    const text = lines.filter(Boolean).join('\n');
+    let text = '';
+    for (let i = 0; i < lines.length; i++) {
+      if (!lines[i]) continue;
+      text += (text ? '\n' : '') + lines[i];
+    }
     console.log('BENCH ' + JSON.stringify(r));
     if (api && api.show) api.show(text);
     return text;
@@ -124,7 +129,7 @@ var WW_BENCH = (() => {
       if (i > n - 2) i = n - 2;
       const u = s - i;
       const i0 = Math.max(0, i - 1), i1 = i, i2 = i + 1, i3 = Math.min(n - 1, i + 2);
-      const out = [0, 0, 0, 0, 0];
+      const out = pathScratch;
       for (let o = 0; o < 5; o++) {
         const a = keys[i0][o], b = keys[i1][o], c = keys[i2][o], d = keys[i3][o];
         out[o] = 0.5 * (2 * b + (c - a) * u + (2 * a - 5 * b + 4 * c - d) * u * u + (3 * b - a - 3 * c + d) * u * u * u);

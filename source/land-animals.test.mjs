@@ -14,13 +14,13 @@ const read = (rel) => readFileSync(join(root, rel), 'utf8');
 const land = read('source/land-animals.js');
 const birds = read('source/birds.js');
 const insects = read('source/insects.js');
-const app = read('source/app.js');
-const shaders = read('source/shaders.js');
+const app = ['terrain-mesh.js','wave.js','ui.js','walk.js','input.js','places.js','app.js'].map((file) => read('source/' + file)).join('\n');
+const shaders = ['shader-lib.js','shader-geo.js','shader-air.js','shader-water.js','shaders.js'].map((name) => read('source/' + name)).join('\n');
 const build = read('source/build.mjs');
 const ocean = read('source/ocean.js');
-const shore = read('source/shore.js');
-const fish = read('source/fish.js');
-const uw = read('source/underwater.js');
+const shore = ['shore-wgsl.js','shore.js'].map((file) => read('source/' + file)).join('\n');
+const fish = ['fish-mesh.js','fish.js','fish-wgsl.js'].map((file) => read('source/' + file)).join('\n');
+const uw = ['underwater-wgsl.js','underwater.js'].map((file) => read('source/' + file)).join('\n');
 
 test('six tropical land species with meshes, LOD, gait, and skin', () => {
   assert.match(land, /id: 'iguana'/);

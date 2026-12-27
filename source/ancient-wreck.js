@@ -140,7 +140,6 @@
       return mo ? [0.07 * g, 0.16 * g, 0.05 * g] : [0.2 * g, 0.12 * g, 0.065 * g];
     };
     const IRON = (j) => { const g = 0.7 + 0.6 * ihash(j, 17); return [0.1 * g, 0.075 * g, 0.06 * g]; };
-    const RUST = [0.32, 0.15, 0.06];
     const goldC = (j, k) => { const g = 0.85 + 0.6 * ihash(j, k); return [1.25 * g, 0.55 * g, 0.05 * g]; };
 
     // Body: planked walls, open top, rotted lining inside.
@@ -167,7 +166,8 @@
     quad([-hx, H, -hz], [-hx, H, hz], [-hx + 0.045, H, hz], [-hx + 0.045, H, -hz], [0, 1, 0], rimC, WOOD, 4);
 
     // Iron bands round the body, corner posts, lock plate.
-    for (const bx of [-0.3, 0.3]) {
+    for (let bi = 0; bi < 2; bi++) {
+      const bx = bi ? 0.3 : -0.3;
       slab(bx, H * 0.5, 0, 0.035, H * 0.5 + 0.004, hz + 0.014, IRON(bx > 0 ? 1 : 2), SOLID, 0);
     }
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) slab(sx * (hx - 0.012), H * 0.5, sz * (hz - 0.012), 0.03, H * 0.5 + 0.006, 0.03, IRON(sx * 3 + sz), SOLID, 0);

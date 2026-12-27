@@ -64,8 +64,12 @@ function envSunAt(h) {
     env.basis = [(SUN[0] - wx * s) / c, SUN[1] / c, (SUN[2] - wz * s) / c, wx, wz];
   }
   const B = env.basis, a = (h - 12) * Math.PI / 12, c = Math.cos(a), s = Math.sin(a);
-  return [B[0] * c + B[3] * s, B[1] * c, B[2] * c + B[4] * s];
+  const out = envSunScratch || (envSunScratch = [0, 0, 0]);
+  out[0] = B[0] * c + B[3] * s; out[1] = B[1] * c; out[2] = B[2] * c + B[4] * s;
+  return out;
 }
+let envSunScratch = null;
+let envAmbScratch = null;
 // How much air a ray from the sun crosses, in units of the air straight overhead.
 function envAirMass(sy) {
   const el = Math.asin(Math.max(0, Math.min(1, sy))) * 57.2958;
@@ -87,13 +91,23 @@ function envChapScale(c) {
   const w = t * t * (3 - 2 * t);
   return 1 + (s - 1) * w;
 }
-function envSunT(sy, haze) {
+const ENV_SUN_BAND = [0.0071, 0.0173, 0.0333];
+const ENV_TAU = [30, 14, 40, 30, 12, 12, 60, 60, 120, 150];
+const envTr = [0, 0, 0], envTrM = [0, 0, 0], envTrZ = [0, 0, 0], envGlowT = [0, 0, 0];
+function envSunTInto(sy, haze, out) {
   const r = 8 * envChap(795, sy) * envChapScale(sy);
   const m = 0.0231 * (0.7 + 1.7 * Math.max(0, Math.min(1, haze))) * 1.2 * envChap(5300, sy);
-  return [0.0071, 0.0173, 0.0333].map((b) => Math.exp(-Math.min(b * r + m, 60)));
+  out[0] = Math.exp(-Math.min(ENV_SUN_BAND[0] * r + m, 60));
+  out[1] = Math.exp(-Math.min(ENV_SUN_BAND[1] * r + m, 60));
+  out[2] = Math.exp(-Math.min(ENV_SUN_BAND[2] * r + m, 60));
+  return out;
+}
+function envSunT(sy, haze) {
+  return envSunTInto(sy, haze, [0, 0, 0]);
 }
 function envLight(cover) {
-  const sun = envSunAt(env.hour), sy = sun[1];
+  const sunNow = envSunAt(env.hour);
+  const sunX = sunNow[0], sy = sunNow[1], sunZ = sunNow[2];
   astroSync(env);
   const moon = env.moon;
   // Sunlight reddens with the length of its path: blue is scattered out of the beam first.
@@ -101,34 +115,48 @@ function envLight(cover) {
   // air has taken out of it. It is set so the framed afternoon is lit as it was drawn.
   env.airMass = envAirMass(sy);
   if (!env.space) { const t0 = envSunT(SUN[1], 0); env.space = [1.98 / t0[0], 1.82 / t0[1], 1.51 / t0[2]]; }
-  const tr = envSunT(sy, env.haze);
+  const tr = envSunTInto(sy, env.haze, envTr);
   // Direct solar contribution is fully off once the disc is gone; twilight is amb-only.
   const up = smooth01(-0.02, 0.05, sy);
   const night = smooth01(0.02, -0.18, sy), moonUp = smooth01(0.02, 0.2, moon[1]);
   // Whichever is up lights the ground. Through twilight neither does, and the sky is all there is.
   // Follow the sun down to ~4.6 deg so golden hour rakes. Below that the key is
   // lifted just enough that the shadow maps stay stable. Afternoon is above this.
-  const day = sy > -0.06, src = day ? sun : moon, ky = Math.max(src[1], day ? 0.08 : 0.2);
-  const f = src[1] >= ky ? 1 : Math.sqrt(1 - ky * ky) / (Math.hypot(src[0], src[2]) || 1);
-  env.key = [src[0] * f, f === 1 ? src[1] : ky, src[2] * f];
+  const day = sy > -0.06;
+  const srcX = day ? sunX : moon[0], srcY = day ? sy : moon[1], srcZ = day ? sunZ : moon[2];
+  const ky = Math.max(srcY, day ? 0.08 : 0.2);
+  const f = srcY >= ky ? 1 : Math.sqrt(1 - ky * ky) / (Math.hypot(srcX, srcZ) || 1);
+  if (!env.key) env.key = [0, 0, 0];
+  env.key[0] = srcX * f; env.key[1] = f === 1 ? srcY : ky; env.key[2] = srcZ * f;
   // Moonlight is the same air path as sunlight, scaled by how much of the disc is lit.
   // The colour is the zenith moon dimmed and reddened by the path it actually takes.
   const phaseK = Math.max(env.astro.illum, 0.02);
-  const trM = envSunT(Math.max(moon[1], 0.02), env.haze), trZ = envSunT(1, 0);
-  const colM = trM.map((t, i) => t / Math.max(trZ[i], 1e-4));
+  const trM = envSunTInto(Math.max(moon[1], 0.02), env.haze, envTrM), trZ = envSunTInto(1, 0, envTrZ);
+  const colM = env.colM || (env.colM = [0, 0, 0]);
+  colM[0] = trM[0] / Math.max(trZ[0], 1e-4);
+  colM[1] = trM[1] / Math.max(trZ[1], 1e-4);
+  colM[2] = trM[2] / Math.max(trZ[2], 1e-4);
   const mk = 0.062 * smooth01(-0.08, -0.2, sy) * moonUp * phaseK;
   const dayK = smooth01(-0.1, 0.4, sy), low = 1 - smooth01(0, 0.35, sy);
   // The sky's own light turns bluer as the sun gets low and its direct light warms.
   const gold = smooth01(0.42, 0.04, sy) * smooth01(-0.18, -0.02, sy);
-  env.keyCol = day ? env.space.map((c, i) => c * tr[i] * up) : [0.78 * mk * colM[0], 0.86 * mk * colM[1], mk * colM[2]];
+  if (!env.keyCol) env.keyCol = [0, 0, 0];
+  if (day) {
+    env.keyCol[0] = env.space[0] * tr[0] * up;
+    env.keyCol[1] = env.space[1] * tr[1] * up;
+    env.keyCol[2] = env.space[2] * tr[2] * up;
+  } else {
+    env.keyCol[0] = 0.78 * mk * colM[0];
+    env.keyCol[1] = 0.86 * mk * colM[1];
+    env.keyCol[2] = mk * colM[2];
+  }
   const tw = smooth01(-0.24, -0.04, sy) * (1 - smooth01(-0.04, 0.2, sy)), nk = night * (0.35 + 0.65 * moonUp * phaseK);
   env.astro.moonK = 0.048 * moonUp * phaseK * colM[1];
   // Ambient carries shade detail; keep contrast via key strength, not by crushing fill.
-  const amb = [
-    dayK * (0.32 + 0.04 * low) * (1 - 0.2 * gold) + tw * 0.045 + nk * 0.006,
-    dayK * (0.48 - 0.02 * low) * (1 + 0.05 * gold) + tw * 0.055 + nk * 0.009,
-    dayK * (0.7 - 0.08 * low) * (1 + 0.32 * gold) + tw * 0.11 + nk * 0.020
-  ];
+  const amb = envAmbScratch || (envAmbScratch = [0, 0, 0]);
+  amb[0] = dayK * (0.32 + 0.04 * low) * (1 - 0.2 * gold) + tw * 0.045 + nk * 0.006;
+  amb[1] = dayK * (0.48 - 0.02 * low) * (1 + 0.05 * gold) + tw * 0.055 + nk * 0.009;
+  amb[2] = dayK * (0.7 - 0.08 * low) * (1 + 0.32 * gold) + tw * 0.11 + nk * 0.020;
   // Blue hour: the shade is the sky, indigo, and it is gone again by full night.
   const blueH = smooth01(0.02, -0.08, sy) * smooth01(-0.34, -0.12, sy);
   amb[0] *= 1 - 0.28 * blueH;
@@ -140,18 +168,23 @@ function envLight(cover) {
   const clamp01 = (x) => x < 0 ? 0 : x > 1 ? 1 : x;
   const stormK = clamp01(cover) * (0.55 + 0.45 * clamp01(rain));
   const g = envLum(amb) * mix(1.1, 0.38, stormK), oc = cover * mix(0.85, 0.99, stormK);
-  env.amb = [
-    (amb[0] + (g * 0.88 - amb[0]) * oc) * mix(1, 0.48, stormK * dayK),
-    (amb[1] + (g - amb[1]) * oc) * mix(1, 0.5, stormK * dayK),
-    (amb[2] + (g * 1.02 - amb[2]) * oc) * mix(1, 0.55, stormK * dayK)
-  ];
+  if (!env.amb) env.amb = [0, 0, 0];
+  env.amb[0] = (amb[0] + (g * 0.88 - amb[0]) * oc) * mix(1, 0.48, stormK * dayK);
+  env.amb[1] = (amb[1] + (g - amb[1]) * oc) * mix(1, 0.5, stormK * dayK);
+  env.amb[2] = (amb[2] + (g * 1.02 - amb[2]) * oc) * mix(1, 0.55, stormK * dayK);
   // All the light reaching open ground, and the same thing as a colour for whatever has no
   // light of its own in the shaders: foam, and the glow of the water's own body.
   const kd = env.key[1] * (1 - mix(0.85, 0.99, stormK) * cover);
-  const D = [0, 1, 2].map((i) => env.keyCol[i] * kd + env.amb[i]);
+  const D = env.Dscratch || (env.Dscratch = [0, 0, 0]);
+  D[0] = env.keyCol[0] * kd + env.amb[0];
+  D[1] = env.keyCol[1] * kd + env.amb[1];
+  D[2] = env.keyCol[2] * kd + env.amb[2];
   const L = envLum(D);
-  if (!env.L0) { env.L0 = L; env.D0 = D; }
-  env.day = D.map((d, i) => d / env.D0[i]);
+  if (!env.L0) { env.L0 = L; env.D0 = [D[0], D[1], D[2]]; }
+  if (!env.day) env.day = [0, 0, 0];
+  env.day[0] = D[0] / env.D0[0];
+  env.day[1] = D[1] / env.D0[1];
+  env.day[2] = D[2] / env.D0[2];
   // The eye and the camera both open up as the light goes, but not all the way.
   env.gnd = L / env.L0;
   // Exposure target: preserve deep shadows and bright shafts; adaptation is applied in envStep.
@@ -164,7 +197,8 @@ function envLight(cover) {
   // not open for the dim ground as far as the ground alone would have it, and facing the sun
   // it closes. Otherwise everything warm in an evening sky burns out to white.
   env.low = smooth01(0.4, 0.08, sy) * smooth01(-0.12, -0.02, sy);
-  const glow = envLum(envSunT(Math.max(sy, -0.03) + 0.06, env.haze).map((t, i) => t * env.space[i])) * env.low;
+  const glowT = envSunTInto(Math.max(sy, -0.03) + 0.06, env.haze, envGlowT);
+  const glow = (glowT[0] * env.space[0] * 0.3 + glowT[1] * env.space[1] * 0.6 + glowT[2] * env.space[2] * 0.1) * env.low;
   const Lc = envLum(env.keyCol) * (env.key[1] + 1.5 * glare * up) + glow * (0.5 + 4 * glare) + envLum(env.amb);
   // Cine meter: slight underexposure for deeper print blacks; golden-hour close protects aureole.
   let expo = 0.68 * Math.min(4.8, Math.pow(env.L0 / Math.max(Lc, 1e-4), 0.47))
@@ -177,8 +211,13 @@ function envLight(cover) {
   env.expo = expo;
   // The bake's sun. Enough remains that an anvil and its billows read as cloud.
   const discK = mix(1, 0.55, stormK * dayK);
-  env.disc = env.space.map((c) => c * discK);
-  env.sun = sun; env.moon = moon; env.night = night; env.moonUp = moonUp;
+  if (!env.disc) env.disc = [0, 0, 0];
+  env.disc[0] = env.space[0] * discK;
+  env.disc[1] = env.space[1] * discK;
+  env.disc[2] = env.space[2] * discK;
+  if (!env.sun) env.sun = [0, 0, 0];
+  env.sun[0] = sunX; env.sun[1] = sy; env.sun[2] = sunZ;
+  env.moon = moon; env.night = night; env.moonUp = moonUp;
 }
 function envSet(wx, snap) {
   if (!WEATHER[wx]) return;
@@ -213,7 +252,8 @@ function envApplySnap(placeCover) {
   const pc = placeCover || 0, v = env.v;
   env.cover = Math.max(pc, v[0]);
   env.speed = v[4]; env.gust = v[5];
-  env.sun = envSunAt(env.hour);
+  const snapped = envSunAt(env.hour);
+  env.sun[0] = snapped[0]; env.sun[1] = snapped[1]; env.sun[2] = snapped[2];
   envSky(0, pc); envLight(env.cover);
   env.expoSmooth = env.expo; env.skyDirty = true;
 }
@@ -322,7 +362,10 @@ function boltStep(dt, cx, cz, fx, fz) {
   if (bolt.t < bolt.end) {
     bolt.t += dt;
     let lit = 0, on = false;
-    for (const k of bolt.strokes) if (bolt.t >= k[0]) { lit += k[1] * Math.exp(-(bolt.t - k[0]) / k[2]); on = true; }
+    for (let si = 0; si < bolt.strokes.length; si++) {
+      const k = bolt.strokes[si];
+      if (bolt.t >= k[0]) { lit += k[1] * Math.exp(-(bolt.t - k[0]) / k[2]); on = true; }
+    }
     // Between strokes a little current keeps the channel glowing.
     bolt.now = Math.min(1.2, lit) + (on && bolt.t < bolt.end - 0.55 ? 0.06 : 0);
     if (bolt.now < 0.004) bolt.now = 0;
@@ -357,8 +400,8 @@ function envStep(dt, time, placeCover, placeHaze, seaDir, seaAmp) {
       if (env.hold < 0) { const n = WX_NEXT[env.wx]; envSet(n[(Math.random() * n.length) | 0], false); }
     }
     // Rain starts in seconds. A sky takes minutes to build and longer to clear.
-    const T = WEATHER[env.wx], tau = [30, 14, 40, 30, 12, 12, 60, 60, 120, 150];
-    for (let i = 0; i < 10; i++) env.v[i] += (T[i + 1] - env.v[i]) * (1 - Math.exp(-dt / tau[i]));
+    const T = WEATHER[env.wx];
+    for (let i = 0; i < 10; i++) env.v[i] += (T[i + 1] - env.v[i]) * (1 - Math.exp(-dt / ENV_TAU[i]));
   }
   env.hour = (env.hour + 24) % 24;
   envMoistNote(prevHour);
@@ -441,7 +484,8 @@ function envSky(dt, placeCover) {
   // deck a little faster and veered, the towers with the slower steering flow, and the cirrus
   // with the upper wind, which keeps its own heading whatever the trades do.
   const lean = 0.08 + 0.03 * env.speed;
-  k.lean = [env.wx0 * lean, env.wz0 * lean];
+  if (!k.lean) k.lean = [0, 0];
+  k.lean[0] = env.wx0 * lean; k.lean[1] = env.wz0 * lean;
   // Everything wraps at 288 km, which every scale of cloud noise divides, so nothing jumps.
   const go = (o, x, z) => { o[0] = (((o[0] + x) % 288) + 288) % 288; o[1] = (((o[1] + z) % 288) + 288) % 288; };
   go(env.cloud, env.wx0 * s, env.wz0 * s);
@@ -485,11 +529,11 @@ function envWindPhase(x, z, time) {
   const along = _f(_f(px * dirx) + _f(pz * dirz));
   const across = _f(_f(px * -dirz) + _f(pz * dirx));
   const travel = _f(time * (0.42 + 0.045 * env.speed));
-  return [
-    _f(_f(_f(along * 0.034) - _f(travel * 0.28)) + _f(across * 0.004)),
-    _f(_f(_f(along * 0.16) + _f(across * 0.035)) - travel)
-  ];
+  envPhaseOut[0] = _f(_f(_f(along * 0.034) - _f(travel * 0.28)) + _f(across * 0.004));
+  envPhaseOut[1] = _f(_f(_f(along * 0.16) + _f(across * 0.035)) - travel);
+  return envPhaseOut;
 }
+const envPhaseOut = [0, 0];
 // plantLeanFromV at a full crest (frontK 1). The shader eases the short crest
 // out with distance; a perched animal is beside the branch, so it rides the full gust.
 function envGustLean(x, z, scale, soft, v, ph, time, frontK) {
@@ -519,7 +563,7 @@ function envCrownShift(x, z, scale, expo, soft, sway, time, ph) {
 function envLabel() {
   const h = env.goal != null ? env.goal : env.hour;
   let name = 'Night';
-  for (const s of DAY_STOPS) if (h >= s[0] - 0.25) name = s[1];
+  for (let i = 0; i < DAY_STOPS.length; i++) if (h >= DAY_STOPS[i][0] - 0.25) name = DAY_STOPS[i][1];
   if (h < 5.6) name = 'Night';
   const m = Math.round(h * 60) % 1440;
   return { title: name + ' · ' + String((m / 60) | 0).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'), line: WEATHER[env.wx][0] };
@@ -556,13 +600,17 @@ function envWrite(arr, o, sunAng, sunK) {
   arr[o + 31] = env.low;
   for (let i = 0; i < 3; i++) { arr[o + 28 + i] = env.day[i]; arr[140 + i] *= env.day[i]; arr[144 + i] *= env.day[i]; }
   const k = env.sky;
-  arr.set([k.cum, k.conv, k.base, k.top, k.cirrus, k.deck, k.deckBase, k.evo, k.high[0], k.high[1], k.deckOff[0], k.deckOff[1]], o + 32);
+  arr[o + 32] = k.cum; arr[o + 33] = k.conv; arr[o + 34] = k.base; arr[o + 35] = k.top;
+  arr[o + 36] = k.cirrus; arr[o + 37] = k.deck; arr[o + 38] = k.deckBase; arr[o + 39] = k.evo;
+  arr[o + 40] = k.high[0]; arr[o + 41] = k.high[1]; arr[o + 42] = k.deckOff[0]; arr[o + 43] = k.deckOff[1];
   arr[o + 47] = k.depth;
   arr[o + 50] = k.tower[0]; arr[o + 51] = k.tower[1];
-  arr.set([k.lean[0], k.lean[1], k.deckThick, k.rise], o + 52);
+  arr[o + 52] = k.lean[0]; arr[o + 53] = k.lean[1]; arr[o + 54] = k.deckThick; arr[o + 55] = k.rise;
   // The flash is given in what the eye is opened to, so it dazzles by night and by day alike.
   // Gain feeds boltAt in the cloud volume (always-on) — brighter so scatter through dense Cb reads.
-  arr.set([bolt.pos[0], bolt.pos[1], bolt.pos[2], bolt.now * 3.4 / Math.max(env.expo, 0.05), bolt.seed, bolt.show, 0, 0], o + 56);
+  arr[o + 56] = bolt.pos[0]; arr[o + 57] = bolt.pos[1]; arr[o + 58] = bolt.pos[2];
+  arr[o + 59] = bolt.now * 3.4 / Math.max(env.expo, 0.05);
+  arr[o + 60] = bolt.seed; arr[o + 61] = bolt.show; arr[o + 62] = 0; arr[o + 63] = 0;
   // The night sky. astro: sidereal time, illuminated fraction, angular radius, real-moon flag.
   // astroB: the real sun, turned with the island, and how much moonlight the clouds take.
   // astroC: east and north in the same frame, so a view direction becomes right ascension.

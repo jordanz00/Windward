@@ -159,7 +159,8 @@ function BirdLife(world, q, beach, trees, blooms, habitats) {
   const f = Math.max(0.35, (q.birds || 8) / 8);
   const A = this.agents = [];
   this.first = [];
-  BIRD_SPECIES.forEach((B, sp) => {
+  for (let sp = 0; sp < BIRD_SPECIES.length; sp++) {
+    const B = BIRD_SPECIES[sp];
     this.first.push(A.length);
     const n = Math.max(1, Math.round(B.n * f));
     for (let i = 0; i < n; i++) {
@@ -172,7 +173,7 @@ function BirdLife(world, q, beach, trees, blooms, habitats) {
         poffX: 0, poffZ: 0, pLift: 0, pTall: 8, take: 0
       });
     }
-  });
+  }
   this.first.push(A.length);
   this.n = A.length;
   this.lvl = new Float32Array(BIRD_SPECIES.length);
@@ -214,7 +215,7 @@ BirdLife.prototype.wash = function (x, z) {
 };
 
 BirdLife.prototype.levels = function () {
-  const sim = envSimHooks();
+  const sim = this.hooks || envSimHooks();
   const sy = sim.sunY, day = smooth01(0.0, 0.22, sy), dark = smooth01(0.08, -0.05, sy);
   const dawn = smooth01(5.5, 7.5, sim.hour) * (1 - smooth01(9, 11, sim.hour));
   const dusk = smooth01(16.5, 18, sim.hour) * (1 - smooth01(19.5, 21, sim.hour));
@@ -334,9 +335,11 @@ BirdLife.prototype.carryFlock = function (a, dt, B) {
 
 BirdLife.prototype.updateFlocks = function (dt) {
   // Shared env-sim: same rain/wind the palms and the audio beds read.
-  const sim = envSimHooks();
+  const sim = this.hooks || envSimHooks();
   const rain = sim.rain;
-  for (const f of this.flocks) {
+  const flocks = this.flocks;
+  for (let fi = 0; fi < flocks.length; fi++) {
+    const f = flocks[fi];
     const B = BIRD_SPECIES[f.sp];
     f.hab = B.habitat;
     const px = f.cx, pz = f.cz;
@@ -379,7 +382,7 @@ BirdLife.prototype.soar = function (a, dt, B) {
   const ground = this.ground(a.x, a.z);
   if (a.y < ground + 6) { a.y = ground + 6; if (a.vy < 0) a.vy = 0; }
   const beat = Math.sin(this.time * B.flap * 0.35 + a.seed * 20);
-  const sim = envSimHooks();
+  const sim = this.hooks || envSimHooks();
   const gust = envSimWindAt(a.x, a.z);
   const flick = Math.max(0, gust - sim.speed);
   a.mode = gust > 8 ? 1 : (beat > B.glide * 2 - 1 ? 0 : 1);
@@ -510,7 +513,7 @@ BirdLife.prototype.forest = function (a, dt, B) {
       a.x = T[i] + ox + sx; a.z = T[i + 1] + oz + sz;
       a.y = T[i + 2] + lift + sy;
       a.hx = T[i]; a.hz = T[i + 1]; a.hy = a.y;
-      const sim = envSimHooks();
+      const sim = this.hooks || envSimHooks();
       let face = Math.atan2(-sim.windZ, -sim.windX) - a.yaw;
       face -= Math.round(face / 6.2831853) * 6.2831853;
       a.yaw += face * Math.min(1, dt * 0.8);
@@ -694,11 +697,13 @@ BirdLife.prototype.update = function (dt, time, cx, cy, cz) {
   if (dt <= 0) return;
   dt = Math.min(dt, 0.05);
   this.time = time; this.cx = cx; this.cy = cy; this.cz = cz;
+  this.hooks = envSimHooks();
   this.frame = (this.frame + 1) | 0;
   if (typeof fieldHabitatAt === 'function') this.place = fieldHabitatAt(cx, cz);
   this.levels();
   this.updateFlocks(dt);
-  const rnd = this.rnd, heard = this.heard = {};
+  const rnd = this.rnd, heard = this.heard;
+  for (const k in heard) delete heard[k];
   this.singers.length = 0;
   const tally = this.lod;
   tally[0] = tally[1] = tally[2] = 0;
@@ -758,7 +763,9 @@ BirdLife.prototype.update = function (dt, time, cx, cy, cz) {
 BirdLife.prototype.collect = function (out, vp, ex, ey, ez, reach, ranges) {
   const counts = this.counts, starts = this.starts;
   counts.fill(0);
-  for (const a of this.agents) {
+  const agents = this.agents;
+  for (let i = 0; i < agents.length; i++) {
+    const a = agents[i];
     a.slot = -1;
     if (!a.on) continue;
     const B = BIRD_SPECIES[a.sp], L = B.len * a.sc, x = a.x, y = a.y, z = a.z;
@@ -770,7 +777,8 @@ BirdLife.prototype.collect = function (out, vp, ex, ey, ez, reach, ranges) {
     counts[a.slot]++;
   }
   const draws = wwBuildDraws(counts, starts, ranges, this._draws || (this._draws = []), this.slots);
-  for (const a of this.agents) {
+  for (let i = 0; i < agents.length; i++) {
+    const a = agents[i];
     if (a.slot < 0) continue;
     const t = starts[a.slot]++ * 12;
     out[t] = a.x; out[t + 1] = a.y; out[t + 2] = a.z; out[t + 3] = a.yaw;
@@ -783,7 +791,9 @@ BirdLife.prototype.collect = function (out, vp, ex, ey, ez, reach, ranges) {
 
 BirdLife.prototype.find = function (id, nth) {
   let seen = 0;
-  for (const a of this.agents) {
+  const agents = this.agents;
+  for (let i = 0; i < agents.length; i++) {
+    const a = agents[i];
     if (!a.on || BIRD_SPECIES[a.sp].id !== id) continue;
     if (seen++ === (nth || 0)) return a;
   }
@@ -792,7 +802,9 @@ BirdLife.prototype.find = function (id, nth) {
 
 BirdLife.prototype.nearest = function (ex, ey, ez) {
   let best = null, bd = 1e9;
-  for (const a of this.agents) {
+  const agents = this.agents;
+  for (let i = 0; i < agents.length; i++) {
+    const a = agents[i];
     if (!a.on) continue;
     const d = Math.hypot(a.x - ex, a.y - ey, a.z - ez);
     if (d < bd) { bd = d; best = a; }

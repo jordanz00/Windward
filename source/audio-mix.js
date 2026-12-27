@@ -20,14 +20,16 @@ function wwNum(x, d) {
 function wwClamp01(x) {
   return x < 0 ? 0 : x > 1 ? 1 : x;
 }
+function wwClamp(x, lo, hi) {
+  return x < lo ? lo : x > hi ? hi : x;
+}
 
 // s: muted, shore, near, wood, under, uw, rain, sea, gust, alt, land, dark, dawn, cover, hour.
 function wwAudioMix(s) {
   const m = s.muted ? 0 : 1;
   const shore = wwNum(s.shore, 0);
   const near = wwNum(s.near, 0);
-  const woodIn = wwNum(s.wood, 0);
-  const wood = woodIn < 0 ? 0 : woodIn > 1 ? 1 : woodIn;
+  const wood = wwClamp01(wwNum(s.wood, 0));
   const uw = wwNum(s.uw, 0);
   const rain = wwNum(s.rain, 0);
   const gust = wwNum(s.gust, 0);
@@ -39,7 +41,7 @@ function wwAudioMix(s) {
   const hour = wwNum(s.hour, 12);
   const seaIn = wwNum(s.sea, WW_SEA_REF);
   const seaN = seaIn / WW_SEA_REF;
-  const seaC = seaN < 0.55 ? 0.55 : seaN > 2.8 ? 2.8 : seaN;
+  const seaC = wwClamp(seaN, 0.55, 2.8);
   const seaHear = Math.pow(seaC, 0.52);
   const openSky = 1 - wood * 0.72;
   const rainSea = rain * openSky * (0.35 + 0.65 * near) * (1 - 0.92 * uw);
@@ -55,7 +57,7 @@ function wwAudioMix(s) {
   const oceanTod = 0.62 + 0.38 * nightHush;
   const chill = 0.82;
   const waveDyn = 0.72 + 0.55 * (seaHear - 1);
-  const waveDynC = waveDyn < 0.55 ? 0.55 : waveDyn > 1.85 ? 1.85 : waveDyn;
+  const waveDynC = wwClamp(waveDyn, 0.55, 1.85);
   return {
     seaHear: seaHear,
     openSky: openSky,

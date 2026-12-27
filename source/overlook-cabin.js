@@ -32,19 +32,23 @@
   const TAG_STONE = 34;
   const TAG_LINEN = 35;
 
+  const woodOut = [0, 0, 0], rockOut = [0, 0, 0], uvOut = [0, 0];
   function woodCol(u, v) {
     const t = 0.82 + 0.18 * ((Math.sin(u * 7.1 + v * 3.3) + 1) * 0.5);
-    return [0.42 * t, 0.28 * t, 0.15 * t];
+    woodOut[0] = 0.42 * t; woodOut[1] = 0.28 * t; woodOut[2] = 0.15 * t;
+    return woodOut;
   }
 
   function rockCol(u) {
     const t = 0.75 + 0.25 * u;
-    return [0.38 * t, 0.34 * t, 0.3 * t];
+    rockOut[0] = 0.38 * t; rockOut[1] = 0.34 * t; rockOut[2] = 0.3 * t;
+    return rockOut;
   }
 
   function tagUV(tag, u, v) {
     const fu = Math.max(0, Math.min(0.999, u - Math.floor(u)));
-    return [tag + fu, v];
+    uvOut[0] = tag + fu; uvOut[1] = v;
+    return uvOut;
   }
 
   // Face-separated box so each side carries real UVs for procedural cabin materials.
@@ -250,7 +254,9 @@
         box(m, x - 0.02, 0.2, DECK_Z0 + 0.05, x + 0.02, 0.225, DECK_Z1 - 0.05, SOLID, [0.38, 0.26, 0.14], null, TAG_FURN);
       }
     }
-    for (const x of [-2.25, -0.75, 0.75, 2.25]) {
+    const railX = [-2.25, -0.75, 0.75, 2.25];
+    for (let ri = 0; ri < railX.length; ri++) {
+      const x = railX[ri];
       box(m, x - 0.07, -0.15, DECK_Z1 - 0.18, x + 0.07, 1.05, DECK_Z1 - 0.04, SOLID, rail, null, TAG_FURN);
     }
     box(m, -2.3, 0.95, DECK_Z1 - 0.16, 2.3, 1.05, DECK_Z1 - 0.05, SOLID, rail, null, TAG_FURN);

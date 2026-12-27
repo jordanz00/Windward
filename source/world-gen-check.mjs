@@ -4,7 +4,7 @@ import { readFileSync } from 'fs';
 import vm from 'vm';
 
 const root = new URL('./', import.meta.url);
-const app = readFileSync(new URL('./app.js', root), 'utf8');
+const app = ['terrain-mesh.js','wave.js','ui.js','walk.js','input.js','places.js','app.js'].map((file) => readFileSync(new URL('./' + file, root), 'utf8')).join('\n');
 const build = readFileSync(new URL('./build.mjs', root), 'utf8');
 
 let failed = 0;
@@ -46,7 +46,7 @@ const ctx = {
 };
 vm.createContext(ctx);
 vm.runInContext(readFileSync(new URL('./island.js', root), 'utf8'), ctx, { filename: 'island.js' });
-vm.runInContext(readFileSync(new URL('./world-gen.js', root), 'utf8'), ctx, { filename: 'world-gen.js' });
+vm.runInContext(['plant-mesh.js','world-gen.js'].map((file) => readFileSync(new URL('./' + file, root), 'utf8')).join('\n'), ctx, { filename: 'world-gen.js' });
 
 // Counts and hashes lock geometry and albedo. Tree LODs 0/1 include the denser
 // crown sprays landed in 3721e02; LOD 2 and the other meshes keep their hashes.
@@ -59,8 +59,9 @@ const expected = [
   'tree31-1|27132|16500|b0a2ccb3d847100c',
   'tree31-2|1176|1404|6c201eb121c39966',
   'fern7|2403|1590|bbab2506c6db758c',
-  'rock4-0|1926|3840|f577020842128bdc',
-  'rock4-1|486|960|8126821e5fa95c51',
+  'rock4-0|1014|2016|cb7663bcf8ec9b68',
+  'rock4-1|390|768|21ed3c03a3c5b4e9',
+  'rock4-2|156|300|0e98f3a94a09716f',
   'grass|243|168|208c2c842975dbfc',
   'skiff|192|285|16c7f59a6dde2640',
 ];
@@ -75,6 +76,7 @@ const made = [
   ['fern7', ctx.makeFern(7)],
   ['rock4-0', ctx.makeRock(4, 0)],
   ['rock4-1', ctx.makeRock(4, 1)],
+  ['rock4-2', ctx.makeRock(4, 2)],
   ['grass', ctx.grassGeom()],
   ['skiff', ctx.makeSkiff()],
 ];
