@@ -265,8 +265,11 @@ fn foamStep(@builtin(global_invocation_id) id: vec3<u32>) {
   // Cascades are stored in the rotated ocean frame. The foam map itself stays in world xz.
   let nearSp = oceanSpace(nearXZ);
   let farSp = oceanSpace(farXZ);
-  let nearInj = max(foldAt(3, nearSp, 28.0), foldAt(5, nearSp, 4.5));
-  let farInj = max(foldAt(1, farSp, 180.0), foldAt(3, farSp, 28.0) * 0.65);
+  // A texel is only fed by waves it can hold. The 4.5 m tile under a 2 m texel, or the 28 m
+  // tile under an 8 m one, comes back as a dotted grid of foam across the whole sea.
+  let nearInj = 0.25 * (foldAt(3, nearSp, 28.0) + foldAt(3, nearSp + vec2<f32>(0.9, 0.3), 28.0)
+    + foldAt(3, nearSp + vec2<f32>(-0.3, 0.9), 28.0) + foldAt(3, nearSp - vec2<f32>(0.6, 0.6), 28.0));
+  let farInj = 0.5 * (foldAt(1, farSp + vec2<f32>(1.8, 0.7), 180.0) + foldAt(1, farSp - vec2<f32>(1.8, 0.7), 180.0));
   let decay = exp(-H.dt / 1.9);
   let nearFoam = max(nearPrev * decay, smoothstep(0.18, 0.72, nearInj));
   let farFoam = max(farPrev * decay, smoothstep(0.22, 0.78, farInj));

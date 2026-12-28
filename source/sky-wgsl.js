@@ -12,10 +12,12 @@ const RE: f32 = 6360.0;
 const WX_K: f32 = 30.0;
 const CS_K: f32 = 5.0;
 // Extinction of full cloud per kilometre, the width of one tile of cloud noise, and the cirrus level.
-// Kept mild so fair-weather cumulus stays light and fluffy rather than chalky.
-const C_SIG: f32 = 36.0;
+// A real cumulus runs 30 to 100 per km. The edge is made soft by the density, not by this number.
+const C_SIG: f32 = 46.0;
 const C_TILE: f32 = 9.6;
 const C_HIGH: f32 = 12.0;
+// Past this distance low cloud is lost in the haze over the horizon.
+const C_FAR: f32 = 75.0;
 const BR = vec3<f32>(5.8e-3, 13.5e-3, 33.1e-3);
 // Ozone takes green out of the long horizontal paths, which keeps the horizon from going teal.
 const BO = vec3<f32>(1.3e-3, 3.8e-3, 0.2e-3);
@@ -33,6 +35,13 @@ fn skyBlend(t: texture_2d_array<f32>, s: sampler, uv: vec2<f32>) -> vec4<f32> {
   let ph = fract((F.skyS.x - fract(uv.x) * ns - 0.5) / (2.0 * ns));
   let w = sat((1.0 - abs(2.0 * ph - 1.0) - F.skyS.z) / (1.0 - 2.0 * F.skyS.z));
   return mix(textureSampleLevel(t, s, uv, 1, 0.0), textureSampleLevel(t, s, uv, 0, 0.0), w);
+}
+// The low cloud of the same two bakes, in the two layers after them.
+fn skyBlendK(t: texture_2d_array<f32>, s: sampler, uv: vec2<f32>) -> vec4<f32> {
+  let ns = F.skyS.y;
+  let ph = fract((F.skyS.x - fract(uv.x) * ns - 0.5) / (2.0 * ns));
+  let w = sat((1.0 - abs(2.0 * ph - 1.0) - F.skyS.z) / (1.0 - 2.0 * F.skyS.z));
+  return mix(textureSampleLevel(t, s, uv, 3, 0.0), textureSampleLevel(t, s, uv, 2, 0.0), w);
 }
 
 // The air a ray of sunlight has crossed to reach height h, in scale heights of that air.
@@ -269,6 +278,8 @@ fn mapPlace(ndc: vec2<f32>, k: f32) -> vec2<f32> {
   }
   return vec4<f32>(c * (1.0 - 0.5 * sink), body, anv, deck);
 }
+// Tallest a cumulus can stand over its base in this column.
+fn cumRise(w: vec4<f32>) -> f32 { return F.skyS.w * (0.55 + 1.15 * w.r); }
 // Whether any cloud can stand in this column at this height. The march takes long strides
 // wherever this says no.
 fn cloudMay(w: vec4<f32>, y: f32) -> bool {
@@ -278,100 +289,121 @@ fn cloudMay(w: vec4<f32>, y: f32) -> bool {
   let hD = (y - F.cldB.z) / F.cldE.z;
   let cir = y > C_HIGH - 0.22 && y < C_HIGH + 0.5;
   if (!inCol && !cir) { return false; }
-  return (inCol && w.r > 0.08 && rel < F.skyS.w * (0.55 + 1.15 * w.r))
+  return (inCol && w.r > 0.08 && rel < cumRise(w))
     || (inCol && w.g > 0.16 && hT < pow(max(w.g - 0.14, 0.0) / 0.45, 1.2))
-    || (inCol && w.b > 0.08 && hT > 0.7)
+    || (inCol && w.b > 0.08 && hT > 0.62)
     || (inCol && w.a > 0.08 && hD > 0.0 && hD < 1.0)
+    || (inCol && w.a > 0.12 && y > 2.7 && y < 4.15)
     || (cir && F.cldB.x > 0.02);
 }
+// Height the cloud in this column reaches. Light and shade are measured against it, not
+// against the top of the sky, so a shallow cumulus still runs from a grey base to a white crown.
+fn cloudCrest(w: vec4<f32>, y: f32) -> f32 {
+  var top = F.cldA.z + cumRise(w);
+  if (w.a > 0.08) { top = max(top, F.cldB.z + F.cldE.z); }
+  top = mix(top, F.cldA.w, smoothstep(0.14, 0.4, max(w.g, w.b)));
+  return max(top, y + 0.05);
+}
 // World-space sample point for density: lean with height, rise of billows, and a slow
-  // domain warp so shapes evolve instead of rigidly scrolling with the wind.
+// domain warp so shapes evolve instead of rigidly scrolling with the wind.
 fn cloudQ(p: vec3<f32>) -> vec3<f32> {
   let rel = p.y - F.cldA.z;
   var q = vec3<f32>(p.x + F.windOff.x + F.cldE.x * rel, p.y - F.cldE.w, p.z + F.windOff.y + F.cldE.y * rel) / C_TILE;
-  let evo = F.cldB.w;
-  let warp = nz(vec3<f32>(q.x * 0.31 + 0.17, q.y * 0.22 + evo * 1.7, q.z * 0.31 + 0.41));
-  let w2 = nz(vec3<f32>(q.z * 0.55 + 0.7, evo * 2.4 + 0.3, q.x * 0.55 + 0.2));
-  q += vec3<f32>((warp.a - 0.5) * 0.42 + (w2.a - 0.5) * 0.18, (warp.r - 0.5) * 0.12, (warp.a - 0.5) * 0.34 + (w2.r - 0.5) * 0.16);
+  let warp = nz(vec3<f32>(q.x * 0.3 + 0.17, q.y * 0.22 + F.cldB.w * 2.0, q.z * 0.3 + 0.41));
+  q += vec3<f32>((warp.a - 0.5) * 0.30, 0.0, (warp.r - 0.5) * 0.22);
   return q;
 }
 // Soft density remapping: mild gain keeps fluffy edges without hard noise banding.
 fn cloudRemap(n: f32, cov: f32, gain: f32) -> f32 {
   return sat((n - 1.0 + cov) * gain);
 }
-// Cloud at a place, from the weather there. Each family has its own profile with height,
-// and one Perlin–Worley field carves them all. fine adds a soft mid-scale loft for what
-// the eye sees; light and shadow use the cloud without it. No high-frequency Worley cut —
-// that read as dithered noise banding on the half-res volume pass.
+// Cloud at a place, from the weather there. Each family has its own shape with height; the
+// same billows roughen them all. Shapes are kept as a depth inside the cloud, which is
+// negative outside it, so billows push the surface in and out the way turrets do, and do
+// not merely thin it. fine carves wisps and small turrets for what the eye sees up close;
+// light and shadow use the cloud without them. The finest octave is 38 m across, so it is
+// faded by distance before a pixel can no longer hold it.
 fn cloudDenW(p: vec3<f32>, w: vec4<f32>, fine: f32) -> f32 {
   let rel = p.y - F.cldA.z;
   let hT = rel / max(F.cldA.w - F.cldA.z, 0.05);
   let q = cloudQ(p);
-  let n0 = nz(q);
-  let n1 = nz(q * 1.55 + vec3<f32>(0.19, 0.07, 0.33));
-  // Soft billows: mostly smooth Perlin (n0.a / n0.r blend), light mid octave — cotton fluff.
-  let s = n0.r * 0.45 + n0.a * 0.4 + n1.r * 0.15;
-  // d: how full the cloud is here, 0 to 1. k: how dense that kind of cloud is when full.
-  // cut: how much of the fine scale it takes.
+  // Billows of 1200 m down to 150 m. Worley is high at the middle of a cell, which makes
+  // rounded heads with creases between them.
+  let bl = nz(q * 2.0 + vec3<f32>(0.19, 0.07, 0.33));
+  let puff = bl.r * 0.40 + bl.g * 0.36 + bl.b * 0.24 - 0.5;
+  // d: how far inside the cloud, 0 at its skin and 1 in full cloud. k: how dense that kind
+  // of cloud is when full. cut: how much of the fine scale it takes.
   var d = 0.0;
   var k = 1.0;
   var cut = 1.0;
-  // Cumulus: flat base at the condensation level, widest there, narrowing to a rounded crown.
-  let h1 = rel / (F.skyS.w * (0.55 + 1.15 * w.r));
+  // Cumulus: each one stands on its own footprint. The base is flat at the condensation
+  // level; the crown is highest over the middle of the footprint, so the group reads as domes.
+  let h1 = rel / cumRise(w);
   if (w.r > 0.02 && h1 > 0.0 && h1 < 1.0) {
-    let base = smoothstep(0.0, 0.08, h1) * smoothstep(1.0, 0.55, h1);
-    let width = 1.0 - 0.35 * pow(h1, 1.1);
-    // Lateral puff: mild billows so the mass stays soft and cottony.
-    let puff = sat(0.7 + (s - 0.5) * 0.35 + (n0.a - 0.5) * 0.12);
-    // Mild coverage so fair days keep soft isolated puffs, not a grey sheet.
-    let cov = w.r * width * (1.05 + 0.12 * n0.a) * puff;
-    d = cloudRemap(s, cov * 1.15, 2.35) * base;
+    let evo = F.cldB.w;
+    // The footprint drifts with height, or its edge is drawn up the cloud as a curtain.
+    let f0 = nz(vec3<f32>(q.x * 1.5, q.y * 0.7 + 0.13 + evo * 2.0, q.z * 1.5));
+    let foot = f0.r * 0.55 + f0.a * 0.45;
+    let th = mix(0.96, 0.22, sat(w.r * 1.05));
+    let b0 = (foot - th) / 0.30;
+    // Steep at the rim and level in the middle: a dome. Outside the footprint it runs on
+    // below zero, so a billow can lean out over the edge.
+    let body = select(b0 * 3.2, sqrt(max(b0, 0.0)), b0 > 0.0);
+    let lift = h1 * h1 * 0.86 + h1 * 0.10;
+    // The base takes little of the billow, so it stays level.
+    let f = body - lift - 0.10 + puff * mix(0.22, 1.45, smoothstep(0.02, 0.40, h1));
+    d = sat(f * 5.5) * smoothstep(0.0, 0.045, h1);
+    // Liquid water grows with height above the base.
+    k = mix(0.62, 1.0, sat(h1 * 1.6));
   }
   // Storm mass: cover × rain. Thickens Cb cores and keeps anvil ice denser for volume light.
   let stormK = sat(F.mood.y) * (0.45 + 0.55 * sat(F.wx.x));
   // Cumulonimbus towers: a column that tapers as it climbs, billows pushing the sides.
   if (w.g > 0.14 && hT > 0.0 && hT < 1.0) {
-    let m = w.g + (s - 0.5) * mix(0.16, 0.1, stormK) + (n1.a - 0.5) * 0.07;
+    // A slow billow for the bulk of each turret, the shared ones for its heads, and a crown
+    // that rounds over under the tropopause.
+    let bulk = nz(q * 0.5 + vec3<f32>(0.61, 0.23, 0.37)).r - 0.5;
+    let m = w.g + puff * 0.44 + bulk * 0.30 - 0.55 * pow(hT, 7.0);
     let taper = mix(0.26, 0.18, stormK) + mix(0.4, 0.32, stormK) * pow(hT, 0.75);
     let f = sat((m - taper) * mix(4.4, 5.2, stormK)) * smoothstep(0.0, 0.04, hT) * smoothstep(1.0, 0.94, hT);
-    if (f > d) { d = f; k = mix(1.28, 1.72, stormK); cut = mix(1.0, 0.55, stormK); }
+    if (f > d) { d = f; k = mix(1.1, 1.5, stormK); cut = mix(1.0, 0.7, stormK); }
   }
   // Anvil: thin ice shelf under the tropopause. Storms build a real shelf; fair weather a sheet.
-  if (w.b > 0.02 && hT > 0.68 && hT < 1.0) {
-    let f = cloudRemap(s * 0.55 + n0.a * 0.45, w.b * mix(0.95, 1.15, stormK) + 0.22, mix(2.1, 2.55, stormK))
+  if (w.b > 0.02 && hT > 0.62 && hT < 1.0) {
+    let n0 = nz(q);
+    let f = cloudRemap(n0.r * 0.55 + n0.a * 0.45, w.b * mix(0.95, 1.15, stormK) + 0.22, mix(2.1, 2.55, stormK))
       * smoothstep(mix(0.68, 0.62, stormK), 0.8, hT) * smoothstep(1.0, 0.92, hT);
-    if (f > d) { d = f; k = mix(0.32, mix(0.68, 0.95, stormK), sat(F.mood.y * F.wx.x)); cut = mix(0.18, 0.1, stormK); }
+    if (f > d) { d = f; k = mix(0.16, mix(0.34, 0.6, stormK), sat(F.mood.y * F.wx.x)); cut = mix(0.5, 0.3, stormK); }
   }
   // Altocumulus: a broken band well above the trade cumulus, not a second deck.
   let yA = (p.y - 2.7) / 1.45;
   if (yA > 0.0 && yA < 1.0 && hT > 0.0 && hT < 1.0 && w.a > 0.12) {
     let nA = nz(vec3<f32>((p.x + F.cldC.x) / 22.0, p.y / 2.2 + 0.2 + F.cldB.w, (p.z + F.cldC.y) / 22.0));
     let covA = sat(w.r * 0.5 + F.cldB.x * 0.4) * sat(6.0 * yA * (1.0 - yA));
-    let fA = cloudRemap(nA.r * 0.7 + nA.a * 0.3, covA * 0.95 + 0.12, 2.4);
-    if (fA > d) { d = fA; k = 0.36; cut = 0.28; }
+    let fA = cloudRemap(nA.r * 0.7 + nA.a * 0.3 + puff * 0.22, covA * 0.95 + 0.12, 2.4);
+    if (fA > d) { d = fA; k = 0.22; cut = 0.6; }
   }
   // Stratocumulus deck: broad shallow cells with soft breaks and vertical heave between them.
   let hD = (p.y - F.cldB.z) / max(F.cldE.z, 0.05);
   if (w.a > 0.02 && hD > 0.0 && hD < 1.0) {
     let n = nz(vec3<f32>((p.x + F.cldC.z) / 14.4, p.y / 3.2 + 0.37 + F.cldB.w * 0.5, (p.z + F.cldC.w) / 14.4));
-    let heave = sat(5.0 * hD * (1.0 - hD)) * (0.78 + 0.28 * n.a);
+    // The underside hangs lower under the thick cells and is drawn up between them.
+    let hang = sat(hD - (0.62 - puff - n.a * 0.4) * 0.34 * (1.0 - hD));
+    let heave = sat(5.0 * hang * (1.0 - hang)) * (0.78 + 0.28 * n.a);
     let cov = w.a * (0.48 + 0.52 * heave);
-    let f = cloudRemap(n.r * 0.62 + n.g * 0.38, cov * 1.08 + 0.12, 2.45);
-    if (f > d) { d = f; k = 0.7; cut = 0.35; }
+    let f = cloudRemap(n.r * 0.62 + n.g * 0.38 + puff * 0.55, cov * 1.08 + 0.12, 3.6);
+    if (f > d) { d = f; k = 0.5; cut = 0.7; }
   }
   if (d <= 0.0) { return 0.0; }
-  // Soft mid-scale loft only — no Worley seam carve (that speckled the volume pass).
-  var e = 0.14;
-  if (fine > 0.0) {
-    let n = nz(q * 2.6 + vec3<f32>(0.13, 0.41 + F.cldB.w * 0.4, 0.77));
-    let loft = n.a * 0.7 + n.r * 0.3;
-    e = mix(0.14, 0.08 + loft * 0.14, fine);
+  // Only the skin is carved. Low on the cloud the cut leaves wisps, higher up it leaves
+  // small turrets, which is the same noise read from its other side.
+  if (fine > 0.0 && d < 0.999) {
+    let n = nz(q * 8.0 + vec3<f32>(0.13, 0.41 - F.cldE.w * 0.6, 0.77));
+    let t = n.g * 0.6 + n.b * 0.4;
+    let bite = mix(t, 1.0 - t, smoothstep(0.10, 0.42, max(h1, hT)));
+    d = sat(d - bite * cut * fine * 1.7 * (1.0 - d));
   }
-  let stormKeep = sat(F.mood.y) * (0.45 + 0.55 * sat(F.wx.x));
-  let erode = e * cut * (0.16 + 0.14 * sat(hT * 2.0)) * max(1.02 - d, 0.0) * mix(1.0, 0.48, stormKeep);
-  // Fair weather stays translucent fluff; storms keep more body.
-  let fair = 1.0 - sat(F.mood.y) * 0.55;
-  return k * max(d - erode, 0.0) * mix(1.0, 0.72, fair * (1.0 - sat(F.wx.x))) * mix(1.0, 1.12, stormKeep);
+  return k * d * mix(1.0, 1.12, stormK);
 }
 fn cloudDen(p: vec3<f32>) -> f32 {
   let w = wxAt(p.xz);
@@ -382,21 +414,31 @@ fn cloudDen(p: vec3<f32>) -> f32 {
 // The old chain took growing steps of a fixed length, about 0.69 km at four taps,
 // and walked out of a low sun's slant. A base then kept a fraction of the column
 // the shadow map integrates; the top, where the cloud ends at once, was already right.
-// The same tap count is spread from the sample to the layer top along the light.
-// A smooth slab's 200-step integral matches this within a few percent, and the
-// framed afternoon's mid-cloud column stays within 3% of the old one. The march
-// stops at 3.2 km so a sun on the horizon does not run off the weather map.
+// The same tap count now always reaches the crest of the cloud in this column, along the
+// light. The stretches grow as the square of the way there: cloud is opaque within some 40 m,
+// so the first of them decides whether a face is lit. lightJit moves the taps from pixel to
+// pixel, or a shallow chain draws its own steps on the cloud as contour lines.
+// The march stops at 3.2 km so a sun on the horizon does not run off the weather map.
+// Left alone it sits just past the middle, which is where a widening stretch balances.
+var<private> lightJit: f32 = 0.52;
+// How much of the carving the first tap sees. With none, small turrets have no shaded side.
+var<private> lightFine: f32 = 0.0;
 fn lightColumn(p: vec3<f32>, ld: vec3<f32>, taps: i32) -> f32 {
   let rise = max(ld.y, 0.1);
-  let room = clamp((max(F.cldA.w, p.y + 0.05) - p.y) / rise, 0.08, 3.2);
+  let room = clamp((cloudCrest(wxAt(p.xz), p.y) - p.y) / rise, 0.08, 3.2);
   let n = clamp(taps, 2, 6);
-  let sl = room / f32(n);
   var sum = 0.0;
-  for (var k = 0; k < 6; k++) {
-    if (k >= n) { break; }
-    sum += cloudDen(p + ld * ((f32(k) + 0.5) * sl));
+  var s0 = 0.0;
+  for (var k = 1; k <= 6; k++) {
+    if (k > n) { break; }
+    let f = f32(k) / f32(n);
+    let s1 = room * f * f;
+    let q = p + ld * mix(s0, s1, lightJit);
+    let w = wxAt(q.xz);
+    if (cloudMay(w, q.y)) { sum += cloudDenW(q, w, select(0.0, lightFine, k == 1)) * (s1 - s0); }
+    s0 = s1;
   }
-  return sum * sl;
+  return sum;
 }
 // Ice fibres at the cirrus sheet. The panorama draws that sheet on its own;
 // this is the same band once a ray is up there, so it stays out of the bake march.
@@ -431,23 +473,23 @@ fn shadeDir() -> vec3<f32> {
   let base = F.cldA.z;
   let top = max(F.cldA.w, base + 0.05);
   // Stratified height samples with empty-space skip so ocean shadows match visible towers
-  // without a full-res march. Density uses the same world-space field as the sky bake.
+  // without a full-res march. Density uses the same world-space field as the sky bake. The
+  // cumulus layer is thin beside the towers, so it takes the short steps.
   var tau = 0.0;
   var hs = 0.0;
-  var h = base;
-  let hSpan = top - base;
+  var h = base + 0.03;
+  let cumTop = base + F.skyS.w * 1.7;
   for (var i = 0; i < 32; i++) {
     if (h >= top) { break; }
     let w = wxAt(g + sd.xz * (h / sd.y));
-    var dh = hSpan * 0.085;
+    var dh = select((top - base) * 0.085, F.skyS.w * 0.11, h < cumTop);
     if (!cloudMay(w, h)) {
-      dh = hSpan * 0.14;
-      h += dh;
+      h += dh * 1.6;
       continue;
     }
     let p = vec3<f32>(g.x + sd.x * h / sd.y, h, g.y + sd.z * h / sd.y);
     let dens = cloudDen(p);
-    if (dens > 0.02) { dh = hSpan * mix(0.085, 0.04, sat(dens * 1.6)); }
+    if (dens > 0.02 && h >= cumTop) { dh *= mix(1.0, 0.5, sat(dens * 1.6)); }
     let dt = C_SIG * dens * dh / sd.y;
     tau += dt;
     hs += dt * h;
@@ -458,7 +500,15 @@ fn shadeDir() -> vec3<f32> {
   let w = wxAt(g + sd.xz * (base + 0.5) / sd.y);
   let mean = 1.0 - 0.88 * sat(w.r * 1.2 + w.a + w.g * 2.0);
   let far = smoothstep(0.22, 0.82, foot);
-  return vec4<f32>(mix(exp(-tau), mean, far), select(top, hs / max(tau, 1e-5), tau > 1e-4), 0.0, 1.0);
+  // Sunlight a cloud does not absorb leaks out underneath it. A two-stream slab passes about
+  // 1 / (1 + 0.11 tau), and a heap loses half of that through its sides, so ground in shadow
+  // is dim and soft but never cut off from the sun.
+  let direct = exp(-tau);
+  // Under a closed or raining deck that light is the sky's own, which skyIrr already holds.
+  // Added to the sun as well, it lit the rain and the sea as on a fair day.
+  let leak = 0.5 * (1.0 - smoothstep(0.35, 0.8, max(sat(F.mood.y), sat(F.wx.x))));
+  let through = direct + (1.0 - direct) * leak / (1.0 + 0.11 * tau);
+  return vec4<f32>(mix(through, mean, far), select(top, hs / max(tau, 1e-5), tau > 1e-4), 0.0, 1.0);
 }
 // Sunlight left at a place g and height alt. Above whatever casts the shadow there is none.
 fn cloudLight(t: texture_2d<f32>, s: sampler, g: vec2<f32>, alt: f32) -> f32 {
@@ -476,27 +526,78 @@ fn cloudShade(xz: vec2<f32>, y: f32) -> f32 {
   let rest = mix(0.42, 0.05, dayK);
   return mix(1.0, rest + (1.0 - rest) * lit, k);
 }
-// How a sample throws the sun. Dual HG for a soft fluffy body, generous powder /
-// multi-scatter so fair weather stays bright and light, and a mild silver lining.
+// How a sample throws the sun, as a share of what a matt white wall facing it would send.
+// tau is the optical depth of cloud between the sample and the sun. The first term is light
+// scattered once: a tight forward lobe, which is the silver lining, over a weak back lobe.
+// The rest stands for light scattered many times. Each further order forgets more of its
+// direction and gets deeper into the cloud, so a thick cloud is white on the sunlit side,
+// grey underneath, and never black (Wrenninge's octaves; a thick bank returns about 0.75).
 fn cloudEnergy(mu: f32, tau: f32, d: f32, stormK: f32) -> f32 {
-  let fwd = hg(mu, 0.72);
-  let back = hg(mu, -0.18);
-  let mid = hg(mu, 0.32);
-  let p0 = mix(back, fwd, 0.58);
-  let p1 = mix(hg(mu, -0.06), mid, 0.55);
-  let beer = exp(-tau * mix(0.72, 1.0, stormK));
-  // Powder / multi-scatter: keeps light fluffy cores from going chalky or black.
-  let powder = 1.0 - exp(-tau * 1.55 * d);
-  let multi = exp(-tau * mix(0.12, 0.32, stormK)) * (0.62 + 0.38 * powder);
-  let body = p0 * beer * (0.72 + 0.28 * powder) + 0.62 * p1 * multi;
-  let glow = mix(0.28, 0.08, stormK) / (1.0 + mix(0.16, 0.55, stormK) * tau);
-  let skin = sat(d * 2.2) * exp(-d * 0.55);
-  // A low sun opens the silver edge so the same cloud reads gold without a tint.
-  let rim = pow(sat(mu), mix(4.5, 3.1, sat(F.day.w))) * exp(-tau * 0.35) * skin * mix(0.95, 0.2, stormK) * (0.5 + 0.5 * fwd) * mix(1.0, 1.4, sat(F.day.w));
-  return body + glow + rim;
+  let once = mix(hg(mu, -0.25), hg(mu, 0.82), 0.62) * exp(-tau);
+  let few = mix(hg(mu, -0.30), hg(mu, 0.48), 0.5) * exp(-tau * 0.36);
+  let many = mix(1.0, hg(mu, 0.18), 0.5) * exp(-tau * 0.12);
+  let deep = exp(-tau * mix(0.024, 0.036, stormK));
+  // Light needs cloud round it to be scattered back. A thin skin and a crease between two
+  // heads have less of it, and read a little darker than the full face beside them.
+  let round = 1.0 - 0.60 * exp(-(d * 3.2 + tau * 0.5));
+  return once * 0.20 + (few * 0.50 + many * 0.40 + deep * 0.21) * round;
+}
+// Light a sample of cloud sends to the eye, before the air in front of it. sunC is the
+// sunlight (or moonlight) that reaches this height. The sky lights a cloud from above and
+// the sea lights it from below; both lose their way inside, most in the middle of the base.
+fn cloudGlow(p: vec3<f32>, w: vec4<f32>, ld: vec3<f32>, mu: f32, tau: f32, d: f32, stormK: f32, sunC: vec3<f32>) -> vec3<f32> {
+  let hRel = sat((p.y - F.cldA.z) / max(cloudCrest(w, p.y) - F.cldA.z, 0.05));
+  let open = mix(0.20, 0.66, hRel * hRel) * mix(1.0, 0.70, sat(d));
+  // Light off the sea is dim and has lost its red. It only reaches the underside.
+  let sea = (sunC * max(ld.y, 0.0) * vec3<f32>(0.045, 0.062, 0.070) + F.amb.rgb * 0.16) * (1.0 - hRel);
+  let skyC = mix(F.amb.rgb, vec3<f32>(dot(F.amb.rgb, vec3<f32>(0.3, 0.5, 0.2))), 0.35)
+    + vec3<f32>(0.0040, 0.0058, 0.0100) * F.sunTrue.w;
+  return sunC * cloudEnergy(mu, tau, d, stormK) + skyC * open + sea;
+}
+// Where a view ray is while the low cloud is marched: distances in km over a round earth.
+struct CloudRay { org: vec2<f32>, h0: f32, Rc: f32, b: f32, tA: f32, tB: f32 }
+fn cloudRay(rd: vec3<f32>, farKm: f32) -> CloudRay {
+  var r: CloudRay;
+  r.org = F.camPos.xz * 0.001;
+  r.h0 = clamp(F.camPos.y, 2.0, 16500.0) * 0.001;
+  r.Rc = RE + r.h0;
+  r.b = r.Rc * rd.y;
+  let base = F.cldA.z;
+  let top = max(F.cldA.w, base + 0.05);
+  r.tA = 0.0;
+  r.tB = 0.0;
+  if (r.h0 < base) {
+    if (rd.y > -0.02) {
+      r.tA = shellAhead(r.b, r.Rc, base - r.h0);
+      r.tB = shellAhead(r.b, r.Rc, top - r.h0);
+    }
+  } else if (r.h0 <= top) {
+    let dn = shellAhead(r.b, r.Rc, base - r.h0);
+    let up = shellAhead(r.b, r.Rc, top - r.h0);
+    r.tB = select(up, dn, rd.y < 0.0 && dn >= 0.0);
+  } else if (rd.y < 0.0) {
+    // The near crossing of each shell, from above.
+    let ct = (top - r.h0) * (2.0 * r.Rc + top - r.h0);
+    let cb = (base - r.h0) * (2.0 * r.Rc + base - r.h0);
+    let dt = r.b * r.b + ct;
+    let db = r.b * r.b + cb;
+    if (dt > 0.0) {
+      r.tA = -r.b - sqrt(dt);
+      r.tB = select(-r.b + sqrt(dt), -r.b - sqrt(max(db, 0.0)), db > 0.0);
+    }
+  }
+  r.tB = min(r.tB, min(farKm, C_FAR));
+  return r;
+}
+fn cloudAt(r: CloudRay, rd: vec3<f32>, t: f32) -> vec3<f32> {
+  return vec3<f32>(r.org.x + rd.x * t, r.h0 + riseAt(r.b, r.Rc, t), r.org.y + rd.z * t);
 }
 
-struct SkyBake { @location(0) c: vec4<f32> }
+// c is the air, the high cloud and the light of both. k is the low cloud on its own, its light
+// already multiplied by its cover, with what still shows through it in a. They are kept apart
+// because the eye's own low cloud is marched every frame, and only mirrors and the light of
+// the whole sky read this copy.
+struct SkyBake { @location(0) c: vec4<f32>, @location(1) k: vec4<f32> }
 @fragment fn fsSkyBake(in: SkyV) -> SkyBake {
   let uv = vec2<f32>(in.ndc.x * 0.5 + 0.5, 0.5 - in.ndc.y * 0.5);
   let az = (uv.x - 0.5) * 6.2831853;
@@ -514,6 +615,7 @@ struct SkyBake { @location(0) c: vec4<f32> }
     + vec3<f32>(0.0035, 0.0055, 0.011) * F.sunTrue.w * (0.35 + 0.65 * sat(F.astroB.w * 18.0)) * (1.0 + 0.8 * pow(1.0 - sat(rd.y), 4.0));
   var o: SkyBake;
   o.c = vec4<f32>(air, 1.0);
+  o.k = vec4<f32>(0.0, 0.0, 0.0, 1.0);
   // The rows under the horizon hold the air alone: they are the colour of the haze.
   if (rd.y <= 0.0) { return o; }
   let sy = F.sunTrue.y;
@@ -529,108 +631,40 @@ struct SkyBake { @location(0) c: vec4<f32> }
   let Rc = RE + h0;
   let b = Rc * rd.y;
   let base = F.cldA.z;
-  let top = max(F.cldA.w, base + 0.05);
   let org = F.camPos.xz * 0.001;
   let cq = clamp(F.cloudOct, 1.0, 3.0);
-  // Under the deck the march still starts just under the base, so the first step is
-  // the same kind for every ray. Once the eye is near the base, pad0 hands low cloud
-  // to the per-frame volume pass: a strip bake would lag inside the deck and draw it twice.
-  // F.cloudOwn is that handoff. F.pad0 is the sea disk's ring exponent.
   // tShaft is how far the upward air is still in cloud shadow, for the shafts below.
-  var t0 = 0.0;
-  var t1 = 0.0;
   var tShaft = 0.0;
-  if (F.cloudOwn > 0.5 || h0 > top + 0.02) {
-    t0 = 1.0;
-    t1 = 0.0;
-    if (h0 < base - 0.01) { tShaft = shellT(b, Rc, base - h0); }
-  } else if (h0 < base - 0.02) {
-    t0 = shellT(b, Rc, base - 0.01 - h0);
-    t1 = min(shellT(b, Rc, top - h0), 320.0);
-    tShaft = t0;
-  } else {
-    t0 = 0.0;
-    t1 = min(max(shellAhead(b, Rc, top - h0), 0.0), 80.0);
-    tShaft = t0;
-  }
+  if (h0 < base - 0.01) { tShaft = shellT(b, Rc, base - h0); }
   let span = 1.0 / (1.0 - A.t + 1e-4);
-  var C = vec3<f32>(0.0);
-  var T = 1.0;
-  // Adaptive 3D density march for the panorama: empty-space skip, smaller steps in dense
-  // cloud, early out on opacity. Cap is fixed so a full-dome bake still finishes on soft GPU.
-  // Self-shadow: a short Beer march toward the sun so tops stay bright and bases go dark.
-  let nBake = i32(10.0 + 4.0 * cq);
-  var t = t0;
-  for (var i = 0; i < 24; i++) {
-    if (i >= nBake || t > t1 || T < 0.02) { break; }
-    let p = vec3<f32>(org.x + rd.x * t, h0 + riseAt(b, Rc, t), org.y + rd.z * t);
+  // The low cloud, coarsely: no carving, and long steps. Strides are longer in clear air.
+  let ray = cloudRay(rd, C_FAR);
+  let nBake = i32(18.0 + 6.0 * cq);
+  let least = (ray.tB - ray.tA) / (f32(nBake) * 0.62);
+  // Mirrors read this bake texel by texel, so the start of the march wanders slowly across
+  // the panorama. A per-texel start showed up on the sea as grain.
+  let grain = 0.5 + 0.35 * sin(uv.x * 6.2831853 * 23.0 + uv.y * 41.0) * sin(uv.y * 29.0 - uv.x * 6.2831853 * 17.0);
+  var kC = vec3<f32>(0.0);
+  var kT = 1.0;
+  var t = ray.tA + grain * max((0.09 + 0.022 * ray.tA) * 1.3, least);
+  for (var i = 0; i < 36; i++) {
+    if (i >= nBake || t >= ray.tB || kT < 0.02) { break; }
+    let p = cloudAt(ray, rd, t);
     let w = wxAt(p.xz);
-    var d = 0.0;
-    var ds = 0.55;
-    if (cloudMay(w, p.y)) {
-      d = cloudDenW(p, w, 0.28);
-      ds = mix(0.4, 0.18, sat(d * 2.0));
-    } else {
-      ds = 0.72;
-    }
-    if (d > 0.012) {
-      // Optical depth toward the light. The cheap grade covers thin cloud.
-      // Dense cloud uses the same slant column as the volume pass.
-      var tau = d * mix(2.6, 5.4, stormK);
-      if (d > 0.16) {
-        let marched = lightColumn(p, ld, i32(2.0 + cq));
-        tau = mix(tau, marched * C_SIG * 0.07, smoothstep(0.16, 0.5, d));
-      }
-      let E = cloudEnergy(mu, tau, d, stormK);
-      let hr = sat((p.y - base) / 2.5);
-      let hRel = sat((p.y - base) / max(F.cldA.w - base, 0.05));
-      // Soft sunlit tops, gently shaded bases — fluffy fair weather.
-      let topLit = mix(0.88, 1.1, smoothstep(0.06, 0.68, hRel));
-      let belly = mix(1.0, mix(0.94, 0.76, stormK), smoothstep(0.4, 0.05, hRel) * (1.0 - sat(mu) * 0.25));
-      let anvilK = smoothstep(0.55, 0.92, hRel);
-      let bellyK = smoothstep(0.4, 0.02, hRel);
-      let grade = topLit * belly * mix(1.0, mix(0.86, 1.18, anvilK) * mix(1.0, 0.8, bellyK), stormK);
-      let fluff = mix(vec3<f32>(1.02, 1.0, 0.97), vec3<f32>(0.86, 0.90, 0.96), stormK);
-      let direct = lightC * select(sunTLut(p.y, sy), vec3<f32>(1.0), byMoon) * E * 0.78 * fluff;
-      let ambFair = F.amb.rgb * (0.14 + 0.48 * hr);
-      let ambStorm = vec3<f32>(0.18, 0.21, 0.28) * (0.28 + 0.5 * hr);
-      let L = (direct + mix(ambFair, ambStorm, stormK)) * grade;
-      let al = 1.0 - exp(-d * mix(3.4, 6.4, stormK));
-      let keep = pathKeep(t, h0, p.y);
-      C += T * al * (L * keep + air * sat3((1.0 - keep) * span));
-      T *= 1.0 - al;
-    }
+    let ds = 0.09 + 0.022 * t;
+    if (!cloudMay(w, p.y)) { t += max(ds * 1.8, least); continue; }
+    let d = cloudDenW(p, w, 0.0);
+    if (d <= 0.01) { t += max(ds * 1.3, least); continue; }
+    let tau = lightColumn(p, ld, i32(2.0 + cq)) * C_SIG * mix(1.0, 1.55, stormK);
+    let sunC = lightC * select(sunTLut(p.y, sy), vec3<f32>(1.0), byMoon);
+    let L = cloudGlow(p, w, ld, mu, tau, d, stormK, sunC);
+    let al = 1.0 - exp(-d * C_SIG * ds);
+    let keep = pathKeep(t, h0, p.y);
+    kC += kT * al * (L * keep + air * sat3((1.0 - keep) * span));
+    kT *= 1.0 - al;
     t += ds;
   }
-  // Mid band: three samples where the ray crosses it. The fine march stays with
-  // the cumulus, so a broken deck does not multiply the cost of every strip.
-  if (h0 < 4.15 && T > 0.04) {
-    var tAl = 0.0;
-    if (h0 < 2.7) { tAl = shellT(b, Rc, 2.7 - h0); }
-    if (tAl >= 0.0 && tAl < 90.0) {
-      for (var ia = 0; ia < 3; ia++) {
-        let tm = tAl + f32(ia) * 0.45;
-        let pm = vec3<f32>(org.x + rd.x * tm, h0 + riseAt(b, Rc, tm), org.y + rd.z * tm);
-        let yA = (pm.y - 2.7) / 1.45;
-        if (yA > 0.0 && yA < 1.0) {
-          let wm = wxAt(pm.xz);
-          if (wm.a > 0.12) {
-            let nA = nz(vec3<f32>((pm.x + F.cldC.x) / 22.0, pm.y / 2.2 + 0.2, (pm.z + F.cldC.y) / 22.0));
-            let covA = sat(wm.r * 0.5 + F.cldB.x * 0.4) * sat(6.0 * yA * (1.0 - yA));
-            let fA = sat((nA.r * 0.7 + nA.a * 0.3 - 0.9 + covA) * 3.0);
-            if (fA > 0.04) {
-              let dm = fA * 0.42;
-              let Em = cloudEnergy(mu, dm * 1.4, dm, stormK);
-              let Lm = lightC * select(sunTLut(pm.y, sy), vec3<f32>(1.0), byMoon) * Em * 0.4 + F.amb.rgb * 0.12;
-              let am = 1.0 - exp(-dm * 3.0);
-              C += T * am * Lm * pathKeep(tm, h0, pm.y);
-              T *= 1.0 - am;
-            }
-          }
-        }
-      }
-    }
-  }
+  o.k = vec4<f32>(kC, kT);
   // Cirrus: a sheet of ice far above, combed into streaks along the upper wind.
   var back = air;
   var open = 1.0;
@@ -655,7 +689,7 @@ struct SkyBake { @location(0) c: vec4<f32> }
     open = 1.0 - aC;
     }
   }
-  var col = C + T * back;
+  var col = back;
   // Shafts. Under the clouds the air is lit only where the sun finds a gap, so the light
   // the air sends to the eye is taken away along each stretch of the ray that lies in shadow.
   let shaftK = smoothstep(-0.02, 0.06, sy);
@@ -677,7 +711,7 @@ struct SkyBake { @location(0) c: vec4<f32> }
     }
     col -= A.c * sat3(dark * span) * 0.85 * shaftK;
   }
-  o.c = vec4<f32>(col, T * open);
+  o.c = vec4<f32>(col, open);
   return o;
 }
 // The sky's light gathered coarsely, for lighting things by it. Lives in a small mip of the panorama.
@@ -691,7 +725,10 @@ struct SkyBake { @location(0) c: vec4<f32> }
       let f = (vec2<f32>(f32(i), f32(j)) + 0.5) / 3.0 - 1.0;
       let w = (1.0 - abs(f.x)) * (1.0 - abs(f.y));
       let u = uv + f * 3.0 * px;
-      acc += skyBlend(skyBase, nSamp, vec2<f32>(u.x, clamp(u.y, 0.5 / F.skyD.y, 1.0 - 0.5 / F.skyD.y))) * w;
+      let at = vec2<f32>(u.x, clamp(u.y, 0.5 / F.skyD.y, 1.0 - 0.5 / F.skyD.y));
+      let c = skyBlend(skyBase, nSamp, at);
+      let k = skyBlendK(skyBase, nSamp, at);
+      acc += vec4<f32>(c.rgb * k.a + k.rgb, c.a * k.a) * w;
       ws += w;
     }
   }
@@ -718,7 +755,9 @@ struct SkyBake { @location(0) c: vec4<f32> }
       let a = (f32(i) + 0.5 * f32(j & 1)) / 24.0 * 6.2831853;
       let d = vec3<f32>(ch * cos(a), sy, ch * sin(a));
       let uv = skyUV(d);
-      let L = textureSampleLevel(skyBase, nSamp, vec2<f32>(uv.x, clamp(uv.y, e, 1.0 - e)), 0, 0.0).rgb;
+      let at = vec2<f32>(uv.x, clamp(uv.y, e, 1.0 - e));
+      // fsSkyDim has already folded the low cloud into this mip. Only layer 0 of it is drawn.
+      let L = textureSampleLevel(skyBase, nSamp, at, 0, 0.0).rgb;
       acc += L * max(dot(n, d), 0.0);
       up += L * sy;
     }
@@ -1066,7 +1105,9 @@ fn hazeColor(dir: vec3<f32>) -> vec3<f32> {
 // What a tilted piece of water or wet sand mirrors. A ray that dips under the
 // horizon is looking at more sea.
 fn skyReflect(rd: vec3<f32>) -> vec3<f32> {
-  var col = skyColor(normalize(vec3<f32>(rd.x, max(rd.y, 0.004), rd.z)));
+  let up = normalize(vec3<f32>(rd.x, max(rd.y, 0.004), rd.z));
+  let k = skyBlendK(skyMap, skySamp, skyUV(up));
+  var col = skyColor(up) * k.a + k.rgb * max(F.lit.y, 0.0);
   if (rd.y < 0.0) {
     // That water is itself a mirror at this angle, so half of what comes back is still sky.
     col = mix(mix(F.deepC.rgb, col, 0.5), col, exp(rd.y * 9.0));

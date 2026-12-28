@@ -650,8 +650,9 @@ async function main() {
     // The air pass reads the scene's depth and nothing else from the second group.
     // Binding 13 is the cloud buffer. The air pass folds it in so water stays under 16 sampled textures.
     const airLayout = layoutOf(device, FS, zLetter + '-----------f', 1);
-    // Volume clouds: scene depth, then the noise volume, its sampler, and the weather map.
-    const cloudLayout = layoutOf(device, FS, zLetter + '------vsf------f', 1);
+    // Volume clouds: scene depth, then the noise volume, its sampler, the weather map, the
+    // panorama for the air in front of a cloud, and last frame's clouds in the cloud slot.
+    const cloudLayout = layoutOf(device, FS, zLetter + '------vsf-at---f', 1);
     const geoPL = device.createPipelineLayout({ bindGroupLayouts: [geoLayout] });
     const geoPbrPL = device.createPipelineLayout({ bindGroupLayouts: [geoPbrLayout] });
     const skyPL = device.createPipelineLayout({ bindGroupLayouts: [ubLayout] });
@@ -781,7 +782,7 @@ async function main() {
     pipe('sky', geoPL, 'vsSky', 'fsSky', { depth: depthOn('depth32float', true, 'always') });
     pipe('weather', skyPLs[0], 'vsSky', 'fsWeather', {});
     pipe('cloudShadow', skyPLs[1], 'vsSky', 'fsCloudShadow', {});
-    pipe('skyBake', skyPLs[2], 'vsSky', 'fsSkyBake', {});
+    pipe('skyBake', skyPLs[2], 'vsSky', 'fsSkyBake', { targets: [{ format: sceneFmt }, { format: sceneFmt }] });
     pipe('skyDim', skyPLs[3], 'vsSky', 'fsSkyDim', { blend: { color: lerp, alpha: lerp } });
     pipe('skyIrr', skyPLs[3], 'vsSky', 'fsSkyIrr', {});
     pipe('cloud', cloudPL, 'vsSky', 'fsCloudVol', {});
@@ -2297,7 +2298,7 @@ async function main() {
     PERF.pipeBoot = PERF.pipeMs ? { ...PERF.pipeMs } : null;
     PERF.pipeBootMax = PERF.pipeMax || null;
     const shadowPass = passOf(undefined, null, shadowView);
-    let sceneTex = null, sceneDepth = null, swapDepth = null, reflTex = null, reflDepth = null, airTex = null, cloudTex = null, histTex = null, bgAir = null, bgBolt = null, bgCloud = null, bgBlit = null;
+    let sceneTex = null, sceneDepth = null, swapDepth = null, reflTex = null, reflDepth = null, airTex = null, cloudTex = null, cloudPast = null, cloudPastView = null, cloudFresh = true, histTex = null, bgAir = null, bgBolt = null, bgCloud = null, bgBlit = null;
     let postTex = null, postDepth = null, postView = null, postDepthView = null, bgPresent = null;
     let sceneMS = null, reflMS = null, gAlbedo = null, gNrm = null, gAlbedoMS = null, gNrmMS = null, fsrTex = null, fsrDepth = null, bgDefLit = null;
     let gVel = null, gVelMS = null;
@@ -2355,6 +2356,7 @@ async function main() {
     const airPass = passOf(null, [0, 0, 0, 1]);
     const boltPass = passOf(null);
     const cloudPass = passOf(null, [0, 0, 0, 1]);
+    const cloudClear = passOf(null, [0, 0, 0, 2]);
     function destroyTex(t) { if (t) t.destroy(); }
     // The share of the preset's resolution being drawn. It follows the frame rate (frameBody).
     // wwScaleStep sheds a pass before pixels; never both in one window. Captures / ?dyn=0 off.
@@ -2448,7 +2450,7 @@ async function main() {
         colorSpace: 'srgb',
         usage: GPUTextureUsage.RENDER_ATTACHMENT
       });
-      destroyTex(sceneTex); destroyTex(sceneDepth); destroyTex(swapDepth); destroyTex(reflTex); destroyTex(reflDepth); destroyTex(airTex); destroyTex(cloudTex); destroyTex(histTex);
+      destroyTex(sceneTex); destroyTex(sceneDepth); destroyTex(swapDepth); destroyTex(reflTex); destroyTex(reflDepth); destroyTex(airTex); destroyTex(cloudTex); destroyTex(cloudPast); destroyTex(histTex);
       destroyTex(postTex); destroyTex(postDepth);
       destroyTex(sceneMS); destroyTex(reflMS); destroyTex(gAlbedo); destroyTex(gNrm); destroyTex(gAlbedoMS); destroyTex(gNrmMS); destroyTex(fsrTex); destroyTex(fsrDepth); destroyTex(hizTex);
       destroyTex(gVel); destroyTex(gVelMS);
@@ -2524,7 +2526,10 @@ async function main() {
       sceneMS = MS > 1 ? targetOf(device, w, h, sceneFmt, 0, MS) : null;
       reflMS = MS > 1 ? targetOf(device, rw, rh, sceneFmt, 0, MS) : null;
       airTex = targetOf(device, rw, rh, sceneFmt);
-      cloudTex = targetOf(device, rw, rh, sceneFmt);
+      cloudTex = targetOf(device, rw, rh, sceneFmt, GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC);
+      cloudPast = targetOf(device, rw, rh, sceneFmt, GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT);
+      cloudPastView = cloudPast.createView();
+      cloudFresh = true;
       hizMips = HIZ_ON ? (1 + Math.floor(Math.log2(Math.max(w, h)))) : 1;
       hizTex = device.createTexture({
         size: HIZ_ON ? [w, h] : [1, 1],
@@ -2561,7 +2566,7 @@ async function main() {
       boltPass.colorAttachments[0].view = sv;
       bgBolt = groupOf(device, boltLayout, [null, sd, null, null, null, null, null, null, sky.noise.createView(), sky.samp, sky.wx]);
       cloudPass.colorAttachments[0].view = cv;
-      bgCloud = groupOf(device, cloudLayout, [sd, null, null, null, null, null, null, noiseView, sky.nSamp, sky.wx, null, null, null, null, null, null, sky.trans], 1);
+      bgCloud = groupOf(device, cloudLayout, [sd, null, null, null, null, null, null, noiseView, sky.nSamp, sky.wx, null, sky.base, cloudPastView, null, null, null, sky.trans], 1);
       for (const [pass, view, ms] of [[scenePass, sv, sceneMS], [reflPass, reflView0, reflMS]]) {
         const c = pass.colorAttachments[0];
         c.view = ms ? ms.createView() : view;
@@ -3577,7 +3582,7 @@ async function main() {
         cloudOwn = true;
         cloudOwnBake = true;
         // Hour / weather snaps mark the sky dirty so weather map + volume match at once.
-        if (env.skyDirty) { env.skyDirty = false; sky.reset(); skyPace = Math.max(skyPace, costPace >= 2 ? 4 : 8); }
+        if (env.skyDirty) { env.skyDirty = false; cloudFresh = true; sky.reset(); skyPace = Math.max(skyPace, costPace >= 2 ? 4 : 8); }
         // Float 265 is the tail after grassFade. Float 87 stays the sea-disk exponent.
         uf[265] = 1;
         uf[266] = uwDebugMode;
@@ -4062,12 +4067,19 @@ async function main() {
       }
       if (passLive('cloud')) {
         armPass(cloudPass, 'cloud');
+        // New or stale history is marked empty (alpha 2), or the first frames fade in from black.
+        if (cloudFresh) {
+          cloudFresh = false;
+          cloudClear.colorAttachments[0].view = cloudPastView;
+          enc.beginRenderPass(cloudClear).end();
+        }
         const cp = enc.beginRenderPass(cloudPass);
         if (pipes.cloud && !NO.cloud && uf[265] > 0.5) {
           cp.setPipeline(pipes.cloud); cp.setBindGroup(0, bgUB); cp.setBindGroup(1, bgCloud);
           cp.draw(3);
         }
         cp.end();
+        enc.copyTextureToTexture({ texture: cloudTex }, { texture: cloudPast }, [cloudTex.width, cloudTex.height]);
       }
       if (passLive('air')) {
         armPass(airPass, 'air');

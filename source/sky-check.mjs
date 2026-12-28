@@ -5,9 +5,10 @@
  * Two measurements, both against a fine integral:
  *   Rayleigh column — chapScale vs an 8000-step integral of exp(-h/8 km),
  *     and the sea-level sun colour in env.js must match that shader sum.
- *   Cloud light column — equal steps to the layer top vs a 200-step integral
+ *   Cloud light column — stretches that widen to the cloud's crest vs a 200-step integral
  *     of a smooth slab. The old fixed-length march is the baseline it replaces.
- *     Tap count is unchanged. The framed mid-cloud column stays within 3%.
+ *     Tap count is unchanged. The framed mid-cloud column stays within 3%, at the panorama's
+ *     fixed tap and on average over the volume pass's per-pixel taps.
  *
  * SwiftShader is not involved. This does not sign off a look.
  *
@@ -177,6 +178,9 @@ assert(skySrc.slice(skySrc.indexOf('function skyWGSL')).includes('fn transUV(h: 
 assert(skySrc.includes('sunTLut(p.y, sy)'), 'panorama clouds use the transmittance LUT');
 assert(shaderSrc.includes('sunTLut(pm.y, F.sunTrue.y)'), 'volume clouds use the transmittance LUT');
 assert(skySrc.includes('0.08, 3.2'), 'light march length is clamped');
+assert(skySrc.includes('let s1 = room * f * f;') && skySrc.includes('ld * mix(s0, s1, lightJit)'), 'column() below mirrors the shader spacing');
+const TAP = Number(/var<private> lightJit: f32 = ([\d.]+);/.exec(skySrc)?.[1]);
+assert(TAP > 0 && TAP < 1, 'fixed light tap read from the shader');
 assert(appSrc.includes('sky.encode(enc, pipes, bgUB, uf[192], uf[193], uf[194], camY)'), 'sky LUTs bake from the true sun');
 assert(!appSrc.includes('sky.encode(enc, pipes, bgUB, uf[52], uf[53], uf[54], camY)'), 'sky LUTs do not bake from the lifted shadow key');
 
@@ -190,13 +194,21 @@ function roomOf(y, sunY, top) {
   const span = Math.max(top, y + 0.05) - y;
   return Math.min(3.2, Math.max(0.08, span / rise));
 }
-function column(y, sunY, top, taps) {
+function column(y, sunY, top, taps, jit = TAP) {
   const room = roomOf(y, sunY, top);
   const n = Math.max(2, Math.min(6, taps));
-  const sl = room / n;
+  let sum = 0, s0 = 0;
+  for (let k = 1; k <= n; k++) {
+    const s1 = room * (k / n) ** 2;
+    sum += slab(y + sunY * (s0 + (s1 - s0) * jit), 1, top) * (s1 - s0);
+    s0 = s1;
+  }
+  return sum;
+}
+function columnJittered(y, sunY, top, taps) {
   let sum = 0;
-  for (let k = 0; k < n; k++) sum += slab(y + sunY * (k + 0.5) * sl, 1, top);
-  return sum * sl;
+  for (let i = 0; i < 64; i++) sum += column(y, sunY, top, taps, (i + 0.5) / 64);
+  return sum / 64;
 }
 function fine(y, sunY, top) {
   const room = roomOf(y, sunY, top);
@@ -217,16 +229,18 @@ function oldMarch(y, sunY, top) {
 }
 
 const TOP = 1.8;
-let worst = 0;
+let worst = 0, worstJit = 0;
 for (const sunY of [0.85, 0.507, 0.22]) {
   for (const y of [1.15, 1.4, 1.65]) {
     const a = column(y, sunY, TOP, 4);
     const b = fine(y, sunY, TOP);
     const e = Math.abs(a - b) / Math.max(b, 1e-4);
     worst = Math.max(worst, e);
+    worstJit = Math.max(worstJit, Math.abs(columnJittered(y, sunY, TOP, 4) - b) / Math.max(b, 1e-4));
   }
 }
 assert(worst < 0.03, `4-tap slant column within 3% of 200-step (worst ${(100 * worst).toFixed(2)}%)`);
+assert(worstJit < 0.03, `jittered 4-tap column averages within 3% (worst ${(100 * worstJit).toFixed(2)}%)`);
 
 {
   const y = 1.15, sunY = 0.22;

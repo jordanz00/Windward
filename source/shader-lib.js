@@ -449,6 +449,11 @@ fn agxTonemap(color: vec3<f32>) -> vec3<f32> {
   mapped = clamp(log2(max(mapped, vec3<f32>(1e-10))), vec3<f32>(-12.47393), vec3<f32>(4.026069));
   mapped = (mapped + 12.47393) / 16.5;
   mapped = agxCurve(mapped);
+  // The curve alone is AgX's flat log base, which prints as haze. This is its look step
+  // (slope, power, saturation), set between the published base and "punchy" looks.
+  mapped = pow(max(mapped * 1.11, vec3<f32>(0.0)), vec3<f32>(1.17));
+  let grey = dot(mapped, vec3<f32>(0.2126, 0.7152, 0.0722));
+  mapped = vec3<f32>(grey) + (mapped - vec3<f32>(grey)) * 1.16;
   mapped = rec709 * pow(max(outset * mapped, vec3<f32>(0.0)), vec3<f32>(2.2));
   return clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0));
 }
@@ -484,7 +489,8 @@ fn tonemap(c: vec3<f32>) -> vec3<f32> {
   }
   let luma = dot(soft, vec3<f32>(0.2126, 0.7152, 0.0722));
   // Split toning: warm crushed shadows / cooler highlights (cinematographer print).
-  let shadow = soft + vec3<f32>(0.010, 0.005, -0.012) * (1.0 - smoothstep(0.0, 0.20, luma));
+  // It leaves black alone. Added to black, the warm shadow is an olive cast over the night.
+  let shadow = soft + vec3<f32>(0.010, 0.005, -0.012) * (1.0 - smoothstep(0.0, 0.20, luma)) * smoothstep(0.0, 0.05, luma);
   let hi = shadow - vec3<f32>(0.012, 0.006, -0.016) * smoothstep(0.52, 0.92, luma);
   let lift = hi + (hi - vec3<f32>(luma)) * 0.04;
   let contrast = mix(lift, lift * lift * (3.0 - 2.0 * lift), 0.18);

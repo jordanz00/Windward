@@ -14,8 +14,9 @@ function createSky(device, o) {
   }
   // Two panoramas, as two layers of one texture. Each strip of sky is baked into one and then
   // the other, and what is shown leans on whichever is further from being replaced. A small
-  // mip of the first layer holds the sky gathered coarsely, for lighting things by it.
-  const pano = device.createTexture({ size: [W, H, 2], mipLevelCount: 5, format: o.format, usage: T.RENDER_ATTACHMENT | T.TEXTURE_BINDING | T.COPY_SRC | T.COPY_DST });
+  // mip of the first layer holds the sky gathered coarsely, for lighting things by it. Layers
+  // 2 and 3 are the low cloud of those same two bakes, which only mirrors and that gathering read.
+  const pano = device.createTexture({ size: [W, H, 4], mipLevelCount: 5, format: o.format, usage: T.RENDER_ATTACHMENT | T.TEXTURE_BINDING | T.COPY_SRC | T.COPY_DST });
   const layer = (i, mip) => pano.createView({ dimension: '2d', baseArrayLayer: i, arrayLayerCount: 1, baseMipLevel: mip, mipLevelCount: 1 });
   const wx = targetOf(device, WXN, WXN, o.format).createView(), shade = targetOf(device, CSN, CSN, o.format).createView();
   const samp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
@@ -70,7 +71,7 @@ function createSky(device, o) {
     groupOf(device, L[3], [null, samp, null, null, pano.createView({ dimension: '2d-array', mipLevelCount: 1 })], 8)];
   // The gathered sky again, as a source: only the small mip, so the mip beside it can be drawn into.
   const irrGroup = groupOf(device, L[3], [null, samp, null, null, pano.createView({ dimension: '2d-array', baseMipLevel: 4, mipLevelCount: 1 })], 8);
-  const wxPass = passOf(wx), shadePass = passOf(shade), panoPass = [passOf(layer(0, 0)), passOf(layer(1, 0))], dimPass = passOf(layer(0, 4)), irrPass = passOf(layer(0, 3));
+  const wxPass = passOf(wx), shadePass = passOf(shade), panoPass = [0, 1].map((i) => ({ colorAttachments: [i, i + 2].map((l) => ({ view: layer(l, 0), loadOp: 'load', storeOp: 'store' })) })), dimPass = passOf(layer(0, 4)), irrPass = passOf(layer(0, 3));
   let count = -1, todo = 0, tick = 0;
   const skyStrip = (enc, pass, pipe, ub, group, k) => {
     const p = enc.beginRenderPass(pass);
@@ -79,7 +80,7 @@ function createSky(device, o) {
     p.draw(3); p.end();
   };
   return {
-    view: pano.createView({ dimension: '2d-array' }), shade: shade, wx: wx, noise: noise, samp: samp, nSamp: samp, pano: pano, trans: transView,
+    view: pano.createView({ dimension: '2d-array' }), base: pano.createView({ dimension: '2d-array', mipLevelCount: 1 }), shade: shade, wx: wx, noise: noise, samp: samp, nSamp: samp, pano: pano, trans: transView,
     bindAerial(tex) {
       aerialTex = tex;
       aerialBG = device.createBindGroup({ layout: aerialPipe.getBindGroupLayout(0), entries: [
@@ -122,7 +123,7 @@ function createSky(device, o) {
         p.draw(3); p.end();
         count = (count + run) % (NS * 2); todo -= run;
       }
-      if (first) enc.copyTextureToTexture({ texture: pano }, { texture: pano, origin: [0, 0, 1] }, [W, H, 1]);
+      if (first) for (const l of [0, 2]) enc.copyTextureToTexture({ texture: pano, origin: [0, 0, l] }, { texture: pano, origin: [0, 0, l + 1] }, [W, H, 1]);
       skyStrip(enc, dimPass, pipes.skyDim, ub, groups[3], first ? 1 : 0.15);
       // What the whole sky sheds on a surface facing each way: a corner of the next mip.
       if (pipes.skyIrr) {

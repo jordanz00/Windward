@@ -155,6 +155,24 @@ struct GeoV {
     alb = mix(alb, vec3<f32>(0.155, 0.12, 0.07) * lit, turfK * (1.0 - fine) * mix(0.07, 0.27, woodK));
     alb = mix(alb, dead, fallen * turfK * fine * 0.9);
   }
+  // Past the reach of the grass and leaf litter the open ground is low scrub: rounded clumps
+  // with shaded gaps. Without it the interior is one flat olive wash from the air.
+  let scrubK = (1.0 - sandy) * smoothstep(1.5, 3.2, in.world.y) * (1.0 - smoothstep(0.18, 0.34, slope)) * smoothstep(0.04, 0.24, foot);
+  if (scrubK > 0.01) {
+    let q = in.world.xz;
+    let e = max(0.22, foot * 0.8);
+    let k1 = sat(1.5 - foot * 1.1);
+    let k2 = sat(1.5 - foot * 2.6);
+    let s0 = n2(q * 0.62) * 0.62 + mix(0.19, n2(q * 1.9 + vec2<f32>(4.0, 9.0)) * 0.38, k2);
+    let sx = n2((q + vec2<f32>(e, 0.0)) * 0.62) * 0.62 + mix(0.19, n2((q + vec2<f32>(e, 0.0)) * 1.9 + vec2<f32>(4.0, 9.0)) * 0.38, k2);
+    let sz = n2((q + vec2<f32>(0.0, e)) * 0.62) * 0.62 + mix(0.19, n2((q + vec2<f32>(0.0, e)) * 1.9 + vec2<f32>(4.0, 9.0)) * 0.38, k2);
+    n = normalize(n + vec3<f32>(s0 - sx, 0.0, s0 - sz) / e * 1.5 * scrubK * k1);
+    let kind = n2(q * 0.052 + vec2<f32>(2.0, 6.0));
+    var scrub = mix(vec3<f32>(0.040, 0.078, 0.022), vec3<f32>(0.105, 0.135, 0.036), smoothstep(0.35, 0.75, kind));
+    scrub = mix(scrub, vec3<f32>(0.150, 0.118, 0.052), smoothstep(0.70, 0.90, n2(q * 0.21 + vec2<f32>(8.0, 3.0))) * 0.55);
+    scrub *= mix(0.85, 0.42 + 1.15 * smoothstep(0.22, 0.78, s0), k1);
+    alb = mix(alb, scrub, scrubK * 0.78);
+  }
   if (bedK > 0.01) {
     // grains, with bits of shell and broken coral among them.
     let q = in.world.xz;
@@ -203,7 +221,8 @@ struct GeoV {
   let rockNm = pbrTri(rockNrm, n, in.world, 0.62).xyz * 2.0 - vec3<f32>(1.0);
   alb = mix(alb, alb * (0.58 + 0.62 * sandTap.rgb), sandy * 0.88);
   n = normalize(n + vec3<f32>(sandNm.x, 0.0, sandNm.y) * 0.72 * sandy);
-  let rockK = (1.0 - sandy) * smoothstep(0.08, 0.42, slope + (1.0 - sandy) * 0.25);
+  // Scrub covers the ground it grows on, so the rock map shows through it only in part.
+  let rockK = (1.0 - sandy) * smoothstep(0.08, 0.42, slope + (1.0 - sandy) * 0.25) * (1.0 - 0.7 * scrubK);
   alb = mix(alb, alb * (0.55 + 0.7 * rockTap.rgb), rockK * 0.9);
   n = normalize(n + vec3<f32>(rockNm.x, rockNm.z * 0.35, rockNm.y) * 0.55 * rockK);
   // Photorealism P0-B: shoreline silhouette / wet-sand meso on the baked sand.
@@ -891,7 +910,8 @@ struct MeshOut {
     // Photographic canopy: deep olive in shade, yellow-green only on the sun face.
     // A uniform green boost read as a game tree from the first glance.
     let canopy = n2(in.rest.xz * 0.07);
-    let sunFace = sat(dot(n, F.sunDir));
+    // Only sunlight that reaches the crown warms it. Under cloud and after dusk it stays olive.
+    let sunFace = sat(dot(n, F.sunDir)) * smoothstep(0.0, 0.12, F.sunTrue.y) * sat(cloudShade(in.world.xz, in.world.y) * 1.25 - 0.1);
     alb *= 0.78 + 0.14 * canopy;
     alb = mix(alb, alb * vec3<f32>(0.52, 0.68, 0.46), (1.0 - sunFace) * 0.5);
     alb = mix(alb, alb * vec3<f32>(1.02, 1.16, 0.58), sunFace * sunFace * 0.38);
@@ -1594,12 +1614,18 @@ fn waterColumn(sceneCol: vec3<f32>, metres: f32, sunLit: f32, bedK: f32, lit: Wa
   return sceneCol * trans + scatter * (1.0 - trans);
 }
 // Bubbles take the sun on the lit side and the sky in shadow. Thin cover stays in the sky.
+fn foamGrey() -> f32 { return smoothstep(0.45, 0.85, max(sat(F.mood.y), sat(F.wx.x))); }
 fn foamShade(N: vec3<f32>, cover: f32, sunLit: f32, hemi: vec3<f32>) -> vec3<f32> {
   let ndl = sat(dot(N, F.sunDir) * 0.62 + 0.38);
   // Warm grey bubble scatter — chalk 0.94 reads as soap foam under MagIC eyes.
   let alb = vec3<f32>(0.78, 0.82, 0.80);
-  let sky = hemi * 0.22;
-  let sun = F.sunCol * ndl * mix(0.55, 1.08, sunLit);
+  // Foam is a white diffuser, so shade is lit by the whole sky. hemi carries a gain of about
+  // 1.7 for the water body; this takes it back out.
+  // Under a closed or raining deck the sky that lights foam is the grey one, and little of
+  // the sun is left to scatter through it.
+  let grey = foamGrey();
+  let sky = hemi * mix(0.56, 0.22, grey);
+  let sun = F.sunCol * ndl * mix(mix(0.55, 0.25, grey), 1.08, sunLit);
   // Dupuy–Bruneton: bubble multiple-scatter wrap so foam is not a Lambert slab.
   let wrap = sat((-dot(N, F.sunDir)) * 0.35 + 0.12) * sat(cover);
   return alb * (sky + sun * mix(0.45, 1.0, sat(cover)) + F.sunCol * wrap * 0.28 * sunLit);
@@ -1615,7 +1641,7 @@ fn foamOptical(base: vec3<f32>, foamCol: vec3<f32>, cover: f32, optPath: f32, su
   // Bubble extinction: red dies first; green-blue survives under thin lace.
   let sigma = vec3<f32>(2.2, 1.28, 1.08);
   let T = exp(-tau * sigma);
-  let ms = foamCol * (0.42 + 0.38 * sunLit) * vec3<f32>(0.82, 0.98, 0.94);
+  let ms = foamCol * mix(0.74 + 0.10 * sunLit, 0.42 + 0.38 * sunLit, foamGrey()) * vec3<f32>(0.82, 0.98, 0.94);
   // Keep more base tint through dense lace so crest reads as water body.
   let keep = mix(1.0, 0.22, densSoft);
   let floorT = vec3<f32>(keep * 0.42);
@@ -1832,24 +1858,28 @@ fn farOcean(xz: vec2<f32>) -> vec3<f32> {
     + vec3<f32>(cap.x, 0.0, cap.y) * calm * band.x * 0.45
     + vec3<f32>(toCam.x, 0.0, toCam.y) * 0.05 * (1.0 - calm * 0.45));
   N = normalize(vec3<f32>(N.x * (1.0 - band.z * 0.55), mix(N.y, 1.0, band.z * 0.28), N.z * (1.0 - band.z * 0.55)));
-  let ndv = max(dot(N, V), 0.02);
-  let rough = clamp(0.022 + sat(F.mat.x) * 0.08 + band.w * 0.06, 0.018, 0.16);
+  // Past the edge of the water mesh this strip is all that is left of the sea. It takes the
+  // mesh's own far shading, or the join draws a bright line along the horizon.
+  let nF = normalize(mix(N, vec3<f32>(0.0, 1.0, 0.0), 0.42));
+  let ndv = max(dot(nF, V), 0.02);
+  let rough = clamp(0.014 + sat(F.mat.x) * 0.055 + 0.012 + band.w * 0.06 + 0.004, 0.012, 0.18);
   let fres = waterFresnel(ndv, rough);
-  var reflCol = skyColor(reflect(-V, N));
-  let Rd = reflect(-V, N);
-  if (Rd.y < 0.02) {
-    reflCol = mix(F.deepC.rgb, reflCol, sat(Rd.y * 12.0 + 0.15));
-  }
-  reflCol = mix(reflCol, hazeColor(Rd), band.z * 0.22);
+  let reflK = sat(F.mat.y);
+  let reflN = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), N, 0.42) + vec3<f32>(toCam.x, 0.0, toCam.y) * 0.045);
+  var Rd = reflect(-V, reflN);
+  Rd.y = abs(Rd.y) * 0.38 + max(Rd.y, 0.0) * 0.62;
+  Rd = normalize(Rd);
+  var reflCol = mix(skyReflect(Rd), skyDim(Rd), 0.6) * reflK;
+  reflCol = mix(reflCol, hazeColor(Rd), band.z * 0.28) * mix(1.0, 0.78, 0.35);
   let crest = smoothstep(0.5, 0.18, S.jac);
   let grain = n2(xz * 0.11 + vec2<f32>(F.time * 0.04, 0.0));
   let foam = sat(crest - 0.55) * smoothstep(0.42, 0.78, grain) * seaFade(distS)
     * max(F.mood.w, 0.0) * calm * (1.0 - smoothstep(0.4, 1.8, foot)) * (1.0 - band.z * 0.7);
-  var base = mix(F.deepC.rgb, hazeColor(vec3<f32>(V.x, max(V.y, 0.02), V.z)) * 0.35 + F.deepC.rgb * 0.65, band.z * 0.55);
-  base = mix(base, vec3<f32>(0.94, 0.95, 0.92) * F.day.rgb, foam * 0.4);
   let cs = cloudShade(xz, 0.0);
-  base *= mix(0.55, 1.0, cs);
-  var col = mix(base, reflCol, fres * (1.0 - foam * 0.5) * (1.0 - band.z * 0.15));
+  let wb = waterBody(cs);
+  var base = mix(wb.deep, waterColumn(wb.deep * 0.15, 8.0, cs, 0.0, wb), sat(F.mat.w));
+  base = mix(base, vec3<f32>(0.94, 0.95, 0.92) * F.day.rgb, foam * 0.4);
+  var col = mix(base, reflCol, fres * reflK * (1.0 - foam * 0.62));
   col += coxMunkGlint(N, V, max(rough, 0.032) * max(rough, 0.032), fres) * mix(0.09, 0.03, band.z) * (1.0 - foam) * cs;
   col += boltOnSurf(world, N, 0.2);
   return airMix(col, -V, distS);

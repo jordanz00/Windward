@@ -102,7 +102,9 @@ assert(!shaderSrc.includes('exp(W_KD * (-deep) * 0.7)'),
   'underside no longer uses a private W_KD bed tint');
 assert((shaderSrc.match(/foamShade\(/g) || []).length >= 3, 'both sheets call the foam light');
 assert(shaderSrc.includes('base = waterColumn(sceneCol, depth, sunLit, shoreBed, wb);'), 'FFT sheet uses the column on the bed');
-assert(shaderSrc.includes('base = waterColumn(sceneCol, max(optPath, 0.02), sunLit, onSandK, wb);'), 'FLIP sheet uses the column on its thickness');
+assert(shaderSrc.includes('let rayPath = max(optPath, (W.y - bedW.y) * overSea);')
+  && shaderSrc.includes('base = waterColumn(sceneCol, max(rayPath, 0.02), sunLit, onSandK, wb);'),
+  'FLIP sheet uses the column on its thickness, and over the sea on the depth to the bed');
 assert(shaderSrc.includes('let laceCover = mix(foam * 0.86, foam * smoothstep(0.04, 0.78, foam), shoreK);'), 'open-sea whitecap cover stays 0.86 via laceCover');
 assert(shaderSrc.includes('let laceCover = mix(foam * 0.92, foam * smoothstep(0.08, 0.72, foam), onSand);'), 'FLIP foam on sand stays the lace mix');
 assert(shaderSrc.includes('1.0 - fOwn * 0.65'), 'spectral slopes quiet as the FLIP sheet takes the pixel');

@@ -166,6 +166,21 @@ fn slopeMipVar(layer: i32, xz: vec2<f32>, size: f32, foot: f32) -> f32 {
   return vx + vz;
 }
 
+// The mean slope over a pixel's footprint, from the same moment mips. A single tap of a
+// cascade smaller than the pixel it lands in is a lattice of dots across the far sea.
+fn slopeMipMean(layer: i32, xz: vec2<f32>, size: f32, foot: f32) -> vec2<f32> {
+  let texel = size / 128.0;
+  let mip = clamp(log2(max(foot / texel, 1.0)), 0.0, 7.0);
+  let m0 = i32(floor(mip));
+  let m1 = min(m0 + 1, 7);
+  // A coarse texel is the mean of the fine ones under it, so its centre sits half a step on.
+  let c0 = vec2<f32>(texel * f32(1u << u32(m0)) - texel) * 0.5;
+  let c1 = vec2<f32>(texel * f32(1u << u32(m1)) - texel) * 0.5;
+  let g = mix(momTapArr(layer, xz - oceanVecWorld(c0, F.ctrl.w), size, m0).xy,
+    momTapArr(layer, xz - oceanVecWorld(c1, F.ctrl.w), size, m1).xy, fract(mip));
+  return oceanVecWorld(g, F.ctrl.w);
+}
+
 fn shapeDisp(xz: vec2<f32>) -> vec4<f32> {
   let a = oceanDispArr(0, xz, 180.0);
   let r = vec2<f32>(xz.x * 0.80 - xz.y * 0.60, xz.x * 0.60 + xz.y * 0.80);
@@ -226,9 +241,23 @@ fn chopField(xz: vec2<f32>, pix: f32) -> vec4<f32> {
   );
 }
 
-fn glintField(xz: vec2<f32>) -> vec2<f32> {
-  let g = oceanGradArr(5, xz, 4.5);
-  return g.xy * mix(0.45, 1.15, sat(F.ctrl.x));
+fn shapeSlope(xz: vec2<f32>, foot: f32) -> vec2<f32> {
+  let close = 1.0 - smoothstep(180.0, 1800.0, length(xz - F.camPos.xz));
+  let r = vec2<f32>(xz.x * 0.80 - xz.y * 0.60, xz.x * 0.60 + xz.y * 0.80);
+  let b = slopeMipMean(10, r + vec2<f32>(37.0, 19.0), 113.0, foot);
+  let bs = vec2<f32>(b.x * 0.80 + b.y * 0.60, -b.x * 0.60 + b.y * 0.80);
+  return (slopeMipMean(10, xz, 180.0, foot) + bs * 0.28 * close) * mix(0.32, 1.12, sat(F.ctrl.x));
+}
+fn chopSlope(xz: vec2<f32>, pix: f32, foot: f32) -> vec2<f32> {
+  let keep = 1.0 - smoothstep(0.16, 3.6, pix);
+  if (keep <= 0.001) { return vec2<f32>(0.0); }
+  let r = vec2<f32>(xz.x * 0.87 + xz.y * 0.49, -xz.x * 0.49 + xz.y * 0.87);
+  let b = slopeMipMean(11, r + vec2<f32>(11.0, 5.0), 17.3, foot);
+  let bs = vec2<f32>(b.x * 0.87 - b.y * 0.49, b.x * 0.49 + b.y * 0.87);
+  return (slopeMipMean(11, xz, 28.0, foot) + bs * 0.48) * keep * mix(0.35, 1.15, sat(F.ctrl.x));
+}
+fn glintSlope(xz: vec2<f32>, foot: f32) -> vec2<f32> {
+  return slopeMipMean(12, xz, 4.5, foot) * mix(0.45, 1.15, sat(F.ctrl.x));
 }
 
 // Universal whole-island breaking-wave & shoaling surf field (Tier B):
@@ -837,8 +866,31 @@ fn ssrHit(origin: vec3<f32>, R: vec3<f32>, rough: f32) -> vec4<f32> {
 }
 
 // Reflection resolve shared by wet film / water / SSFR (sky → planar → SSR).
+// The sky a patch of water mirrors. Far off one pixel holds many facets, each sending its ray
+// a little way off the mean. One sharp ray then picks out single texels of the baked cloud,
+// and the sea is stippled with them. The spread grows with the pixel's footprint and roughness.
+fn waterSky(world: vec3<f32>, R: vec3<f32>, rough: f32) -> vec3<f32> {
+  let toW = world - F.camPos;
+  let dist = max(length(toW), 0.1);
+  let pix = dist * F.tanHalf * 2.0 / max(F.res.y, 1.0);
+  let foot = pix / max(abs(toW.y) / dist, 0.05);
+  let spread = smoothstep(0.15, 6.0, foot);
+  let sharp = skyReflect(R);
+  if (spread <= 0.001) { return sharp; }
+  let up = normalize(vec3<f32>(R.x, max(R.y, 0.004), R.z));
+  let side = normalize(cross(up, vec3<f32>(0.0, 1.0, 0.0)) + vec3<f32>(1e-4, 0.0, 0.0));
+  let lift = cross(side, up);
+  let r = (0.012 + rough * 0.6) * spread;
+  var acc = sharp;
+  for (var i = 0; i < 4; i++) {
+    let a = f32(i) * 1.5707963 + 0.7853982;
+    acc += skyReflect(normalize(up + side * (cos(a) * r) + lift * (sin(a) * r * 1.6)));
+  }
+  let soft = mix(acc * 0.2, skyDim(up), smoothstep(0.55, 1.0, spread) * 0.6);
+  return mix(sharp, soft, smoothstep(0.0, 0.35, spread));
+}
 fn reflectStack(world: vec3<f32>, R: vec3<f32>, rough: f32, foamGate: f32) -> vec3<f32> {
-  var reflCol = skyReflect(R);
+  var reflCol = waterSky(world, R, rough);
   if (F.reflOn > 0.5) {
     var ruv = vec2<f32>(
       sat(dot(R, F.right) * 0.5 + 0.5),
@@ -1296,85 +1348,119 @@ fn motes(p: vec3<f32>, fld: vec2<f32>) -> f32 {
 }
 fn foldCloud(air: vec4<f32>, px: vec2<f32>) -> vec4<f32> {
   let p = vec2<i32>(px);
-  let c = textureLoad(cloudTex, p, 0);
+  let mid = textureLoad(cloudTex, p, 0);
+  // Above 1 the pixel is land in front of all cloud, and holds no history either.
+  if (mid.a > 1.5) { return air; }
+  // A small tent over the neighbours takes the last grain of the jittered march with it.
+  let lim = vec2<i32>(textureDimensions(cloudTex)) - vec2<i32>(1);
+  var c = mid * 0.4;
+  for (var i = 0; i < 4; i++) {
+    let s = 1 - (i & 2);
+    let o = select(vec2<i32>(0, s), vec2<i32>(s, 0), (i & 1) == 0);
+    let n = textureLoad(cloudTex, clamp(p + o, vec2<i32>(0), lim), 0);
+    c += select(n, mid, n.a > 1.5) * 0.15;
+  }
   return vec4<f32>(c.rgb * air.a + air.rgb, c.a * air.a);
 }
-fn cloudSlab(y: f32, dy: f32, y0: f32, y1: f32) -> vec2<f32> {
-  if (abs(dy) < 1e-3) {
-    if (y > y0 && y < y1) { return vec2<f32>(0.0, 6000.0); }
-    return vec2<f32>(1.0, 0.0);
-  }
-  let ta = (y0 - y) / dy;
-  let tb = (y1 - y) / dy;
-  return vec2<f32>(min(ta, tb), max(ta, tb));
-}
-// thick first step does not tonemap white.
-fn volStep(rd: vec3<f32>, t: f32, dt: f32, nLight: i32, ld: vec3<f32>, mu: f32, stormK: f32, sigK: f32, lightC: vec3<f32>, byMoon: bool, hEye: f32) -> vec4<f32> {
-  let pm = (F.camPos + rd * t) * 0.001;
-  let w = wxAt(pm.xz);
-  var d = 0.0;
-  if (cloudMay(w, pm.y)) {
-    let fine = 1.0 - smoothstep(1.2, 8.0, t * 0.001);
-    d = cloudDenW(pm, w, fine);
-  }
-  let dC = cirrusDen(pm);
-  if (dC > d) { d = dC; }
-  if (d <= 0.003) { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
-  var tau = d * mix(2.4, 5.4, stormK);
-  if (d >= 0.14) {
-    let marched = lightColumn(pm, ld, max(nLight, 2));
-    tau = mix(tau, marched * sigK * 0.07, smoothstep(0.14, 0.55, d));
-  }
-  let E = cloudEnergy(mu, tau, d, stormK);
-  let hr = sat((pm.y - F.cldA.z) / 2.5);
-  let hRel = sat((pm.y - F.cldA.z) / max(F.cldA.w - F.cldA.z, 0.05));
-  let topLit = mix(0.85, 1.1, smoothstep(0.05, 0.65, hRel));
-  let belly = mix(1.0, mix(0.92, 0.72, stormK), smoothstep(0.38, 0.04, hRel) * (1.0 - sat(mu) * 0.3));
-  let ambC = F.amb.rgb * mix(1.15, 0.5, stormK);
-  let fluff = mix(vec3<f32>(1.08, 1.06, 1.04), vec3<f32>(0.9, 0.93, 0.98), stormK);
-  let Ls = (lightC * select(sunTLut(pm.y, F.sunTrue.y), vec3<f32>(1.0), byMoon) * E * mix(0.48, 0.24, stormK)
-    + ambC * (0.1 + 0.28 * hr)) * (topLit * belly) * fluff;
-  let al = 1.0 - exp(-d * sigK * max(dt, 0.4) * mix(0.00055, 0.00105, stormK));
-  let keep = pathKeep(t * 0.001, hEye, pm.y);
-  return vec4<f32>(al * (Ls + boltAt(pm, d)) * keep, 1.0 - al);
-}
-fn volMarch(rd: vec3<f32>, tA: f32, tB: f32, nNear: i32, nFar: i32, nLight: i32, jit: f32, ld: vec3<f32>, mu: f32, stormK: f32, sigK: f32, lightC: vec3<f32>, byMoon: bool, hEye: f32, nearEye: bool) -> vec4<f32> {
+struct VolHit { c: vec4<f32>, t: f32 }
+// One march through a band of cloud, near to far. Clear air is crossed in long strides on the
+// coarse density; on finding cloud it steps back and goes on in short ones, so a surface is
+// met close to where it is and not half a stride inside. Steps grow with distance, as a pixel does.
+fn volMarch(r: CloudRay, rd: vec3<f32>, tA: f32, tB: f32, nMax: i32, nLight: i32, jit: f32, ld: vec3<f32>, mu: f32, stormK: f32, sigK: f32, lightC: vec3<f32>, byMoon: bool, ice: bool) -> VolHit {
+  var o: VolHit;
+  o.c = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+  o.t = tB;
+  if (tB - tA < 0.001) { return o; }
+  let qs = mix(1.7, 1.0, sat((F.cloudOct - 1.0) * 0.5));
+  let least = (tB - tA) / (f32(nMax) * 0.6);
+  // What the clear air between the eye and a cloud adds is the sky's own light, by its share.
+  let airC = skyBlend(skyBase, nSamp, skyUV(vec3<f32>(rd.x, max(rd.y, 0.012), rd.z))).rgb;
+  let span = 1.0 / (1.0 - exp(-min(sunDepth(r.h0, max(rd.y, 0.0)), vec3<f32>(20.0))) + 1e-4);
   var C = vec3<f32>(0.0);
   var Tr = 1.0;
-  let spanAll = max(tB - tA, 0.0);
-  if (spanAll <= 1.0) { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
-  let nMax = min(nNear + nFar, 40);
-  var t = tA;
-  let tEnd = tB;
-  // Prefer smaller steps near the eye; stretch farther out.
-  let nearSpan = select(spanAll, min(spanAll, 2200.0), nearEye);
-  for (var i = 0; i < 40; i++) {
-    if (i >= nMax || t >= tEnd || Tr < 0.02) { break; }
-    let along = (t - tA) / spanAll;
-    var dt = mix(spanAll / f32(max(nMax, 1)), spanAll * 0.08, sat(along));
-    if (nearEye && t < tA + nearSpan) {
-      dt = nearSpan / f32(max(nNear, 1));
-    }
-    let pm = (F.camPos + rd * (t + dt * jit)) * 0.001;
+  var tSum = 0.0;
+  var inside = false;
+  var clear = 0.0;
+  var stride = max((0.030 + 0.0105 * tA) * qs * 2.0, least);
+  var t = tA + jit * stride;
+  for (var i = 0; i < 88; i++) {
+    if (i >= nMax || t >= tB || Tr < 0.012) { break; }
+    let dt = (0.030 + 0.0105 * t) * qs;
+    let pm = cloudAt(r, rd, t);
     let w = wxAt(pm.xz);
-    if (!cloudMay(w, pm.y) && cirrusDen(pm) <= 0.0) {
-      t += dt * 1.65;
+    if (!ice && !cloudMay(w, pm.y)) {
+      stride = max(dt * 2.6, least);
+      t += stride;
+      inside = false;
       continue;
     }
-    // Tighten steps near the stroke so scatter through the volume is resolved.
-    if (F.bolt.w > 0.004) {
-      let src = boltSrcKm(pm);
-      let br = length(pm - src);
-      if (br < 3.2) { dt *= mix(0.42, 1.0, sat(br / 3.2)); }
+    if (!inside && !ice) {
+      if (cloudDenW(pm, w, 0.0) <= 0.0) {
+        stride = max(dt * 2.0, least);
+        t += stride;
+        continue;
+      }
+      inside = true;
+      clear = stride * 1.05 + dt * 3.0;
+      // Back over the whole stride, and a fresh start inside it. Without one, every ray meets
+      // the cloud on the same shells and they show as level ridges.
+      t = max(t - stride, tA) + jit * dt;
+      continue;
     }
-    let bit = volStep(rd, t + dt * jit, dt, nLight, ld, mu, stormK, sigK, lightC, byMoon, hEye);
-    C += Tr * bit.rgb;
-    Tr *= bit.a;
-    let dens = select(0.0, 1.0 - bit.a, bit.a < 0.995);
-    dt *= mix(1.35, 0.55, sat(dens * 4.0));
-    t += max(dt, spanAll * 0.012);
+    var d = 0.0;
+    if (ice) { d = cirrusDen(pm); }
+    else {
+      lightFine = 1.0 - smoothstep(5.0, 22.0, t);
+      d = cloudDenW(pm, w, lightFine);
+    }
+    if (d <= 0.003) {
+      clear -= dt;
+      if (clear <= 0.0) { inside = false; }
+      stride = dt;
+      t += dt;
+      continue;
+    }
+    clear = dt * 3.0;
+    let tau = select(lightColumn(pm, ld, max(nLight, 2)) * sigK, d * 1.5, ice);
+    let sunC = lightC * select(sunTLut(pm.y, F.sunTrue.y), vec3<f32>(1.0), byMoon);
+    let Ls = cloudGlow(pm, w, ld, mu, tau, d, stormK, sunC) + boltAt(pm, d);
+    let al = 1.0 - exp(-d * sigK * dt * select(1.0, 0.12, ice));
+    let keep = pathKeep(t, r.h0, pm.y);
+    C += Tr * al * (Ls * keep + airC * sat3((1.0 - keep) * span));
+    tSum += Tr * al * t;
+    Tr *= 1.0 - al;
+    t += dt;
   }
-  return vec4<f32>(C, Tr);
+  // The last percent is noise from where the march stopped, not a view through the cloud.
+  let cover = 1.0 - Tr;
+  let full = select(cover, 1.0, Tr < 0.02);
+  if (cover > 1e-4) {
+    C *= full / cover;
+    o.t = tSum / cover;
+  }
+  o.c = vec4<f32>(C, 1.0 - full);
+  return o;
+}
+// Last frame's cloud where this ray was then. A texel that was land has nothing to give.
+fn cloudPast(uv: vec2<f32>) -> vec4<f32> {
+  if (min(uv.x, uv.y) < 0.001 || max(uv.x, uv.y) > 0.999) { return vec4<f32>(0.0, 0.0, 0.0, -1.0); }
+  let dim = vec2<i32>(textureDimensions(cloudTex));
+  let p = uv * vec2<f32>(dim) - vec2<f32>(0.5);
+  let base = vec2<i32>(floor(p));
+  let f = fract(p);
+  var acc = vec4<f32>(0.0);
+  var ws = 0.0;
+  for (var j = 0; j <= 1; j++) {
+    for (var i = 0; i <= 1; i++) {
+      let c = textureLoad(cloudTex, clamp(base + vec2<i32>(i, j), vec2<i32>(0), dim - vec2<i32>(1)), 0);
+      if (c.a > 1.5) { continue; }
+      let bw = mix(1.0 - f.x, f.x, f32(i)) * mix(1.0 - f.y, f.y, f32(j));
+      acc += c * bw;
+      ws += bw;
+    }
+  }
+  if (ws < 0.2) { return vec4<f32>(0.0, 0.0, 0.0, -1.0); }
+  return acc / ws;
 }
 @fragment fn fsCloudVol(in: SkyV) -> @location(0) vec4<f32> {
   let ukVol = underK();
@@ -1383,11 +1469,13 @@ fn volMarch(rd: vec3<f32>, tA: f32, tB: f32, nNear: i32, nFar: i32, nLight: i32,
   let uv = vec2<f32>(in.ndc.x * 0.5 + 0.5, 0.5 - in.ndc.y * 0.5);
   let px = vec2<i32>(clamp(uv * F.res, vec2<f32>(0.0), F.res - 1.0));
   let dep = textureLoad(sceneDepth, px, 0);
-  var farM = 24000.0;
-  if (dep < SKY_DEPTH) { farM = length(worldAt(vec2<f32>(px) + 0.5, dep) - F.camPos); }
+  var farKm = C_FAR;
+  if (dep < SKY_DEPTH) { farKm = length(worldAt(vec2<f32>(px) + 0.5, dep) - F.camPos) * 0.001; }
+  let r = cloudRay(rd, farKm);
+  let hiEye = r.h0 >= C_HIGH - 0.7;
+  if (dep < SKY_DEPTH && r.tA >= farKm && !hiEye) { return vec4<f32>(0.0, 0.0, 0.0, 2.0); }
   let cq = clamp(F.cloudOct, 1.0, 3.0);
-  let nNear = i32(10.0 + 7.0 * cq);
-  let nFar = i32(5.0 + 3.0 * cq);
+  let nMax = i32(26.0 + 18.0 * cq);
   let nLight = i32(2.0 + cq);
   let stormK = sat(F.mood.y) * (0.45 + 0.55 * sat(F.wx.x));
   // Storms: denser extinction so towers read thick; boltAt still lights from inside.
@@ -1397,32 +1485,44 @@ fn volMarch(rd: vec3<f32>, tA: f32, tB: f32, nNear: i32, nFar: i32, nLight: i32,
   let stormDim = mix(1.0, 0.7, stormK) * mix(1.0, 0.9, sat(F.wx.x));
   let lightC = select(F.disc.rgb * stormDim * mix(vec3<f32>(1.0), vec3<f32>(0.78, 0.84, 0.98), stormK), vec3<f32>(0.62, 0.72, 0.9) * F.astroB.w * 1.7, byMoon);
   let mu = dot(rd, ld);
-  let jit = 0.5;
-  let hEye = max(F.camPos.y, 0.0) * 0.001;
-  var acc = vec4<f32>(0.0, 0.0, 0.0, 1.0);
-  let baseM = F.cldA.z * 1000.0;
-  let topM = max(F.cldA.w, F.cldA.z + 0.05) * 1000.0;
-  let slab = cloudSlab(F.camPos.y, rd.y, baseM, topM);
-  let tA = max(slab.x, 0.0);
-  let tB = min(slab.y, max(farM - 1.0, 0.0));
-  // Extra near steps while a stroke is on so boltAt is sampled through the lit volume.
-  let nNearLit = select(nNear, nNear + i32(4.0 + 2.0 * cq), F.bolt.w > 0.004);
-  if (slab.y > 0.0 && tB > tA + 3.0) {
-    let eyeIn = F.camPos.y > baseM && F.camPos.y < topM;
-    acc = volMarch(rd, tA, tB, nNearLit, nFar, nLight, jit, ld, mu, stormK, sigK, lightC, byMoon, hEye, eyeIn);
-  }
-  if (hEye >= C_HIGH - 0.7) {
-    let hi = cloudSlab(F.camPos.y, rd.y, (C_HIGH - 0.2) * 1000.0, (C_HIGH + 0.5) * 1000.0);
+  // Interleaved gradient noise, slid across the picture each frame, spreads the start of the
+  // march. The blend with the last frames averages it away.
+  let at = floor(in.clip.xy) + F.skyS.x * vec2<f32>(5.588238, 3.117);
+  let jit = fract(52.9829189 * fract(dot(at, vec2<f32>(0.06711056, 0.00583715))));
+  lightJit = fract(52.9829189 * fract(dot(at.yx + 17.0, vec2<f32>(0.06711056, 0.00583715))));
+  var hit = volMarch(r, rd, r.tA, r.tB, nMax, nLight, jit, ld, mu, stormK, sigK, lightC, byMoon, false);
+  if (hiEye) {
+    let hi = cloudSlab(F.camPos.y, rd.y, (C_HIGH - 0.2) * 1000.0, (C_HIGH + 0.5) * 1000.0) * 0.001;
     let hA = max(hi.x, 0.0);
-    let hB = min(hi.y, max(farM - 1.0, 0.0));
-    if (hi.y > 0.0 && hB > hA + 3.0) {
-      let eyeHi = F.camPos.y > (C_HIGH - 0.2) * 1000.0 && F.camPos.y < (C_HIGH + 0.5) * 1000.0;
-      let b = volMarch(rd, hA, hB, nFar, 0, nLight, jit, ld, mu, stormK, sigK, lightC, byMoon, hEye, eyeHi);
-      acc = vec4<f32>(acc.rgb + acc.a * b.rgb, acc.a * b.a);
+    let hB = min(hi.y, farKm);
+    if (hi.y > 0.0 && hB > hA) {
+      let b = volMarch(r, rd, hA, hB, 14, nLight, jit, ld, mu, stormK, sigK, lightC, byMoon, true);
+      if (hA < r.tA || r.tB <= r.tA) { hit.c = vec4<f32>(b.c.rgb + b.c.a * hit.c.rgb, b.c.a * hit.c.a); }
+      else { hit.c = vec4<f32>(hit.c.rgb + hit.c.a * b.c.rgb, hit.c.a * b.c.a); }
     }
   }
   let fade = 1.0 - smoothstep(0.22, 0.9, ukVol);
-  return vec4<f32>(acc.rgb * max(F.lit.y, 0.0) * fade, mix(1.0, acc.a, fade));
+  let now = vec4<f32>(hit.c.rgb * max(F.lit.y, 0.0) * fade, mix(1.0, hit.c.a, fade));
+  // Cloud is far off and slow, so most of a pixel can come from the frames before it. A flash
+  // is not slow. Under load this pass skips frames, and last frame's camera is then not the
+  // one the history was drawn with, so a turning view leans on it less.
+  let was = F.prevVP * vec4<f32>(F.camPos + rd * min(hit.t, C_FAR) * 1000.0, 1.0);
+  if (was.w <= 1e-4 || F.bolt.w > 0.004) { return now; }
+  let huv = vec2<f32>(was.x / was.w * 0.5 + 0.5, 0.5 - was.y / was.w * 0.5);
+  let past = cloudPast(huv);
+  if (past.a < 0.0) { return now; }
+  let slid = length((huv - uv) * F.res);
+  let lean = mix(0.90, select(0.80, 0.35, F.dynPace > 0.5), sat(slid * 0.06));
+  return mix(now, past, lean);
+}
+fn cloudSlab(y: f32, dy: f32, y0: f32, y1: f32) -> vec2<f32> {
+  if (abs(dy) < 1e-3) {
+    if (y > y0 && y < y1) { return vec2<f32>(0.0, 6000.0); }
+    return vec2<f32>(1.0, 0.0);
+  }
+  let ta = (y0 - y) / dy;
+  let tb = (y1 - y) / dy;
+  return vec2<f32>(min(ta, tb), max(ta, tb));
 }
 
 fn airOver(col: vec3<f32>, frag: vec2<f32>) -> vec3<f32> {
@@ -1436,13 +1536,22 @@ fn airOver(col: vec3<f32>, frag: vec2<f32>) -> vec3<f32> {
   let lim = dim - vec2<i32>(1);
   let p = clamp(vec2<i32>(uv * vec2<f32>(dim)), vec2<i32>(0), lim);
   let centre = textureLoad(airTex, p, 0);
+  // Open sky is asked about depth instead. There the air carries the cloud, and the edge of a
+  // cloud is a change of transmittance that must blend, or it comes out as a staircase.
+  let rayY = F.fwd.y + F.right.y * (uv.x * 2.0 - 1.0) * F.tanHalf * F.aspect + F.upv.y * (1.0 - uv.y * 2.0) * F.tanHalf;
+  let open = rayY > 0.0 && textureLoad(sceneDepth, vec2<i32>(frag), 0) >= SKY_DEPTH;
   var acc = vec4<f32>(0.0);
   var wsum = 0.0;
   for (var oy = 0; oy <= 1; oy++) {
     for (var ox = 0; ox <= 1; ox++) {
-      let tap = textureLoad(airTex, clamp(base + vec2<i32>(ox, oy), vec2<i32>(0), lim), 0);
+      let at = clamp(base + vec2<i32>(ox, oy), vec2<i32>(0), lim);
+      let tap = textureLoad(airTex, at, 0);
       let bw = mix(1.0 - f.x, f.x, f32(ox)) * mix(1.0 - f.y, f.y, f32(oy));
-      let agree = exp(-abs(tap.a - centre.a) * 10.0);
+      var agree = exp(-abs(tap.a - centre.a) * 10.0);
+      if (open) {
+        let over = vec2<i32>((vec2<f32>(at) + 0.5) * F.res / vec2<f32>(dim));
+        agree = select(0.0, 1.0, textureLoad(sceneDepth, over, 0) >= SKY_DEPTH);
+      }
       let w = bw * agree;
       acc += tap * w;
       wsum += w;
@@ -1608,26 +1717,31 @@ fn fxaaApply(px: vec2<i32>, col: vec3<f32>) -> vec3<f32> {
   let outPx = in.clip.xy;
   let dst = vec2<f32>(max(F.postPad0, 1.0), max(F.postPad1, 1.0));
   let scale = vec2<f32>(textureDimensions(sceneTex)) / dst;
-  let src = outPx * scale;
+  let src = outPx * scale - vec2<f32>(0.5);
   let base = vec2<i32>(floor(src));
   let f = fract(src);
   let dim = vec2<i32>(textureDimensions(sceneTex)) - vec2<i32>(1);
   var acc = vec3<f32>(0.0);
   var wsum = 0.0;
+  var lo = vec3<f32>(1.0);
+  var hi = vec3<f32>(0.0);
   for (var oy = -1; oy <= 2; oy++) {
     for (var ox = -1; ox <= 2; ox++) {
       let sp = clamp(base + vec2<i32>(ox, oy), vec2<i32>(0), dim);
       let tap = textureLoad(sceneTex, sp, 0).rgb;
       let d = vec2<f32>(f32(ox), f32(oy)) - f;
-      let r2 = dot(d, d);
-      let w = exp(-r2 * 1.45) * (1.0 + 0.35 * sat(1.0 - r2));
+      // EASU's Lanczos-2 polynomial. Its negative lobe is what keeps a leaf edge an edge.
+      let r2 = min(dot(d, d), 4.0);
+      let wB = 0.4 * r2 - 1.0;
+      let wA = 0.25 * r2 - 1.0;
+      let w = (1.5625 * wB * wB - 0.5625) * wA * wA;
+      if (ox >= 0 && ox <= 1 && oy >= 0 && oy <= 1) { lo = min(lo, tap); hi = max(hi, tap); }
       acc += tap * w;
       wsum += w;
     }
   }
-  var col = acc / max(wsum, 1e-4);
-  let c0 = textureLoad(sceneTex, clamp(base, vec2<i32>(0), dim), 0).rgb;
-  col += (col - c0) * 0.18;
+  // Ringing stops at the range of the four nearest pixels, as EASU clamps it.
+  let col = clamp(acc / max(wsum, 1e-4), lo, hi);
   return vec4<f32>(clamp(col, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }
 

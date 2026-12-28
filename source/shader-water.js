@@ -41,15 +41,18 @@ function shaderWaterWgsl(c) {
   let shD = shapeDisp(in.xz0);
   let ocn = shapeField(in.xz0);
   let chp = chopField(in.xz0, foot);
-  let gl = glintField(in.xz0);
+  let gl = glintSlope(in.xz0, max(foot, footLong * 0.5));
   let rip = ripAt(in.xz0);
   var cap = vec2<f32>(0.0);
-  if (ww.w > 0.015) { cap = capillary(in.xz0, distS); }
+  if (ww.w > 0.015) { cap = capillary(in.xz0, distS * foot / pix); }
   let cw = islandShoreWave(in.xz0, coast);
 
   // Spectral slopes quiet as the FLIP sheet takes the pixel, so the two normals meet.
-  let slopeSwell = ocn.xy * ww.y * lod.x * dFade * (1.0 - fOwn * 0.65);
-  let slopeChop = chp.xy * ww.z * dFade;
+  // Slopes are read at the size of the pixel's footprint. Seen low, that footprint is long,
+  // and a point sample of the cascades there comes back as a regular lattice of glints.
+  let span = max(foot, footLong * 0.5);
+  let slopeSwell = shapeSlope(in.xz0, span) * ww.y * lod.x * dFade * (1.0 - fOwn * 0.65 * smoothstep(34.0, 6.0, distS));
+  let slopeChop = chopSlope(in.xz0, foot, span) * ww.z * dFade;
   let slopeGlint = gl * (ww.w * 0.55 * (1.0 - band.z * 0.75)) * open;
   let slopeCoast = cw.grad * cw.weight * 0.92 * smoothstep(-0.3, 0.45, coast.z);
   let slopeTot = mix(slopeSwell, slopeSwell * 0.32 + slopeCoast, cw.weight * 0.88)
@@ -60,16 +63,18 @@ function shaderWaterWgsl(c) {
   let slopeVar = dot(slopeChop + slopeGlint, slopeChop + slopeGlint);
   // LEAN moments: unresolved neighbour slopes widen roughness without a moment pyramid.
   let leanStep = max(foot, 0.35);
-  let sL = chopField(in.xz0 - vec2<f32>(leanStep, 0.0), foot).xy + glintField(in.xz0 - vec2<f32>(leanStep, 0.0));
-  let sR = chopField(in.xz0 + vec2<f32>(leanStep, 0.0), foot).xy + glintField(in.xz0 + vec2<f32>(leanStep, 0.0));
-  let sD = chopField(in.xz0 - vec2<f32>(0.0, leanStep), foot).xy + glintField(in.xz0 - vec2<f32>(0.0, leanStep));
-  let sU = chopField(in.xz0 + vec2<f32>(0.0, leanStep), foot).xy + glintField(in.xz0 + vec2<f32>(0.0, leanStep));
+  // The 4.5 m tile repeats many times inside a far pixel. There the moment mips below hold it.
+  let glintK = 1.0 - smoothstep(0.25, 1.1, foot);
+  let sL = chopSlope(in.xz0 - vec2<f32>(leanStep, 0.0), foot, span) + glintK * glintSlope(in.xz0 - vec2<f32>(leanStep, 0.0), span);
+  let sR = chopSlope(in.xz0 + vec2<f32>(leanStep, 0.0), foot, span) + glintK * glintSlope(in.xz0 + vec2<f32>(leanStep, 0.0), span);
+  let sD = chopSlope(in.xz0 - vec2<f32>(0.0, leanStep), foot, span) + glintK * glintSlope(in.xz0 - vec2<f32>(0.0, leanStep), span);
+  let sU = chopSlope(in.xz0 + vec2<f32>(0.0, leanStep), foot, span) + glintK * glintSlope(in.xz0 + vec2<f32>(0.0, leanStep), span);
   let sMean = (sL + sR + sD + sU) * 0.25;
   let leanMom = (dot(sL - sMean, sL - sMean) + dot(sR - sMean, sR - sMean) + dot(sD - sMean, sD - sMean) + dot(sU - sMean, sU - sMean)) * 0.25;
   // LEAN slope-moment mips sit beside the neighbour moments and the slopeVar line.
-  let leanMip = slopeMipVar(10, in.xz0, 180.0, foot) * 0.35
-    + slopeMipVar(11, in.xz0, 28.0, foot) * 0.55
-    + slopeMipVar(12, in.xz0, 4.5, foot) * 0.85;
+  let leanMip = slopeMipVar(10, in.xz0, 180.0, span) * 0.35
+    + slopeMipVar(11, in.xz0, 28.0, span) * 0.55
+    + slopeMipVar(12, in.xz0, 4.5, span) * 0.85;
   var N = normalize(vec3<f32>(-slopeTot.x, 1.0, -slopeTot.y));
   let simNormal = max(in.live, in.wash * 0.8);
   if (simNormal > 0.02) {
@@ -109,24 +114,32 @@ function shaderWaterWgsl(c) {
   // TideGlass Phase E: Tempest-class whitecap lift (still Jacobian foam — no new sim).
   let stormFoam = 1.0 + 0.88 * sat(F.mood.y) + 0.62 * sat(F.wx.x);
   let jacFold = sat(ocn.z * 0.85 + chp.z * 0.95 + smoothstep(0.76, 0.34, shD.w) * 0.65);
+  // Seas break in groups, where the swell stands up under a gust. The short tiles fold
+  // everywhere at once, so without this the whole sea carries the same even flecks.
+  let gustQ = in.xz0 - F.windOff.zw;
+  let gustN = n2(gustQ * 0.0083 + vec2<f32>(3.1, 7.7)) * 0.62 + n2(gustQ * 0.031 + vec2<f32>(9.4, 1.3)) * 0.38;
+  let rough0 = sat(F.mood.y * 0.8 + F.wx.x);
+  // Even a storm sea breaks in patches. Fully even cover laid a white sheet over it.
+  let breaking = mix(smoothstep(0.50, 0.74, gustN) * smoothstep(0.02, 0.62, shD.y), 0.55 + 0.45 * smoothstep(0.30, 0.70, gustN), rough0);
+  let wake = mix(smoothstep(0.50, 0.74, gustN) * smoothstep(-0.25, 0.45, shD.y), 0.55 + 0.45 * smoothstep(0.30, 0.70, gustN), rough0);
   let streakN = n2(oceanRot(in.xz0) * vec2<f32>(0.055, 0.26) + vec2<f32>(F.time * 0.06, 1.7));
   // The swell crest fold lands near 0.4 after the 0.85 scale. The old 0.28..0.88
   // ramp turned that into almost nothing, so the open sea stayed bare.
   let openCap = smoothstep(0.12, 0.58, jacFold) * smoothstep(0.18, 0.7, scale)
     * (0.42 + 0.58 * streakN) * (1.0 - shoal * 0.48);
-  let openFoam = openCap * 0.82 * max(F.mood.w, 0.35) * stormFoam
+  let openFoam = breaking * openCap * 0.82 * max(F.mood.w, 0.35) * stormFoam
     * (1.0 - smoothstep(0.65, 3.2, foot) * 0.72) * (1.0 - band.z * 0.65);
   // Persistent foam: Jacobian whitecaps advect downwind and decay. The crest ramp above stays.
   let foamWind = normalize(F.wind.xy + vec2<f32>(1e-3, 0.0));
   let jacA = sat(shapeField(in.xz0 - foamWind * 1.7).z * 0.85 + chopField(in.xz0 - foamWind * 1.7, foot).z * 0.95);
   let jacB = sat(shapeField(in.xz0 - foamWind * 3.4).z * 0.85 + chopField(in.xz0 - foamWind * 3.4, foot).z * 0.95);
   let foamAge = max(smoothstep(0.12, 0.58, jacA) * 0.62, smoothstep(0.12, 0.58, jacB) * 0.34);
-  let persistFoam = foamAge * (1.0 - shoal * 0.48) * max(F.mood.w, 0.35) * stormFoam * 0.55;
+  let persistFoam = wake * foamAge * (1.0 - shoal * 0.48) * max(F.mood.w, 0.35) * stormFoam * 0.55;
   // Stored foam maps. The two-sample lookback above stays as the fallback.
   // Foam maps are centred on the world origin. Texel (0,0) is the corner, not the island.
   let foamNear = max(oceanTapArr(oceanArr, 6, in.xz0 / 256.0 + vec2<f32>(0.5)).x, oceanTapArr(oceanArr, 8, in.xz0 / 256.0 + vec2<f32>(0.5)).x);
   let foamFar = max(oceanTapArr(oceanArr, 7, in.xz0 / 1024.0 + vec2<f32>(0.5)).x, oceanTapArr(oceanArr, 9, in.xz0 / 1024.0 + vec2<f32>(0.5)).x);
-  let storedFoam = max(foamNear, foamFar * 0.82) * (1.0 - shoal * 0.48) * max(F.mood.w, 0.35) * stormFoam * 0.62;
+  let storedFoam = wake * max(foamNear, foamFar * 0.82) * (1.0 - shoal * 0.48) * max(F.mood.w, 0.35) * stormFoam * 0.62;
   let brkNoise = 0.55 + 0.45 * n2(in.xz0 * 0.32 + vec2<f32>(F.time * 0.18, -F.time * 0.14));
   // Crest and bore used to be continuous lines of constant shore distance.
   // From above that is zebra stripes. Break them along the coast. The swash
@@ -362,7 +375,9 @@ fn fluidSampleZ(fCoord: vec2<f32>, dim: vec2<i32>) -> f32 {
   if (z01 > 0.001) { zRef = min(zRef, z01); }
   if (z11 > 0.001) { zRef = min(zRef, z11); }
   if (zRef > 1e8) { return 0.0; }
-  let maxJump = 0.35 + zRef * 0.015;
+  // Level water seen from eye height runs away fast: one texel up the screen is metres on.
+  let run = zRef * zRef * 2.0 * F.tanHalf / (f32(dim.y) * max(abs(F.camPos.y), 0.4));
+  let maxJump = 0.35 + zRef * 0.015 + run * 1.5;
   var wSum = 0.0;
   var zSum = 0.0;
   let w00 = (1.0 - f.x) * (1.0 - f.y);
@@ -440,8 +455,8 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
     return vec4<f32>(vec3<f32>(nearR, hG, tB) + vec3<f32>(band), 0.92);
   }
 
-  // Wider depth taps so particle bumps average into one fluid surface.
-  let stepPx = 2.6;
+  // Taps a hand's width of water apart, so particle bumps average into one fluid surface.
+  let stepPx = clamp(0.30 * dimF.y / (zC * 2.0 * F.tanHalf), 2.6, 9.0);
   let dNdcX = (2.0 * stepPx) / max(dimF.x, 1.0);
   let dNdcY = (2.0 * stepPx) / max(dimF.y, 1.0);
   let zR = fluidSampleZ(fc + vec2<f32>(stepPx, 0.0), dim);
@@ -450,10 +465,14 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   let zU = fluidSampleZ(fc - vec2<f32>(0.0, stepPx), dim);
 
   let maxD = 0.28 + zC * 0.016;
+  // Down the screen the depth of a flat sheet changes by this much per step. Judged without
+  // it, every pixel past a few metres failed, and the sheet turned to face the camera.
+  let graze = max(abs(F.camPos.y - W.y) / max(zC, 0.1), 0.02);
+  let maxDy = maxD + zC * dNdcY * F.tanHalf / graze * 1.8;
   let okR = zR > 0.01 && abs(zR - zC) < maxD;
   let okL = zL > 0.01 && abs(zL - zC) < maxD;
-  let okD = zD > 0.01 && abs(zD - zC) < maxD;
-  let okU = zU > 0.01 && abs(zU - zC) < maxD;
+  let okD = zD > 0.01 && abs(zD - zC) < maxDy;
+  let okU = zU > 0.01 && abs(zU - zC) < maxDy;
 
   var dPdx = F.right * 0.1;
   if (okR && okL) {
@@ -471,14 +490,15 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
     dPdx = W - fluidWorldAt(ndc - vec2<f32>(dNdcX, 0.0), zL);
   }
 
-  var dPdy = -F.upv * 0.1;
+  // With no neighbour to measure, the sheet is level.
+  var dPdy = vec3<f32>(-F.fwd.x, 0.0, -F.fwd.z) * 0.1;
   if (okD && okU) {
     let pD = fluidWorldAt(ndc - vec2<f32>(0.0, dNdcY), zD);
     let pU = fluidWorldAt(ndc + vec2<f32>(0.0, dNdcY), zU);
     let dD = pD - W;
     let dU = W - pU;
     dPdy = select(dU, dD, abs(zD - zC) < abs(zU - zC));
-    if (abs(zD - zC) < maxD * 0.45 && abs(zU - zC) < maxD * 0.45) {
+    if (abs(zD - zC) < maxDy * 0.7 && abs(zU - zC) < maxDy * 0.7) {
       dPdy = (pD - pU) * 0.5;
     }
   } else if (okD) {
@@ -525,6 +545,14 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   N = normalize(N + vec3<f32>(cap.x * 0.16 + surfN2.x * 0.55, 0.0, cap.y * 0.16 + surfN2.y * 0.55) * detailK);
   // Ease leftover particle curvature toward a continuous sheet normal.
   N = normalize(mix(N, vec3<f32>(0.0, 1.0, 0.0), 0.16 * sat(N.y)));
+  // Farther off a particle is under a pixel and its tilt is noise. The sea's own slopes
+  // carry the light there, the same ones the mesh around this sheet is lit by.
+  let farK = smoothstep(6.0, 34.0, distS);
+  if (farK > 0.01) {
+    let pixF = max(distS * F.tanHalf * 2.0 / max(F.res.y, 1.0), 0.004);
+    let slopeF = shapeSlope(W.xz, pixF) * 0.45 + chopSlope(W.xz, pixF, pixF) * 0.8;
+    N = normalize(mix(N, normalize(vec3<f32>(-slopeF.x, 1.0, -slopeF.y)), farK * 0.85));
+  }
 
   let ndv = max(dot(N, V), 0.02);
   let field = sampleField(W.xz);
@@ -540,9 +568,10 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   let rawFoam = sat(partFoam * 0.95 + steepFace * lipHeight * 0.48 + crestFoam * 0.52 + lip * sat(partFoam * 0.65 + spd * 0.45) * 0.55);
   let foot = max(distS * F.tanHalf * 2.0 / max(F.res.y, 1.0), 0.004);
   let lacy = foamCover(W.xz + vec2<f32>(W.y * 0.35, -W.y * 0.25), rawFoam, foot);
-  let foam = sat(mix(lacy, rawFoam, smoothstep(0.50, 0.88, rawFoam) * 0.58));
+  // Only a deep pile of water is white right through. A lone splash is lace.
+  let foam = sat(mix(lacy, rawFoam, smoothstep(0.50, 0.88, rawFoam) * 0.58 * smoothstep(0.35, 1.3, thick)));
 
-  // Same column as the FFT sheet. optPath stays the fluid thickness, not the height above the bed.
+  // Same column as the FFT sheet. optPath is the fluid thickness; the column below may run deeper.
   let lit = sunShadow(W);
   let sunLit = lit * cloudShade(W.xz, W.y);
   let wb = waterBody(sunLit);
@@ -573,7 +602,10 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
       sceneCol += sceneCol * waveCaus * F.sunCol * (0.95 * lensFocus * clearK);
     }
     let onSandK = smoothstep(-0.06, 0.16, bedY);
-    base = waterColumn(sceneCol, max(optPath, 0.02), sunLit, onSandK, wb);
+    // Out over the sea the light crosses the water down to the bed the eye lands on, as it
+    // does through the mesh. The depth under the sheet itself left clear sand in deep water.
+    let rayPath = max(optPath, (W.y - bedW.y) * overSea);
+    base = waterColumn(sceneCol, max(rayPath, 0.02), sunLit, onSandK, wb);
     if (thinSwash > 0.08) {
       // Pore-dark wet sand under a film; keep a thin absorbing path so crash body stays volume.
       let wetAlb = sceneCol * vec3<f32>(0.72, 0.70, 0.66);
@@ -630,14 +662,20 @@ fn fluidSample4(tex: texture_2d<f32>, fCoord: vec2<f32>, dim: vec2<i32>) -> vec4
   let onDrySand = smoothstep(-0.08, 0.14, bedY);
   let edgeOrg = (n2(W.xz * 2.1 + vec2<f32>(F.time * 0.14, -F.time * 0.10)) - 0.5) * 0.11 * onDrySand;
   let thickFloor = mix(0.062, 0.20, onDrySand);
-  let thickCeil = mix(0.20, 0.44, onDrySand);
+  // The sea is already drawn under this sheet, so over open water thin parts can give way to it.
+  let thickCeil = mix(0.68, 0.44, onDrySand);
   let thickSoft = thick + edgeOrg + foam * 0.10 * (1.0 - onDrySand * 0.55);
   let sheetAlpha = smoothstep(thickFloor, thickCeil, thickSoft);
   let sandFade = smoothstep(0.40, 0.05, bedY);
   let underFade = 1.0 - smoothstep(0.48, 0.85, F.under);
   // Crash body stays nearly opaque once thickness builds — #114 feel, not glass beads.
   let bodyAlpha = mix(0.90, 1.0, smoothstep(thickFloor, thickCeil + 0.22, thick));
-  let alpha = sat(sheetAlpha * bodyAlpha * edgeFade * clear * mix(1.0, sandFade, onDrySand) * underFade);
+  // Far off only the broken water is worth drawing over the mesh.
+  let farBody = mix(1.0, 0.25 + 0.75 * smoothstep(0.10, 0.45, foam), farK);
+  // A round edge gives a particle away. Foam frays into its own lace before it ends.
+  let fray = foam * (1.0 - onDrySand) * (1.0 - smoothstep(0.45, 1.4, thick));
+  let torn = mix(1.0, smoothstep(0.10, 0.60, lacy), sat(fray * 1.6));
+  let alpha = sat(torn * sheetAlpha * bodyAlpha * edgeFade * clear * mix(1.0, sandFade, onDrySand) * underFade * farBody);
   if (alpha < 0.015) { discard; }
   return vec4<f32>(airOver(col, in.clip.xy), alpha);
 }

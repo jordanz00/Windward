@@ -1121,7 +1121,15 @@ struct SplatOut {
   let radH = in.info.x;
   let radV = in.radV;
   // Flat billboard depth. A hemisphere offset (nz) reads as a field of water spheres.
-  let wSurf = in.worldC + F.right * (in.uv.x * radH) + F.upv * (in.uv.y * radV);
+  let wCard = in.worldC + F.right * (in.uv.x * radH) + F.upv * (in.uv.y * radV);
+  // The card faces the eye, so its depth stood up like a wall. Lay that depth on the level
+  // plane through the particle instead, no farther than the kernel reaches, so the sheet
+  // rebuilt from it lies as water does.
+  let toCard = wCard - F.camPos;
+  let drop = in.worldC.y - F.camPos.y;
+  let level = select(1.0, drop / toCard.y, abs(toCard.y) > 1e-3 && drop * toCard.y > 0.0);
+  let reach = min(radH * 3.0 / max(length(toCard), 1e-3), 0.5);
+  let wSurf = F.camPos + toCard * clamp(level, 1.0 - reach, 1.0 + reach);
   let cp = F.viewProj * vec4<f32>(wSurf, 1.0);
   if (cp.w <= 0.05) { discard; }
   let zNdc = cp.z / cp.w;
